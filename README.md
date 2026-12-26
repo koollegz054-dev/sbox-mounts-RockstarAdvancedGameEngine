@@ -337,7 +337,7 @@ come from CodeX.Games.RDR1. The synthetic files in `tests/fixtures` were generat
 
 This project is open source under the [MIT License](LICENSE). You're free to use,
 modify and share it, as long as you keep the copyright notice crediting
-koollegz054-dev. Contributions are welcome: open an issue or a pull request.
+evbarile. Contributions are welcome: open an issue or a pull request.
 
 The license covers only this project's own code. It gives no rights to anything
 owned by Rockstar Games or Take-Two Interactive. The software is provided "as is",
