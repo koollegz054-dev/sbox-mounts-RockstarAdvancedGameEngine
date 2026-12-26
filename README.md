@@ -7,6 +7,19 @@ copied or changed, and archive keys are found in your own game executable, never
 The maps come in around you as you move, and go again behind you. Cars, wagons, stagecoaches and horses can be driven and ridden,
 and traffic and people can be switched on. There's no mission logic.
 
+## Supported games
+
+RAGE is the Rockstar Advanced Game Engine, which Rockstar's games have run on since 2006. Two of them work so far:
+
+| Game | Mount | Support |
+| --- | --- | --- |
+| Grand Theft Auto IV (PC) | `gtaiv` | Supported |
+| Red Dead Redemption (PC) | `rdr1` | Supported |
+| Grand Theft Auto V | | Planned |
+| Red Dead Redemption 2 | | Planned |
+
+Nothing for the planned ones is in here yet, so having them installed doesn't add anything.
+
 ## Status
 
 This is version 23. The RAGE page says so, and the console says `v23 mounted in` for each game, when it's the one running.
