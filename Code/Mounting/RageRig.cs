@@ -324,13 +324,4 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 		for ( var i = 0; i < pose.Length; i++ )
 			renderer.TrySetBoneTransform( names[i], model.ToLocal( root.ToWorld( Bone( i ) ) ) );
 	}
-
-	/// <summary>How far the model is being drawn from where <see cref="Apply"/> put it. Minus one if there's no telling.</summary>
-	public float Error( SkinnedModelRenderer renderer, Transform root )
-	{
-		var worst = -1f;
-		for ( var i = 0; i < pose.Length; i += Math.Max( 1, pose.Length / 8 ) )
-			if ( renderer.TryGetBoneTransform( names[i], out var drawn ) ) worst = Math.Max( worst, drawn.Position.Distance( root.ToWorld( Bone( i ) ).Position ) );
-		return worst;
-	}
 }

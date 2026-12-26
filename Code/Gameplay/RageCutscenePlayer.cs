@@ -105,8 +105,6 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 	/// <summary>Seconds into the section that are on screen. The camera and everyone in front of it have to agree.</summary>
 	float moment;
 	bool started;
-	float nextPicture;
-	int pictures;
 	PlayerController frozen;
 	(bool Input, bool Look) controls;
 
@@ -502,30 +500,6 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 			var edge = MathF.Max( 1, size * 0.07f );
 			hud.DrawText( said, size, Color.Black, new Rect( place.Left + edge, place.Top + edge, place.Width, place.Height ), TextFlag.CenterBottom | TextFlag.WordWrap );
 			hud.DrawText( said, size, Color.White, place, TextFlag.CenterBottom | TextFlag.WordWrap );
-		}
-	}
-
-	/// <summary>
-	/// Saves what the camera sees every so often when <see cref="RageSystem.Pictures"/> asks for it, and notes in the log
-	/// whether everyone is being drawn where they were put. After the camera has settled, so it's what's on screen.
-	/// </summary>
-	protected override void OnPreRender()
-	{
-		if ( !started || current is null || RageSystem.Pictures <= 0 || time < nextPicture || pictures >= 60 || !Scene.Camera.IsValid() ) return;
-		nextPicture = time + RageSystem.Pictures;
-		pictures++;
-		try
-		{
-			using var bitmap = new Bitmap( 960, 540 );
-			Scene.Camera.RenderToBitmap( bitmap, false );
-			FileSystem.Data.CreateDirectory( "rage-pictures" );
-			FileSystem.Data.WriteAllBytes( $"rage-pictures/{Mount}_{SceneName}_{(int)time:000}.jpg", bitmap.ToJpg( 85 ) );
-			var posed = current.Performers.Where( x => x.Rig is not null && x.Object.Enabled ).Select( x => (x.Info.Model, Error: x.Rig.Error( x.Renderer, x.Root )) ).OrderByDescending( x => x.Error ).ToArray();
-			source.Say( $"picture at {time:0.0}s: {posed.Length} of {current.Performers.Count} actors out{(posed.Length > 0 ? $", furthest from its place is {posed[0].Model} by {posed[0].Error:0.0}" : "")}" );
-		}
-		catch ( Exception e )
-		{
-			source.Warn( $"no picture at {time:0.0}s: {e.Message}" );
 		}
 	}
 

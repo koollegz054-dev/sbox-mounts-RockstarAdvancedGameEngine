@@ -276,7 +276,6 @@ The console works too. `rage.cutscenes` lists every name, and `rage.cutscenes in
 | --- | --- |
 | `rage.controller` | `off`, `gtaiv`, `rdr1` |
 | `rage.character` | A character's model name, or empty for the lead. The list in the Q menu sets this |
-| `rage.pictures` | Saves a picture of the cutscene every this many seconds, into `game/data/facepunch/sandbox/rage-pictures`. 0 doesn't |
 | `rage.subtitles` | `1` or `0`. RDR1 only |
 | `rage.give` | A weapon to give you, such as `gtaiv/w_ak47`. `gtaiv/all` is everything that game has, and `none` takes them away. `rage.weapons` lists them |
 | `rage.goto` | A place on the map that's open, such as `Blackwater`. `rage.places` lists them |

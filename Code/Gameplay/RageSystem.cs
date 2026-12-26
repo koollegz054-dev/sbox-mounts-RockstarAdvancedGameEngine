@@ -15,9 +15,6 @@ public sealed class RageSystem : GameObjectSystem<RageSystem>
 	[ConVar( "rage.cutscene", Help = "Plays a cutscene, by name or as game/name. Empty stops it. Works as a launch option too." )]
 	public static string Cutscene { get; set; } = "";
 
-	[ConVar( "rage.pictures", Help = "Saves a picture of what a cutscene looks like every this many seconds, into data/facepunch/sandbox/rage-pictures. 0 doesn't." )]
-	public static float Pictures { get; set; }
-
 	[ConVar( "rage.subtitles", Help = "Shows what's said in RDR1's cutscenes. 0 doesn't." )]
 	public static bool Subtitles { get; set; } = true;
 
