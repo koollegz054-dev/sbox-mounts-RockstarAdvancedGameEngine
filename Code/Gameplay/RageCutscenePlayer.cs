@@ -1,0 +1,656 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Threading;
+using RageMounts.Core;
+using RageMounts.Core.Animation;
+using RageMounts.Core.Audio;
+using RageMounts.Core.Cutscenes;
+using RageMounts.Core.Graphics;
+using RageMounts.Core.Io;
+using RageMounts.Mounting;
+
+namespace RageMounts.Gameplay;
+
+/// <summary>Starts a cutscene for whoever spawned it, then removes itself.</summary>
+[Title( "RAGE Cutscene" ), Category( "RAGE" ), Icon( "movie" )]
+public sealed class RageCutsceneTrigger : Component
+{
+	[Property] public string Cutscene { get; set; }
+
+	protected override void OnStart()
+	{
+		// Menus run prefabs in a scene of their own to draw their icons, and nobody is there to watch
+		if ( IsProxy || !Scene.GetAllComponents<PlayerController>().Any() ) return;
+		RageSystem.Cutscene = Cutscene;
+		GameObject.Destroy();
+	}
+}
+
+/// <summary>
+/// Plays one cutscene on a private stage high above the map: its actors, camera and sound, and only the interior or
+/// map piece around it. While one section plays the next is read on worker threads and built a little each frame, and
+/// each is released when the scene leaves it. Exists only on this machine.
+/// </summary>
+public sealed class RageCutscenePlayer : Component, ICameraModifier
+{
+	/// <summary>Clear of any map, and of the player.</summary>
+	static readonly Vector3 Stage = new( 0, 0, 30000 );
+
+	/// <summary>Threads reading models at once, and how many models can wait to be built before they pause.</summary>
+	const int Readers = 2, MostWaiting = 6;
+	/// <summary>Milliseconds a frame to spend on the next section. Less once the scene is playing, so it stays smooth.</summary>
+	double Budget => started ? 2 : 6;
+
+	internal static readonly string[] Games = ["gtaiv", "rdr1"];
+
+	/// <summary>Whether one is on, or about to be. Nobody should be walking about meanwhile.</summary>
+	internal static bool Playing( Scene scene ) => scene.GetAllComponents<RageCutscenePlayer>().Any();
+
+	/// <summary>Which game the scene is from. Null looks for it in each.</summary>
+	public string Mount { get; set; }
+	public string SceneName { get; set; }
+
+	sealed class Performer
+	{
+		public CutsceneActor Info;
+		public GameObject Object;
+		/// <summary>Where the pose on screen is relative to.</summary>
+		public Transform Root;
+		public SkinnedModelRenderer Renderer;
+		public RageRig Rig;
+		public List<TimedClip> Clips;
+		public RageClip Face;
+		/// <summary>Models to change into, when someone changes clothes or gets hurt.</summary>
+		public List<(float Start, Model Model)> Looks = [];
+	}
+
+	sealed class Loaded
+	{
+		public CutsceneSection Info;
+		public GameObject Root;
+		public List<Performer> Performers = [];
+		public List<TimedClip> Camera;
+		public List<(float Delay, SoundFile Sound)> Recordings = [];
+		public List<(RageClip Clip, SpotLight Spot, PointLight Point)> Lights = [];
+		public GameObject Fill;
+		public SceneEffects Effects;
+		/// <summary>Whether it's already waiting out of sight, see <see cref="Prepare"/>.</summary>
+		public bool Waiting;
+		/// <summary>Paths of the models this uses.</summary>
+		public HashSet<string> Models = [];
+	}
+
+	/// <summary>Built models by path. Sections in the same place share most of theirs.</summary>
+	readonly Dictionary<string, Model> models = new( StringComparer.OrdinalIgnoreCase );
+
+	/// <summary>Where on whom effects have drawn blood, on top of what the scene lists. In inches, as they were modelled.</summary>
+	readonly List<(float Start, int Actor, Vector3 Place)> drawn = [];
+
+	RageGameMount source;
+	CutsceneDescription scene;
+	Loaded current;
+	Task<Loaded> next;
+	CutsceneSection nextInfo;
+	SoundHandle sound;
+	/// <summary>What each gun sounds like, by what the scene calls it.</summary>
+	readonly Dictionary<string, SoundFile[]> guns = [];
+	/// <summary>Seconds into the scene that guns have been fired up to.</summary>
+	float fired = -1;
+	/// <summary>Seconds into the scene, and the time the current recording started.</summary>
+	float time, soundStart;
+	/// <summary>Where the recording had got to when last looked at, and when that last changed.</summary>
+	float heard, heardAt;
+	/// <summary>Shown while there's nothing else to look at.</summary>
+	string status = "";
+	/// <summary>Seconds into the section that are on screen. The camera and everyone in front of it have to agree.</summary>
+	float moment;
+	bool started;
+	float nextPicture;
+	int pictures;
+	PlayerController frozen;
+	(bool Input, bool Look) controls;
+
+	// Above everything else that wants the camera
+	int ICameraModifier.CameraOrder => 10000;
+
+	protected override void OnEnabled()
+	{
+		WorldPosition = Stage;
+		_ = Begin();
+	}
+
+	protected override void OnDisabled()
+	{
+		sound?.Stop( 0.2f );
+		sound = null;
+		current?.Root?.Destroy();
+		current = null;
+		if ( frozen.IsValid() ) (frozen.UseInputControls, frozen.UseLookControls) = controls;
+		frozen = null;
+		models.Clear();
+		source?.ReleaseDecoded();
+	}
+
+	async Task Begin()
+	{
+		try { await Start(); }
+		catch ( Exception e ) when ( e is not TaskCanceledException ) { Fail( $"'{SceneName}' couldn't be loaded: {e.Message}" ); }
+	}
+
+	async Task Start()
+	{
+		status = "Reading the game's archives";
+		foreach ( var ident in Mount is null ? Games : [Mount] )
+		{
+			// Mounts it if it isn't already, and waits for its files to be indexed
+			if ( await Sandbox.Mounting.Directory.Mount( ident ) is not RageGameMount { IsMounted: true } game ) continue;
+			source = game;
+			if ( game.Cutscenes.Contains( SceneName, StringComparer.OrdinalIgnoreCase ) ) break;
+		}
+		if ( !this.IsValid() ) return;
+		if ( source is null ) { Fail( $"{(Mount is null ? "neither game" : $"'{Mount}'")} could be mounted" ); return; }
+		if ( !source.Cutscenes.Contains( SceneName, StringComparer.OrdinalIgnoreCase ) ) { Fail( $"there's no cutscene called '{SceneName}'. Enter rage.cutscenes to list them" ); return; }
+		Mount = source.Ident;
+		source.LowMemory = false;
+		status = "Finding the scene's surroundings";
+		scene = await GameTask.RunInThreadAsync( () => source.ReadCutscene( SceneName ) );
+		if ( !this.IsValid() ) return;
+		if ( scene is null || scene.Duration <= 0 ) { Fail( $"'{SceneName}' couldn't be read" ); return; }
+
+		var first = await Load( scene.Sections[0] );
+		if ( !this.IsValid() ) { first?.Root?.Destroy(); return; }
+		if ( first is null ) { Fail( $"'{SceneName}' has nothing to show" ); return; }
+
+		frozen = Scene.GetAllComponents<PlayerController>().FirstOrDefault( x => !x.IsProxy );
+		if ( frozen.IsValid() )
+		{
+			controls = (frozen.UseInputControls, frozen.UseLookControls);
+			(frozen.UseInputControls, frozen.UseLookControls) = (false, false);
+			frozen.WishVelocity = 0;
+		}
+		// s&box sends models to the graphics card a few at a time once they're in the scene, so without this the first shot
+		// starts empty and fills in
+		Prepare( first );
+		status = "Getting everyone in place";
+		await Task.DelaySeconds( 1.5f );
+		if ( !this.IsValid() ) return;
+		// The stage is far from the map and its light, so without this whatever the sun doesn't reach is pitch black. There's
+		// one for the whole scene, as s&box adds them together.
+		new GameObject( GameObject, true, "Sky" ).AddComponent<AmbientLight>().Color = new Color( 0.30f, 0.34f, 0.40f );
+		Show( first );
+		moment = Moment();
+		Pose();
+		started = true;
+	}
+
+	void Fail( string reason )
+	{
+		Log.Warning( $"RAGE cutscene: {reason}" );
+		if ( this.IsValid() ) GameObject.Destroy();
+	}
+
+	/// <summary>Loads everything one section needs, and nothing past its set.</summary>
+	async Task<Loaded> Load( CutsceneSection section )
+	{
+		var times = new LoadTimes();
+		var result = new Loaded { Info = section };
+		Task<T> Read<T>( string part, Func<T> action ) => GameTask.RunInThreadAsync( () => times.Measure( part, action ) );
+
+		// None of these need each other, so they're all read at once
+		var reading = Read( "animations", () => source.Clips( section.ClipDictionary ) );
+		var listening = section.Recordings.Select( x => Read( "sound", () => source.ReadCutsceneAudio( x.Name ) ) ).ToArray();
+		var set = await Read( "finding the set", () => source.FindSet( scene, section ) );
+		var clips = await reading;
+		for ( var i = 0; i < listening.Length; i++ )
+		{
+			var recording = await listening[i];
+			if ( !this.IsValid() ) return null;
+			var (delay, name, skip, unsure) = section.Recordings[i];
+			if ( recording is not null && await RageSoundLoader.Create( recording, $"{Mount}/cutscene/{name}.vsnd", skip, unsure ? ( voices, rate ) => times.Measure( "lining up the sound", () => LineUp( section, name, voices, rate ) ) : null ) is { } made ) result.Recordings.Add( (delay, made) );
+		}
+		if ( !this.IsValid() ) return null;
+		result.Camera = CutsceneTimeline.Resolve( clips, section.CameraClip, section.CameraCues, section );
+		if ( result.Camera.Count == 0 && clips.FirstOrDefault( x => x.HasTrack( TrackId.CameraPosition ) ) is { } anyCamera ) result.Camera.Add( new( 0, anyCamera ) );
+		if ( result.Camera.Count == 0 ) source.Warn( $"'{SceneName}' has no camera in '{section.ClipDictionary}'" );
+
+		var timelines = section.Actors.ToDictionary( x => x, x => CutsceneTimeline.Resolve( clips, x.Clip, x.Cues, section ) );
+		var actors = section.Actors.Where( x => !section.OnlyAnimated || timelines[x].Count > 0 ).ToArray();
+		if ( actors.Length == 0 && section.Actors.Count > 0 ) source.Warn( $"'{SceneName}' has no animation for any of its {section.Actors.Count} actors in '{section.ClipDictionary}'" );
+
+		result.Models.UnionWith( actors.SelectMany( x => x.Looks( section ).Select( look => ActorPath( x, look.Outfit ) ) ).Concat( set.Select( x => x.Path( source ) ) ) );
+		var fresh = await BuildModels( Missing(), times );
+		// Memory frees up as things reach the graphics card, so have another go at whatever didn't fit
+		for ( var tries = 0; source.LowMemory && tries < 3; tries++ )
+		{
+			source.ReleaseDecoded();
+			source.LowMemory = false;
+			await Task.DelaySeconds( 1.5f );
+			if ( !this.IsValid() ) return null;
+			fresh += await BuildModels( Missing(), times );
+		}
+		if ( source.LowMemory ) source.ReleaseDecoded();
+		source.LowMemory = false;
+		if ( !this.IsValid() ) return null;
+
+		// Everything that hasn't been built yet, actors first
+		List<Func<IEnumerable<PreparedModel>>> Missing()
+		{
+			var jobs = new List<Func<IEnumerable<PreparedModel>>>();
+			var asked = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
+			bool Wanted( string path ) => models.GetValueOrDefault( path ) is null && asked.Add( path );
+			foreach ( var actor in actors )
+				foreach ( var (_, outfit) in actor.Looks( section ) )
+					if ( Wanted( ActorPath( actor, outfit ) ) ) jobs.Add( () => [ReadActor( actor, outfit )] );
+			// Pieces that share textures are read one after another, so those can be let go of sooner
+			foreach ( var file in set.Where( x => Wanted( x.Path( source ) ) ).GroupBy( x => x.File ).OrderBy( x => x.First().Textures.FirstOrDefault()?.Source ) )
+			{
+				SetModel[] pieces = [.. file];
+				source.Expect( pieces );
+				jobs.Add( () => source.LowMemory ? [] : source.ReadSetModels( pieces ) );
+			}
+			return jobs;
+		}
+
+		result.Root = new GameObject( GameObject, false, "Section" );
+		var frame = Stopwatch.StartNew();
+		foreach ( var piece in set )
+		{
+			if ( models.GetValueOrDefault( piece.Path( source ) ) is not { } model ) continue;
+			foreach ( var place in piece.Places )
+			{
+				if ( frame.Elapsed.TotalMilliseconds > Budget )
+				{
+					times.Add( "placing the set", frame.Elapsed );
+					await Task.FrameEnd();
+					if ( !this.IsValid() ) return null;
+					frame.Restart();
+				}
+				var renderer = new GameObject( result.Root, true, "Set" ) { LocalTransform = place }.AddComponent<ModelRenderer>();
+				renderer.Model = model;
+				// Thousands of blades of grass each casting a shadow costs more than it adds
+				if ( piece.Scattered is not null ) renderer.RenderType = ModelRenderer.ShadowRenderType.Off;
+			}
+		}
+		AddLights( result, clips );
+		foreach ( var gun in scene.Shots.Where( x => x.Start >= section.Start && x.Start < section.Start + section.Duration ).Select( x => x.Gun ).Distinct().ToArray() )
+		{
+			if ( guns.ContainsKey( gun ) ) continue;
+			guns[gun] = await RageSoundLoader.Shots( source, gun );
+			if ( !this.IsValid() ) return null;
+		}
+		result.Effects = new SceneEffects( source, scene, section, result.Root );
+		await Read( "effects", () => { result.Effects.Read( clips ); return true; } );
+		if ( !this.IsValid() ) return null;
+
+		foreach ( var info in actors )
+		{
+			var looks = info.Looks( section ).Select( x => (x.Start, Model: models.GetValueOrDefault( ActorPath( info, x.Outfit ) )) ).Where( x => x.Model is not null ).ToList();
+			if ( looks.Count == 0 ) { source.Warn( $"'{SceneName}' is missing actor '{info.Model}'" ); continue; }
+			var model = looks[0].Model;
+			var made = new GameObject( result.Root, true, info.Model );
+			var renderer = made.AddComponent<SkinnedModelRenderer>();
+			renderer.UseAnimGraph = false;
+			renderer.Model = model;
+			if ( timelines[info].Count == 0 ) source.Warn( $"'{SceneName}' has no clip '{info.Clip}' for '{info.Model}'" );
+			result.Performers.Add( new Performer { Info = info, Object = made, Renderer = renderer, Rig = RageRig.For( model ), Clips = timelines[info], Face = info.FaceClip is null ? null : RageClip.Find( clips, info.FaceClip ), Looks = looks } );
+		}
+		source.Say( $"'{SceneName}' part {scene.Sections.IndexOf( section ) + 1} of {scene.Sections.Count}: {actors.Length} actors, {set.Sum( x => x.Places.Count )} set pieces, {fresh} new models. Loaded in {times}" );
+		return result;
+	}
+
+	/// <summary>Seconds into a recording that a part of the scene starts, for one that doesn't say.</summary>
+	/// <param name="section">The first of that part.</param>
+	float LineUp( CutsceneSection section, string name, short[] voices, int rate )
+	{
+		// It plays until another one starts
+		var last = scene.Sections.FindIndex( x => x.Start > section.Start && x.Recordings.Count > 0 );
+		CutsceneSection[] shown = [.. scene.Sections.Where( ( x, i ) => x.Start >= section.Start && (last < 0 || i < last) )];
+		var seconds = shown.Sum( x => x.Duration );
+		var movement = new float[(int)(seconds * 30)];
+		foreach ( var x in shown ) SpeechFinder.AddMovement( x, source.Clips( x.ClipDictionary ), movement, (int)MathF.Round( (x.Start - section.Start) * 30 ) );
+		var found = SpeechFinder.Find( SpeechFinder.Loudness( voices, rate ), movement );
+		// The spare sound is mostly before it on the scenes that say
+		var skip = found ?? Math.Max( 0, voices.Length / (float)rate - seconds ) * 0.8f;
+		source.Say( $"'{name}' starts {skip:0.0}s in{(found is null ? ", which is a guess as nobody's talking" : "")}" );
+		source.NoteSoundSettings( name );
+		return skip;
+	}
+
+	/// <summary>
+	/// Reads models on worker threads and builds them here, a few milliseconds a frame so the game keeps running.
+	/// Returns how many were built.
+	/// </summary>
+	async Task<int> BuildModels( List<Func<IEnumerable<PreparedModel>>> jobs, LoadTimes times )
+	{
+		var ready = new ConcurrentQueue<PreparedModel>();
+		var next = -1;
+		var built = 0;
+		var readers = GameTask.WhenAll( Enumerable.Range( 0, Math.Min( Readers, jobs.Count ) ).Select( _ => GameTask.RunInThreadAsync( async () =>
+		{
+			for ( int i; this.IsValid() && (i = Interlocked.Increment( ref next )) < jobs.Count; )
+			{
+				times.Measure( "reading models", () =>
+				{
+					foreach ( var model in jobs[i]() ) if ( model is not null ) ready.Enqueue( model );
+					return true;
+				} );
+				// Each holds its textures until it's built, so don't get far ahead
+				while ( ready.Count > MostWaiting && this.IsValid() ) await GameTask.Delay( 5 );
+			}
+		} ) ).ToArray() );
+
+		while ( true )
+		{
+			// Asked before emptying the queue, so nothing added in between is left behind
+			var finished = readers.IsCompleted;
+			var frame = Stopwatch.StartNew();
+			while ( frame.Elapsed.TotalMilliseconds < Budget && ready.TryDequeue( out var model ) )
+			{
+				models[model.Path] = source.Try( model.Path, model.Build );
+				built++;
+			}
+			if ( frame.Elapsed.TotalMilliseconds > 0.05 ) times.Add( "building a few each frame", frame.Elapsed );
+			if ( !started ) status = $"Loading models, {Math.Min( next + 1, jobs.Count )} of {jobs.Count}";
+			if ( finished && ready.IsEmpty ) break;
+			await Task.FrameEnd();
+			if ( !this.IsValid() ) return built;
+		}
+		await readers;
+		return built;
+	}
+
+	/// <summary>The same person in the same clothes is one model, however many sections they're in. So is a car in one colour.</summary>
+	string ActorPath( CutsceneActor info, Dictionary<int, PedPiece> outfit ) => $"{Mount}/cutscene/{scene.Episode}{info.Model}{(info.Bandana ? "_masked" : "")}{(info.Bareheaded ? "_nohat" : "")}"
+		+ string.Concat( outfit.OrderBy( x => x.Key ).Select( x => $"_{x.Key}-{x.Value.Drawable}-{x.Value.Texture}" ) ) + string.Concat( info.Props.Select( x => $"_prop{x.Where}-{x.Which}" ) )
+		+ (info.Paint is null ? "" : $"_paint{string.Join( '-', info.Paint )}") + ".vmdl";
+
+	PreparedModel ReadActor( CutsceneActor info, Dictionary<int, PedPiece> outfit )
+	{
+		if ( source.FindActor( scene, info.Model ) is not { } asset ) return null;
+		var made = source.Try( info.Model, () => RageModelLoader.Prepare( source, asset, ActorPath( info, outfit ), outfit, info ) );
+		if ( asset.Textures is not null ) source.Forget( [asset.Textures] );
+		return made;
+	}
+
+	/// <summary>
+	/// The scene's own lights, animated in GTA IV and part of the map in RDR1. A faint one by the camera keeps faces
+	/// readable, since the game's bounced light isn't mounted.
+	/// </summary>
+	void AddLights( Loaded section, List<RageClip> clips )
+	{
+		const int withShadows = 4;
+		var made = 0;
+		void Add( StageLight light, RageClip clip )
+		{
+			var at = new GameObject( section.Root, true, "Light" );
+			Light component;
+			if ( light.Cone > 0 ) component = at.AddComponent<SpotLight>(); else component = at.AddComponent<PointLight>();
+			component.Shadows = made++ < withShadows;
+			Place( light, at, component as SpotLight, component as PointLight, clip is null ? Rotation.Identity : Rotation.FromYaw( section.Info.Heading ) );
+			if ( clip is not null ) section.Lights.Add( (clip, component as SpotLight, component as PointLight) );
+		}
+
+		foreach ( var name in section.Info.Lights )
+			if ( RageClip.Find( clips, name ) is { } clip && StageLight.Read( clip, 0 ) is { } light ) Add( light, clip );
+		foreach ( var light in source.FindLights( scene, section.Info ) ) Add( light, null );
+
+		var fill = new GameObject( section.Root, true, "Fill" );
+		var soft = fill.AddComponent<PointLight>();
+		soft.Shadows = false;
+		soft.LightColor = new Color( 1f, 0.96f, 0.9f ) * 0.5f;
+		soft.Radius = 500;
+		section.Fill = fill;
+	}
+
+	/// <param name="turn">GTA IV's lights are laid out with the actors, RDR1's with the map.</param>
+	void Place( StageLight light, GameObject at, SpotLight spot, PointLight point, Rotation turn )
+	{
+		at.LocalPosition = turn * ModelFactory.ToVector( source.Axes.Position( light.Position ) );
+		if ( light.Direction.LengthSquared > 0.01f ) at.LocalRotation = turn * Rotation.LookAt( ModelFactory.ToVector( source.Axes.Direction( light.Direction ) ) );
+		var color = new Color( light.Colour.X, light.Colour.Y, light.Colour.Z ) * light.Strength * (source.Game == RageGame.GtaIv ? 0.35f : 1f);
+		var radius = Math.Clamp( light.Range * RageAxes.InchesPerMetre, 1, 4000 );
+		if ( spot.IsValid() ) { spot.LightColor = color; spot.Radius = radius; spot.ConeOuter = Math.Clamp( light.Cone / 2, 1, 88 ); spot.ConeInner = spot.ConeOuter * 0.6f; }
+		if ( point.IsValid() ) { point.LightColor = color; point.Radius = radius; }
+	}
+
+	/// <summary>Puts a section that's ready into the world but out of sight, so it's on the graphics card by the time it's shown.</summary>
+	static void Prepare( Loaded section )
+	{
+		if ( section.Waiting ) return;
+		section.Waiting = true;
+		section.Root.LocalPosition = Vector3.Right * 40000;
+		section.Root.Enabled = true;
+	}
+
+	void Show( Loaded section )
+	{
+		current?.Root?.Destroy();
+		current = section;
+		section.Root.LocalPosition = Vector3.Zero;
+		section.Root.Enabled = true;
+		// Nothing is loading at this point, so whatever only the last section used can go
+		foreach ( var path in models.Keys.Where( x => !section.Models.Contains( x ) ).ToArray() ) models.Remove( path );
+		source.ReleaseDecoded();
+	}
+
+	/// <summary>Starts each recording when it's due, and keeps the picture with it.</summary>
+	void Listen()
+	{
+		var local = time - current.Info.Start;
+		while ( current.Recordings.Count > 0 && current.Recordings[0].Delay <= local )
+		{
+			var (delay, file) = current.Recordings[0];
+			current.Recordings.RemoveAt( 0 );
+			sound?.Stop();
+			sound = Sound.PlayFile( file );
+			if ( sound is null ) continue;
+			soundStart = current.Info.Start + delay;
+			(heard, heardAt) = (0, RealTime.Now);
+			// Heard as it was recorded. Placed in the world it would be muffled, as the stage is far above everything.
+			sound.ListenLocal = true;
+			sound.SpacialBlend = 0;
+			sound.DistanceAttenuation = sound.OcclusionEnabled = sound.ReverbEnabled = sound.AirAbsorption = false;
+		}
+		if ( sound is not { IsPlaying: true, Paused: false } || sound.Time <= 0 ) return;
+		if ( sound.Time != heard ) (heard, heardAt) = (sound.Time, RealTime.Now);
+		// A recording that isn't getting anywhere mustn't hold the picture back with it
+		if ( RealTime.Now - heardAt > 0.5f ) return;
+		var drift = sound.Time - (time - soundStart);
+		// Small differences are eased out, a hitch is caught up at once
+		time += MathF.Abs( drift ) > 0.25f ? drift : drift * Math.Min( 1, Time.Delta * 4 );
+	}
+
+	protected override void OnUpdate()
+	{
+		if ( !started )
+		{
+			if ( Scene.Camera.IsValid() )
+				Scene.Camera.Hud.DrawText( $"Loading '{SceneName}'\n{status}", 26, Color.White, new Rect( 0, Screen.Height * 0.72f, Screen.Width, 120 ), TextFlag.Center );
+			return;
+		}
+		if ( Input.Pressed( "jump" ) || time >= scene.Duration ) { GameObject.Destroy(); return; }
+
+		var wanted = scene.At( time );
+		if ( wanted != current.Info )
+		{
+			if ( nextInfo != wanted ) { next = Load( wanted ); nextInfo = wanted; }
+			// Hold on the last frame until the next set is ready, then carry on
+			if ( !next.IsCompleted ) { if ( sound is not null ) sound.Paused = true; return; }
+			if ( sound is not null ) sound.Paused = false;
+			if ( next.IsCompletedSuccessfully && next.Result is { } ready ) Show( ready );
+			else { Log.Warning( $"RAGE cutscene: part of '{SceneName}' couldn't be loaded, ending it" ); GameObject.Destroy(); return; }
+		}
+		else if ( nextInfo is null || nextInfo.Start <= current.Info.Start )
+		{
+			// Get a head start on the next section
+			var upcoming = scene.Sections.FirstOrDefault( x => x.Start > current.Info.Start );
+			if ( upcoming is not null ) { next = Load( upcoming ); nextInfo = upcoming; }
+		}
+		else if ( next is { IsCompletedSuccessfully: true, Result: { } early } && nextInfo != current.Info ) Prepare( early );
+
+		time += Time.Delta;
+		Listen();
+		moment = Moment();
+		Pose();
+		if ( !Scene.Camera.IsValid() ) return;
+		var hud = Scene.Camera.Hud;
+		if ( scene.Darkness( current.Info.Start + moment ) is var dark && dark > 0 ) hud.DrawRect( new Rect( 0, 0, Screen.Width, Screen.Height ), Color.Black.WithAlpha( dark ) );
+		if ( RageSystem.Subtitles && scene.Subtitle( time ) is { Length: > 0 } said )
+		{
+			var place = new Rect( Screen.Width * 0.15f, Screen.Height * 0.8f, Screen.Width * 0.7f, Screen.Height * 0.14f );
+			var size = Screen.Height * 0.026f;
+			var edge = MathF.Max( 1, size * 0.07f );
+			hud.DrawText( said, size, Color.Black, new Rect( place.Left + edge, place.Top + edge, place.Width, place.Height ), TextFlag.CenterBottom | TextFlag.WordWrap );
+			hud.DrawText( said, size, Color.White, place, TextFlag.CenterBottom | TextFlag.WordWrap );
+		}
+	}
+
+	/// <summary>
+	/// Saves what the camera sees every so often when <see cref="RageSystem.Pictures"/> asks for it, and notes in the log
+	/// whether everyone is being drawn where they were put. After the camera has settled, so it's what's on screen.
+	/// </summary>
+	protected override void OnPreRender()
+	{
+		if ( !started || current is null || RageSystem.Pictures <= 0 || time < nextPicture || pictures >= 60 || !Scene.Camera.IsValid() ) return;
+		nextPicture = time + RageSystem.Pictures;
+		pictures++;
+		try
+		{
+			using var bitmap = new Bitmap( 960, 540 );
+			Scene.Camera.RenderToBitmap( bitmap, false );
+			FileSystem.Data.CreateDirectory( "rage-pictures" );
+			FileSystem.Data.WriteAllBytes( $"rage-pictures/{Mount}_{SceneName}_{(int)time:000}.jpg", bitmap.ToJpg( 85 ) );
+			var posed = current.Performers.Where( x => x.Rig is not null && x.Object.Enabled ).Select( x => (x.Info.Model, Error: x.Rig.Error( x.Renderer, x.Root )) ).OrderByDescending( x => x.Error ).ToArray();
+			source.Say( $"picture at {time:0.0}s: {posed.Length} of {current.Performers.Count} actors out{(posed.Length > 0 ? $", furthest from its place is {posed[0].Model} by {posed[0].Error:0.0}" : "")}" );
+		}
+		catch ( Exception e )
+		{
+			source.Warn( $"no picture at {time:0.0}s: {e.Message}" );
+		}
+	}
+
+	/// <summary>Seconds into the section to show, which waits for a change of shot instead of blending across it.</summary>
+	float Moment()
+	{
+		var local = Math.Clamp( time - current.Info.Start, 0, current.Info.Duration );
+		return CutsceneTimeline.At( current.Camera, local ) is { } playing ? playing.Start + CameraShot.HoldBeforeCut( playing.Clip, local - playing.Start ) : local;
+	}
+
+	/// <summary>The section's position is the stage origin, so only its heading is left to apply.</summary>
+	Transform Placement => new( Stage, Rotation.FromYaw( current.Info.Heading ) );
+
+	void Pose()
+	{
+		var placement = Placement;
+		foreach ( var performer in current.Performers )
+		{
+			var playing = CutsceneTimeline.At( performer.Clips, moment );
+			// Someone whose first animation hasn't started isn't in the scene yet
+			var present = playing is not null || performer.Clips.Count == 0;
+			if ( performer.Object.Enabled != present ) performer.Object.Enabled = present;
+			if ( !present ) continue;
+			var into = moment - (playing?.Start ?? 0);
+			var root = placement;
+			if ( performer.Info.AttachedTo >= 0 && current.Performers.FirstOrDefault( x => x.Info.Index == performer.Info.AttachedTo ) is { Rig: not null } parent && parent != performer )
+			{
+				var bone = parent.Rig.IndexOf( performer.Info.AttachedBone );
+				if ( bone >= 0 ) root = placement.ToWorld( parent.Rig.Bone( bone ) );
+			}
+
+			if ( performer.Looks.LastOrDefault( x => x.Start <= moment ).Model is { } look && look != performer.Renderer.Model )
+			{
+				performer.Renderer.Model = look;
+				performer.Rig = RageRig.For( look );
+			}
+			if ( performer.Rig is null )
+			{
+				// A prop in one piece
+				performer.Object.WorldTransform = root.ToWorld( ModelFactory.ToTransform( source.Axes, playing?.Clip.Position( TrackId.BonePosition, 0, into ) ?? default, playing?.Clip.Rotation( TrackId.BoneRotation, 0, into ) ?? RQuat.Identity ) );
+				continue;
+			}
+			performer.Rig.Evaluate( playing?.Clip, into, performer.Face );
+			// Keeps the object with its bones, or it would be culled by where it was made
+			performer.Object.WorldTransform = root.ToWorld( performer.Rig.Bone( 0 ) );
+			performer.Root = root;
+			performer.Rig.Apply( performer.Renderer, root );
+		}
+
+		current.Effects?.Update( moment, placement, at => Draw( at, placement ) );
+		Shoot( placement );
+		foreach ( var performer in current.Performers ) Bleed( performer, current.Info.Start + moment );
+
+		foreach ( var (clip, spot, point) in current.Lights )
+			if ( StageLight.Read( clip, moment ) is { } light ) Place( light, (spot.IsValid() ? spot.GameObject : point.GameObject), spot, point, Rotation.FromYaw( current.Info.Heading ) );
+		if ( current.Fill.IsValid() && ReadCamera() is { } view ) current.Fill.WorldPosition = view.Transform.Position + Vector3.Up * 12;
+	}
+
+	/// <summary>Fires the guns that are due. The recordings leave their sound out, as the game makes it here too.</summary>
+	void Shoot( Transform placement )
+	{
+		foreach ( var shot in scene.Shots )
+		{
+			// One that was due while the scene was held up is let go
+			if ( shot.Start <= fired || shot.Start > time || time - shot.Start > 0.5f ) continue;
+			if ( guns.GetValueOrDefault( shot.Gun ) is { Length: > 0 } sounds && Sound.PlayFile( Game.Random.FromArray( sounds ) ) is { } bang )
+			{
+				bang.ListenLocal = true;
+				bang.SpacialBlend = 0;
+				bang.DistanceAttenuation = bang.OcclusionEnabled = bang.ReverbEnabled = bang.AirAbsorption = false;
+			}
+			if ( current.Performers.FirstOrDefault( x => x.Info.Index == shot.Actor ) is { Rig: not null } gun && gun.Object.Enabled ) current.Effects?.Shoot( shot, gun.Root.ToWorld( gun.Rig.Muzzle() ) );
+		}
+		fired = Math.Max( fired, time );
+	}
+
+	/// <summary>How many wounds the shader has room for on one person.</summary>
+	const int MostWounds = 8;
+	static readonly string[] WoundNames = [.. Enumerable.Range( 1, MostWounds ).Select( x => $"RageWound{x}" )];
+
+	/// <summary>Leaves blood on whoever is closest to where an effect just drew some.</summary>
+	void Draw( Vector3 at, Transform placement )
+	{
+		const float reach = 16;
+		Performer closest = null;
+		var (nearest, best) = (0, reach);
+		foreach ( var performer in current.Performers )
+			if ( performer is { Rig: { HasSpine: true } rig } && performer.Object.Enabled && rig.Closest( performer.Root.PointToLocal( at ), out var bone ) is var away && away < best ) (closest, nearest, best) = (performer, bone, away);
+		if ( closest is null ) return;
+		drawn.Add( (current.Info.Start + moment, closest.Info.Index, closest.Rig.Unposed( nearest, closest.Root.PointToLocal( at ) )) );
+	}
+
+	/// <summary>Tells someone's shader where they're bleeding and how far it has soaked in.</summary>
+	void Bleed( Performer performer, float now )
+	{
+		if ( performer.Rig is null || !performer.Object.Enabled ) return;
+		var index = 0;
+		Vector3 Inches( RVec3 place ) => ModelFactory.ToVector( source.Axes.Position( place ) );
+		void Add( Vector3 at, float since, float least, float most )
+		{
+			if ( since < 0 || index >= MostWounds ) return;
+			performer.Renderer.Attributes.Set( WoundNames[index++], new Vector4( at.x, at.y, at.z, least + (most - least) * MathF.Sqrt( Math.Clamp( since / 12, 0, 1 ) ) ) );
+		}
+		foreach ( var wound in scene.Wounds ) if ( wound.Actor == performer.Info.Index ) Add( Inches( wound.Position ), now - wound.Start, 1.2f, 4.8f );
+		foreach ( var wound in drawn ) if ( wound.Actor == performer.Info.Index ) Add( wound.Place, now - wound.Start, 1, 3.4f );
+		if ( EffectLooks.IsDead( performer.Info.Model ) ) foreach ( var shot in EffectLooks.Shot ) Add( Inches( shot ), 12, 0, 3.1f );
+	}
+
+	void ICameraModifier.ModifyCamera( CameraComponent camera, ref CameraView view )
+	{
+		if ( !started || current is null || Scene.Camera != camera ) return;
+		if ( ReadCamera() is not { } shot ) return;
+		view.Position = shot.Transform.Position;
+		view.Rotation = shot.Transform.Rotation;
+		// The games give the angle from top to bottom. A camera here can be set to either.
+		view.FieldOfView = camera.FovAxis == CameraComponent.Axis.Vertical ? shot.Fov : 2 * MathF.Atan( MathF.Tan( shot.Fov.DegreeToRadian() / 2 ) * Screen.Aspect ).RadianToDegree();
+		view.ZNear = 1;
+	}
+
+	(Transform Transform, float Fov)? ReadCamera()
+	{
+		if ( CutsceneTimeline.At( current.Camera, moment ) is not { } playing || CameraShot.Read( playing.Clip, source.Game, moment - playing.Start ) is not { } shot ) return null;
+		var forward = ModelFactory.ToVector( source.Axes.Direction( shot.Forward ) );
+		var up = ModelFactory.ToVector( source.Axes.Direction( shot.Up ) );
+		var placed = Placement.ToWorld( new Transform( ModelFactory.ToVector( source.Axes.Position( shot.Position ) ), Rotation.LookAt( forward, up ) ) );
+		return (placed, Math.Clamp( shot.FieldOfView, 5, 120 ));
+	}
+}

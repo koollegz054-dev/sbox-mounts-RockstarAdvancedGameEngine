@@ -1,0 +1,329 @@
+using System.Globalization;
+
+namespace RageMounts.Core.World;
+
+/// <summary>
+/// What the sky and the light are like at one moment. Colours are as bright as they are, not as a picture stores them, with
+/// about one for a clear sky at noon. Directions are s&amp;box's: north, west and up, towards what they're about.
+/// </summary>
+internal sealed record Mood
+{
+	public RVec3 Zenith, Horizon, Haze, Sun, Glow, Sunset, CloudLit, CloudDark;
+	/// <summary>How quickly the colour by the horizon gives way to the one overhead.</summary>
+	public float Rise = 3;
+	public float SunSize = 0.012f;
+	/// <summary>How much of the sky there are clouds in, how soft they are, how big and how fast.</summary>
+	public float Cover, Soft = 0.35f, CloudSize = 1, Wind = 1;
+	public float Moon, Stars;
+	public RVec3 SunWay, MoonWay;
+	/// <summary>What throws the shadows, which at night is the moon.</summary>
+	public RVec3 Light, LightWay;
+	/// <summary>What comes from the sky, and what comes back up off the ground.</summary>
+	public RVec3 Above, Below;
+	/// <summary>Metres where things start to fade into the haze, how steeply they do and how far they get.</summary>
+	public float HazeStart = 60, HazeBend = 1.5f, HazeMost = 1;
+	/// <summary>What the game does to the finished picture.</summary>
+	public float Saturation = 1, Contrast = 1;
+
+	/// <summary>On the way from one weather to another.</summary>
+	public static Mood Between( Mood a, Mood b, float share )
+	{
+		RVec3 C( RVec3 x, RVec3 y ) => x + (y - x) * share;
+		float F( float x, float y ) => x + (y - x) * share;
+		return new()
+		{
+			Zenith = C( a.Zenith, b.Zenith ), Horizon = C( a.Horizon, b.Horizon ), Haze = C( a.Haze, b.Haze ), Sun = C( a.Sun, b.Sun ), Glow = C( a.Glow, b.Glow ), Sunset = C( a.Sunset, b.Sunset ),
+			CloudLit = C( a.CloudLit, b.CloudLit ), CloudDark = C( a.CloudDark, b.CloudDark ), Rise = F( a.Rise, b.Rise ), SunSize = F( a.SunSize, b.SunSize ), Cover = F( a.Cover, b.Cover ), Soft = F( a.Soft, b.Soft ),
+			CloudSize = F( a.CloudSize, b.CloudSize ), Wind = a.Wind, Moon = F( a.Moon, b.Moon ), Stars = F( a.Stars, b.Stars ), SunWay = b.SunWay, MoonWay = b.MoonWay, Light = C( a.Light, b.Light ), LightWay = b.LightWay,
+			Above = C( a.Above, b.Above ), Below = C( a.Below, b.Below ), HazeStart = F( a.HazeStart, b.HazeStart ), HazeBend = F( a.HazeBend, b.HazeBend ), HazeMost = F( a.HazeMost, b.HazeMost ),
+			Saturation = F( a.Saturation, b.Saturation ), Contrast = F( a.Contrast, b.Contrast )
+		};
+	}
+}
+
+/// <summary>A game's skies: its weathers, and what each is like at every time of day.</summary>
+internal abstract class Skies
+{
+	public abstract IReadOnlyList<string> Weathers { get; }
+	/// <param name="hour">From 0 to 24.</param>
+	public abstract Mood At( string weather, float hour );
+	/// <summary>The time and weather its map is best seen in, for whoever hasn't picked any.</summary>
+	public abstract (float Hour, string Weather) Usual { get; }
+
+	private protected static RVec3 Mix( RVec3 a, RVec3 b, float share ) => a + (b - a) * share;
+	private protected static float Mix( float a, float b, float share ) => a + (b - a) * share;
+	private protected static float Ease( float from, float to, float x ) => (x = Math.Clamp( (x - from) / (to - from), 0, 1 )) * x * (3 - 2 * x);
+	private protected static float Bright( RVec3 c ) => c.X * 0.2126f + c.Y * 0.7152f + c.Z * 0.0722f;
+	private protected static RVec3 Times( RVec3 a, RVec3 b ) => new( a.X * b.X, a.Y * b.Y, a.Z * b.Z );
+	/// <summary>Takes colour out of something, or puts more in.</summary>
+	private protected static RVec3 Tone( RVec3 c, float saturation ) => new RVec3( MathF.Max( 0, Mix( Bright( c ), c.X, saturation ) ), MathF.Max( 0, Mix( Bright( c ), c.Y, saturation ) ), MathF.Max( 0, Mix( Bright( c ), c.Z, saturation ) ) );
+	/// <summary>As bright as asked, in its own colour.</summary>
+	private protected static RVec3 Level( RVec3 c, float bright ) => Bright( c ) is > 0.0001f and var now ? c * (bright / now) : new( bright, bright, bright );
+
+	/// <summary>Where the sun is: up in the east, over to the south and down in the west.</summary>
+	/// <param name="tilt">How far from overhead it stays at noon, in degrees.</param>
+	internal static RVec3 SunAt( float hour, float rises, float sets, float tilt )
+	{
+		// The same speed all day, and whatever that takes at night
+		var day = sets - rises;
+		var since = hour - rises;
+		if ( since < 0 ) since += 24;
+		var turn = since <= day ? since / day * MathF.PI : MathF.PI + (since - day) / (24 - day) * MathF.PI;
+		var (up, east) = MathF.SinCos( turn );
+		var (away, height) = MathF.SinCos( tilt * MathF.PI / 180 );
+		return new( -up * away, -east, up * height );
+	}
+
+	/// <summary>Puts in what follows from where the sun and moon are, once the colours are known.</summary>
+	/// <param name="sunlight">The light at this hour, whichever of the two it's from.</param>
+	private protected static void Lit( Mood mood, float hour, float rises, float sets, float tilt, RVec3 sunlight, RVec3 moonlight )
+	{
+		mood.SunWay = SunAt( hour, rises, sets, tilt );
+		// On the other side of the sky, and never quite where the sun would be
+		mood.MoonWay = SunAt( (hour + 12.6f) % 24, rises, sets, tilt - 12 );
+		var day = Ease( 0.02f, 0.16f, mood.SunWay.Z );
+		var night = Ease( 0.0f, 0.14f, -mood.SunWay.Z );
+		mood.Light = sunlight * day + moonlight * night;
+		// Never so low that shadows cross the whole map
+		var way = night > 0 ? new RVec3( mood.MoonWay.X, mood.MoonWay.Y, MathF.Max( 0.35f, MathF.Abs( mood.MoonWay.Z ) ) ) : new RVec3( mood.SunWay.X, mood.SunWay.Y, MathF.Max( 0.16f, mood.SunWay.Z ) );
+		mood.LightWay = way * (1 / MathF.Sqrt( way.LengthSquared ));
+		mood.Moon = night;
+	}
+}
+
+/// <summary>
+/// GTA IV's, from its table of how everything looks in each weather at eleven times of the day. Its numbers are made for a
+/// camera that gets used to the dark, so how bright things are is worked out again from how bright that ends up.
+/// </summary>
+internal sealed class CitySkies : Skies
+{
+	static readonly float[] Hours = [0, 5, 6, 7, 9, 12, 18, 19, 20, 21, 22, 24];
+	const int Columns = 125;
+	const float Rises = 5.6f, Sets = 20.4f, Tilt = 38;
+
+	readonly Dictionary<string, List<float[]>> table = new( StringComparer.OrdinalIgnoreCase );
+	readonly List<string> order = [];
+
+	public override IReadOnlyList<string> Weathers => order;
+	public override (float, string) Usual => (10.2f, order.Contains( "SUNNY" ) ? "SUNNY" : order[0]);
+
+	/// <summary>Reads timecyc.dat, or gives null if there's nothing in it that can be used.</summary>
+	public static CitySkies Read( string text )
+	{
+		var made = new CitySkies();
+		string weather = null;
+		foreach ( var raw in (text ?? "").Split( '\n' ) )
+		{
+			var line = raw.Trim();
+			if ( line.StartsWith( "//////////" ) ) { weather = line.Trim( '/', ' ' ); continue; }
+			if ( line.Length == 0 || line[0] == '/' || string.IsNullOrEmpty( weather ) ) continue;
+			var values = line.Split( (char[])null, StringSplitOptions.RemoveEmptyEntries ).Select( x => float.TryParse( x, NumberStyles.Float, CultureInfo.InvariantCulture, out var v ) ? v : 0 ).ToArray();
+			if ( values.Length < Columns ) continue;
+			if ( !made.table.TryGetValue( weather, out var rows ) ) made.table[weather] = rows = [];
+			rows.Add( values );
+		}
+		foreach ( var (name, rows) in made.table ) if ( rows.Count >= Hours.Length - 1 && !name.Equals( "TEMP", StringComparison.OrdinalIgnoreCase ) ) made.order.Add( name );
+		return made.order.Count == 0 ? null : made;
+	}
+
+	public override Mood At( string weather, float hour )
+	{
+		var rows = table[order.Find( x => x.Equals( weather, StringComparison.OrdinalIgnoreCase ) ) ?? Usual.Item2];
+		hour = (hour % 24 + 24) % 24;
+		var next = 1;
+		while ( Hours[next] < hour ) next++;
+		var share = (hour - Hours[next - 1]) / (Hours[next] - Hours[next - 1]);
+		float[] a = rows[next - 1], b = rows[next % (Hours.Length - 1)];
+		float Get( int at ) => Mix( a[at], b[at], share );
+		// The first few dozen are colours as pictures have them, and what comes after is as bright as it says
+		RVec3 Byte( int at ) => new( Curve( Get( at ) ), Curve( Get( at + 1 ) ), Curve( Get( at + 2 ) ) );
+		RVec3 Real( int at ) => new( Get( at ), Get( at + 1 ), Get( at + 2 ) );
+		static float Curve( float v ) => MathF.Pow( Math.Clamp( v / 255, 0, 1 ), 2.2f );
+
+		var way = SunAt( hour, Rises, Sets, Tilt );
+		var day = Ease( -0.12f, 0.24f, way.Z );
+		var low = Ease( 0.62f, 0.05f, way.Z ) * Ease( -0.22f, -0.02f, way.Z );
+		var saturation = Math.Clamp( Get( 45 ), 0.2f, 1 );
+		// Everything goes through this at the end, which is where the city gets its green and brown from
+		var filter = new RVec3( Get( 39 ), Get( 40 ), Get( 41 ) ) * (1 / 128f);
+		filter = Mix( new RVec3( 1, 1, 1 ), Level( filter, 1 ), 0.55f );
+		RVec3 Seen( RVec3 colour, float keeps = 0.75f ) => Times( Tone( colour, Mix( saturation, 1, keeps ) ), filter );
+
+		var dull = weather is null ? 0 : weather.ToUpperInvariant() switch { "CLOUDY" => 0.75f, "RAIN" => 1f, "DRIZZLE" => 0.9f, "LIGHTNING" => 1.1f, "FOGGY" => 0.85f, _ => 0 };
+		var sky = Real( 64 );
+		var level = Mix( 0.03f, 1, day );
+		// It's never dark over a city: its own lights end up in the sky
+		var glow = new RVec3( 0.105f, 0.08f, 0.062f ) * (1 - day);
+		var zenith = Level( Tone( new RVec3( sky.X * sky.X, sky.Y * sky.Y, sky.Z * sky.Z ), Mix( 1.35f, 0.55f, Math.Min( 1, dull ) ) ), Mix( 0.46f, 0.5f, dull ) );
+		var horizon = Level( Mix( Tone( sky, 0.75f ), new RVec3( 1, 0.97f, 0.92f ), 0.4f ), Mix( 1.35f, 0.9f, dull ) );
+		var warm = Tone( new RVec3( Get( 73 ) * Get( 73 ), Get( 74 ) * Get( 74 ) * 0.62f, Get( 75 ) * Get( 75 ) * 0.4f ), 1.2f );
+		var mood = new Mood
+		{
+			Zenith = Seen( zenith ) * level + glow * 0.22f,
+			Horizon = Seen( Mix( horizon, Level( warm, 1f ), low * (1 - dull * 0.7f) * 0.45f ) ) * level + glow,
+			Rise = Mix( 3.4f, 2, Math.Min( 1, dull ) ),
+			Sunset = Level( warm, 1.1f ) * (low * MathF.Max( 0, 1 - dull ) * MathF.Max( level, 0.25f )),
+			Sun = Mix( new RVec3( 1, 0.93f, 0.8f ), new RVec3( 1, 0.5f, 0.2f ), low ) * (14 * day * MathF.Max( 0, 1 - dull )),
+			Glow = Mix( new RVec3( 1, 0.9f, 0.72f ), new RVec3( 1, 0.55f, 0.25f ), low ) * (0.5f * day * MathF.Max( 0.12f, 1 - dull )),
+			Cover = dull > 0 ? Math.Min( 0.97f, 0.62f + dull * 0.3f ) : weather?.Contains( "WINDY", StringComparison.OrdinalIgnoreCase ) == true ? 0.5f : weather?.StartsWith( "EXTRA", StringComparison.OrdinalIgnoreCase ) == true ? 0.36f : 0.45f,
+			Soft = Mix( 0.45f, 0.9f, Math.Min( 1, dull ) ),
+			Wind = weather?.Contains( "WINDY", StringComparison.OrdinalIgnoreCase ) == true ? 2.5f : 1,
+			Stars = (1 - day) * MathF.Max( 0, 1 - dull ) * 0.9f,
+			Saturation = Mix( 1, saturation, 0.35f ),
+			Contrast = 1.04f
+		};
+		mood.Haze = mood.Horizon + mood.Sunset * 0.25f;
+		mood.CloudLit = Seen( Mix( new RVec3( 1, 0.98f, 0.95f ), Level( warm, 0.8f ), low * 0.7f ) ) * (Mix( 1.85f, 0.85f, Math.Min( 1, dull ) ) * level) + glow * 0.7f;
+		mood.CloudDark = Seen( Mix( sky, new RVec3( 0.6f, 0.6f, 0.62f ), 0.5f ) ) * (Mix( 1.05f, 0.62f, Math.Min( 1, dull ) ) * level) + glow * 0.4f;
+
+		var direct = Byte( 6 );
+		var sunlight = Seen( Mix( Level( direct, 1 ), new RVec3( 1, 0.95f, 0.88f ), 0.35f ), 0.3f ) * (3.1f * Mix( 1, 0.16f, Math.Min( 1, dull ) ) * Mix( 1, 0.62f, low ));
+		var moonlight = new RVec3( 0.42f, 0.58f, 0.82f ) * (0.34f * Mix( 1, 0.3f, Math.Min( 1, dull ) ));
+		Lit( mood, hour, Rises, Sets, Tilt, sunlight, moonlight );
+		mood.Moon *= MathF.Max( 0, 1 - dull );
+		// At night it's the city itself that lights the sky and everything under it
+		var ambient = Mix( 0.17f, Mix( 0.78f, 0.86f, Math.Min( 1, dull ) ), day );
+		mood.Above = Seen( Level( Mix( Byte( 0 ), new RVec3( 0.8f, 0.86f, 1 ), 0.4f ), 1 ), 0.35f ) * ambient;
+		mood.Below = Seen( Level( Mix( Byte( 3 ), new RVec3( 1, 0.92f, 0.8f ), 0.5f ), 1 ), 0.3f ) * (ambient * 0.55f);
+		mood.HazeStart = MathF.Max( 20, Get( 24 ) );
+		mood.HazeBend = weather?.Equals( "FOGGY", StringComparison.OrdinalIgnoreCase ) == true ? 0.45f : dull > 0 ? 0.9f : 1.35f;
+		return mood;
+	}
+}
+
+/// <summary>
+/// RDR1's, from the files each of its weathers has. They hold a few dozen colours, each with a value for as many times of the
+/// day as it takes, and are for the most part as bright as they say.
+/// </summary>
+internal sealed class FrontierSkies : Skies
+{
+	/// <summary>One thing that changes over the day.</summary>
+	sealed class Track( float[] values )
+	{
+		const int Each = 5;
+		public RVec4 At( float hour )
+		{
+			var count = values.Length / Each;
+			RVec4 Key( int i ) => new( values[i * Each + 1], values[i * Each + 2], values[i * Each + 3], values[i * Each + 4] );
+			if ( count == 0 ) return default;
+			if ( hour <= values[0] ) return Key( 0 );
+			for ( var i = 1; i < count; i++ )
+			{
+				float a = values[(i - 1) * Each], b = values[i * Each];
+				if ( hour > b ) continue;
+				var share = b - a < 0.0001f ? 1 : (hour - a) / (b - a);
+				RVec4 from = Key( i - 1 ), to = Key( i );
+				return new( Mix( from.X, to.X, share ), Mix( from.Y, to.Y, share ), Mix( from.Z, to.Z, share ), Mix( from.W, to.W, share ) );
+			}
+			return Key( count - 1 );
+		}
+	}
+
+	const float Rises = 5.4f, Sets = 19f, Tilt = 30;
+	readonly Dictionary<string, Dictionary<string, Track>> weathers = new( StringComparer.OrdinalIgnoreCase );
+	readonly List<string> order = [];
+
+	public override IReadOnlyList<string> Weathers => order;
+	public override (float, string) Usual => (8.6f, order.Contains( "clear" ) ? "clear" : order[0]);
+
+	/// <summary>The files it has for its weathers, by what they're called in there.</summary>
+	public static readonly string[] Files = ["clear", "fair", "cloudy", "rainy", "stormy", "snowy"];
+
+	/// <param name="read">Gives the text of one of those, or null.</param>
+	public static FrontierSkies Read( Func<string, string> read )
+	{
+		var made = new FrontierSkies();
+		foreach ( var name in Files )
+			if ( read( name ) is { } text && ReadTracks( text ) is { Count: > 10 } tracks ) { made.weathers[name] = tracks; made.order.Add( name ); }
+		return made.order.Count == 0 ? null : made;
+	}
+
+	/// <summary>
+	/// Finds everything that changes over the day. All that matters of these files is which list of numbers is inside of what,
+	/// so they're gone through a tag at a time.
+	/// </summary>
+	static Dictionary<string, Track> ReadTracks( string text )
+	{
+		var result = new Dictionary<string, Track>( StringComparer.OrdinalIgnoreCase );
+		var inside = new List<string>();
+		for ( var at = 0; (at = text.IndexOf( '<', at )) >= 0; )
+		{
+			var end = text.IndexOf( '>', at );
+			if ( end < 0 ) break;
+			var tag = text[(at + 1)..end];
+			at = end + 1;
+			if ( tag.Length == 0 || tag[0] is '?' or '!' ) continue;
+			if ( tag[0] == '/' ) { if ( inside.Count > 0 ) inside.RemoveAt( inside.Count - 1 ); continue; }
+			if ( tag[^1] == '/' ) continue;
+			inside.Add( tag.Split( ' ', '\t' )[0] );
+			// "Thing/KFData/KeyData", with whatever that's in before it
+			if ( inside[^1] != "KeyData" || inside.Count < 3 || text.IndexOf( '<', at ) is not (> 0 and var close) ) continue;
+			var values = text[at..close].Split( (char[])null, StringSplitOptions.RemoveEmptyEntries ).Select( x => float.TryParse( x, NumberStyles.Float, CultureInfo.InvariantCulture, out var v ) ? v : 0 ).ToArray();
+			// Some of the names are used more than once, for different things
+			result.TryAdd( inside.Count > 4 ? $"{inside[^4]}/{inside[^3]}" : inside[^3], new Track( values ) );
+		}
+		return result;
+	}
+
+	public override Mood At( string weather, float hour )
+	{
+		var called = order.Find( x => x.Equals( weather, StringComparison.OrdinalIgnoreCase ) ) ?? Usual.Item2;
+		var tracks = weathers[called];
+		hour = (hour % 24 + 24) % 24;
+		RVec4 Get( string name ) => tracks.GetValueOrDefault( name )?.At( hour ) ?? default;
+		RVec3 Colour( string name ) => Get( name ) is var v ? new( v.X, v.Y, v.Z ) : default;
+
+		var way = SunAt( hour, Rises, Sets, Tilt );
+		var day = Ease( -0.12f, 0.22f, way.Z );
+		var low = Ease( 0.6f, 0.06f, way.Z ) * Ease( -0.2f, -0.02f, way.Z );
+		var dull = called.ToLowerInvariant() switch { "cloudy" => 0.55f, "rainy" => 0.9f, "stormy" => 1f, "snowy" => 0.8f, _ => 0 };
+
+		var zenith = Colour( "SkyColorKF" );
+		// The side the sun's on, and the other
+		var west = Colour( "AzimuthColorKF" );
+		var east = Colour( "AzimuthColorEastKF" );
+		var around = Mix( west, east, hour < 12 ? 0.7f : 0.3f );
+		var fog = Colour( "Fog/FarColorKF" );
+		var near = Colour( "Fog/NearColorKF" );
+		var haze = Get( "Fog/FogDensityFinalFogOpacityColorBlendStartColorBlendEndKF" );
+		var sun = Get( "SunColorKF" );
+		var clouds = Get( "CloudThresholdThruCloudShadowStrengthKF" );
+		var key = Get( "TODLight/KeyColor" );
+		var floor = Mix( 0.03f, 0, day );
+
+		var pale = Mix( zenith, around, 0.5f );
+		var mood = new Mood
+		{
+			Zenith = Tone( new RVec3( zenith.X * 0.72f, zenith.Y * 1.04f, zenith.Z ), 1.2f ) * 0.98f + new RVec3( 0.3f, 0.5f, 0.9f ) * floor,
+			Horizon = Mix( pale, new RVec3( 1, 0.96f, 0.88f ) * Bright( pale ), 0.35f ) * 1.75f + new RVec3( 1.1f, 1.5f, 2.2f ) * floor,
+			Rise = 3.6f,
+			Sunset = Mix( Colour( "SunsetColorKF" ), east * 0.9f, hour > 12 ? low * 0.8f : low * 0.3f ) * (1 + low * 2.2f),
+			Sun = new RVec3( MathF.Max( 0.4f, sun.X ), MathF.Max( 0.33f, sun.Y ), MathF.Max( 0.12f, sun.Z ) ) * (24 * day * (1 - dull)),
+			Glow = Tone( new RVec3( sun.X, sun.Y, sun.Z ), 1.2f ) * (0.95f * day * MathF.Max( 0.15f, 1 - dull )),
+			SunSize = 0.014f,
+			Cover = Math.Clamp( dull > 0 ? 0.55f + dull * 0.4f : called == "fair" ? 0.5f : 0.33f, 0, 0.97f ),
+			Soft = Mix( 0.35f, 0.85f, dull ),
+			CloudSize = 1.25f,
+			Stars = (1 - day) * (1 - dull) * MathF.Max( 0.5f, Math.Min( 1.4f, Get( "UnStrengthThruCSpeedThruStarBrightnessKF" ).W * 2.4f ) ),
+			Saturation = 1.04f,
+			Contrast = 1.06f
+		};
+		mood.CloudLit = Mix( Colour( "TopCloudColorKF" ), Colour( "CloudSunColor" ), 0.65f ) * (Mix( 1.7f, 0.95f, dull ) * Mix( 0.02f, 1, day )) + new RVec3( 1.5f, 1.8f, 2.4f ) * floor;
+		mood.CloudDark = Mix( Colour( "CloudColorKF" ), Colour( "CloudColor" ), 0.6f ) * (Mix( 1.25f, 0.9f, dull ) * Mix( 0.02f, 1, day )) + new RVec3( 0.7f, 0.9f, 1.3f ) * floor;
+		// Far off it's blue, and pinker the closer it is. What the map fades into has to be what's behind it.
+		mood.Haze = Mix( mood.Horizon + mood.Sunset * 0.25f, Mix( fog, near, 0.3f ) * 1.5f + new RVec3( 1.1f, 1.5f, 2.2f ) * floor, 0.2f );
+
+		var strong = MathF.Max( 0.2f, key.W );
+		var sunlight = Mix( new RVec3( key.X, key.Y, key.Z ), Level( new RVec3( 1, 0.94f, 0.84f ), Bright( new( key.X, key.Y, key.Z ) ) ), 0.4f ) * (strong * 1.22f * Mix( 1, 0.3f, dull ));
+		var moonlight = new RVec3( key.X, key.Y, key.Z ) * (strong * 1.5f * Mix( 1, 0.4f, dull ));
+		Lit( mood, hour, Rises, Sets, Tilt, sunlight, moonlight );
+		mood.Moon *= 1 - dull;
+		var fill = Colour( "FillLights/SkyColor" );
+		var bounce = Colour( "FillLights/BounceColor" );
+		mood.Above = Mix( fill, zenith, 0.35f ) * 1.35f + new RVec3( 0.42f, 0.55f, 0.8f ) * (0.14f * (1 - day));
+		mood.Below = bounce * 0.55f + new RVec3( 0.3f, 0.34f, 0.4f ) * (0.1f * (1 - day)) + fill * 0.18f;
+		mood.HazeStart = 40 + haze.Z * 400;
+		mood.HazeBend = dull > 0.5f ? 0.8f : 1.5f;
+		return mood;
+	}
+}

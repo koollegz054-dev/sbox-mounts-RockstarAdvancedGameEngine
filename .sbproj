@@ -1,0 +1,22 @@
+{
+  "Title": "RAGE (GTA IV and RDR1)",
+  "Type": "mount",
+  "Org": "local",
+  "OrgTitle": null,
+  "Ident": "rage",
+  "Schema": 1,
+  "IncludeSourceFiles": false,
+  "Resources": null,
+  "PublishUsedAssetsOnly": false,
+  "PackageReferences": [],
+  "EditorReferences": null,
+  "Mounts": [
+    "gtaiv",
+    "rdr1"
+  ],
+  "IsStandaloneOnly": false,
+  "AI": {
+    "EnableMcpCommunication": true
+  },
+  "Metadata": {}
+}

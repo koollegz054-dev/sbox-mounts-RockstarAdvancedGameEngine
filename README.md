@@ -1,38 +1,169 @@
 # RAGE mounts: GTA IV and Red Dead Redemption
 
-Mounts weapons, vehicles, characters, sounds and cutscenes from your own installed copies of Grand Theft Auto IV
-(`gtaiv`) and Red Dead Redemption for PC (`rdr1`). Files are read in place. Nothing from either game is included here,
+Mounts weapons, vehicles, characters, sounds, cutscenes and the whole open-world map from your own installed copies of Grand
+Theft Auto IV (`gtaiv`) and Red Dead Redemption for PC (`rdr1`). Files are read in place. Nothing from either game is included here,
 copied or changed, and archive keys are found in your own game executable, never stored.
 
-There is no open-world streaming and no mission logic. Map data is only read to find what surrounds a chosen cutscene.
+The maps come in around you as you move, and go again behind you. Cars, wagons, stagecoaches and horses can be driven and ridden,
+and traffic and people can be switched on. There's no mission logic.
 
 ## Status
 
-This is version 12. The RAGE page says so, and the console says `v12 mounted in` for each game, when it's the one running. Cutscenes had been read
-in the wrong axes, and that's fixed: GTA IV's cameras and interiors were turned, and both games had their actors rotated by
-a heading that shouldn't be used that way. "Checked" below means real scenes from your own files were put together by this
-code and drawn outside s&box, and looked right. Version 11 played GTA IV's whole opening in s&box, but most of it lost its textures and turned into red checks. That's fixed in this one, and hasn't been seen there yet.
+This is version 23. The RAGE page says so, and the console says `v23 mounted in` for each game, when it's the one running.
+"Checked" below means your own files were put together by this code and drawn outside s&box, and looked right. "Simulated"
+means it ran in a small stand-in for s&box with the real map's ground and walls. Cutscenes and the player controller have worked in s&box
+since version 18, and the maps since 19. Vehicles, horses, traffic and people came in version 20. Working weapons came in version 21, and
+each game's sky, light, haze, minimap, voices and engine sounds in version 22. New in version 23, and not seen in s&box yet: textures reach the graphics card without
+holding up the game, so the detailed map is there in time, and GTA IV's traffic is on the streets instead of under them, with every kind of car.
+"Drawn" means s&box's own renderer drew it here, without the rest of s&box.
 
 | | GTA IV | RDR1 |
 | --- | --- | --- |
-| Cutscene cameras | Checked, cuts included | Checked against the scene's own list of cuts |
+| Map | Checked in Star Junction and five other places, for the areas whose files could be copied here: buildings, streets, shops, the skyline, and the sea. The rest of the city is read by the same code | Checked in Armadillo, Blackwater and MacFarlane's Ranch: buildings and what's in them. The ground, trees, grass and most props are in archives too big to copy here, so how they look on the map isn't checked |
+| What's solid on the map | Checked against what's drawn, in two places | The same in Armadillo and Blackwater, with the ground, rocks and tree trunks |
+| Cutscene cameras | Checked, cuts included | Checked against the scene's own list of cuts, and props against where the map has them, in both places of a scene that moves |
 | Cutscene set | Checked. Interiors and streets, up to 600 models | Buildings and furniture checked on one scene, up to 700 models. The ground's shape and place are checked, its textures aren't |
 | Textures | Checked, including shared and parent dictionaries | Checked, including shared textures |
-| Characters | Checked: outfits, faces, and all three leads put together from their pieces | Matched to files by naming rules. Some multiplayer and zombie ones aren't. Faces that move by reshaping stay still |
+| Characters | Checked: outfits, faces, hats and glasses, and all three leads in the clothes they start in | Checked for John and one other: one outfit at a time, with his hat. Matched to files by naming rules. Some multiplayer and zombie ones aren't. Hair, cloth and glass are drawn by the rules in the game's own shaders. Faces are worked out from each one's own controls, checked on one, with the controls of another |
 | Scene lights | Checked | Checked |
-| Cutscene sound | Read on real files. About 25 of 638 recordings aren't found, and may not exist | Six real recordings checked |
+| Cutscene sound | Read on real files, each channel as loud as the file says. About 25 of 638 recordings aren't found, and may not exist | The same, and starts where the scene says. Later parts of a scene don't say, so their voices are matched to the faces. That came within a tenth of a second on the one scene that does say, and picked a clear match on two that don't |
+| Blood and effects | Not done | Times, places and pictures are the game's, and wounds and puddles checked on one scene. How the particles move isn't read from the game |
+| Gunshots | In the recordings | When and by which gun is the game's, and a gun's muzzle was within two inches of the flash in the one scene checked. The sound is the one the game's list has for that gun |
+| Playing as someone | Checked for Niko, a woman and a biker: walking, jogging, sprinting, starting, stopping, turning round, jumping, falling, crouching, stairs and slopes. With made up ground in place of a map's | Checked for John, the same things |
+| Subtitles, fades | Not done | Checked on one scene. English only |
 | Other sounds | PCM and IMA ADPCM, no Vorbis | Not supported yet |
 | Animations, weapons, vehicles | Read on real files, sorted by source archive | Read on real files, sorted by guessing from names |
-| Weapon stats, vehicle mass | From the game's data | Defaults |
+| Holding, aiming, firing and loading weapons | Simulated with 13 weapons and bare hands, standing and crouched. The barrel stays within a twentieth of a degree of what's aimed at, and shots come as fast as the game's table says. The episodes' weapons weren't among the files copied here, and are held like the nearest one that is if theirs can't be found | Simulated with every gun, dynamite, fire bottles, tomahawks, throwing knives, a knife, a torch and bare hands, and from the saddle |
+| Weapon damage and the like | The game's own table for each: damage, rate of fire, rounds, range, spread and blast | The game's files describe kinds of guns, such as "revolver", with their damage. How each gun differs from the others of its kind is in the game's program, so that's taken from what its menus say, see "Weapons" |
+| Weapon sounds | Checked: shots, echoes, loading, shells, clicks, blows, bullets hitting people, explosions. Put together from the game's own recordings as its own list says | Checked, the same |
+| Driving | Simulated with five vehicles, from a motorbike to a truck. Speed, grip, weight, brakes and gears are the game's own numbers for each | Simulated: a stagecoach, a wagon, a cart and a car, with real horses in harness. The game keeps no such numbers in a form that could be read here, so these are made up |
+| Riding | | Simulated: every gait, jumping, rearing, getting on and off |
+| Traffic and people | Simulated at Star Junction and three other places with streets above each other, up to 90 seconds: every lane is on its street, and cars knocked aside were back in theirs within fifteen seconds or left behind. Roads, lanes, traffic lights and pavements are the game's own, and so is who and what turns up where. Only the episodes' people could be checked | Simulated in Armadillo and Blackwater, the same way, on the game's own tracks and walkable ground |
+| Horses' saddles and harness | | Shaped right, one set at a time. Their pictures weren't among the files that could be copied here. If they aren't found they're plain brown leather |
+| Cars and their paint | Drawn with one car, painted, burnt and posed by its bones, and all 167 vehicles measured. They didn't show up in version 21, and why wasn't certain, so if one still doesn't, `rage.vehicles` in the console says how each is doing | |
+| Sky, sun, haze | Drawn at morning, dusk and night. The colours for every hour and weather are the game's own, from its `timecyc.dat`. The clouds' shapes aren't | The same, from its `kfskyhat` files |
+| Minimap | Checked: the game's drawing of the city lines up with its own roads | Checked, the same |
+| Engines, horns, doors | Checked: the game's own recordings, put together as its own list says. 145 of 167 vehicles have an engine, and the rest are boats, aircraft and trains | Hooves, breathing and wagons are the game's own. The motor car's engine wasn't found, so that's made up |
+| What people say | Checked with the lines of the 43 voices that could be copied here, out of about a thousand | Checked with about 120 of the 673 voices |
+| Trees and grass | Part of the map | Places checked against the ground. The plants' models are only in an archive too big to check here |
 
-Also not done: subtitles, hats and glasses, scene effects, sky, first-person arms, and network sync of the RAGE
-controller's look. Cutscenes play only for the person who starts them.
+Also not done: first-person arms, and showing other people who you're playing as. Cutscenes play only for the person who
+starts them.
+
+## The maps
+
+They're in the list of maps for a new game, under Mounts: **GTA IV** has Liberty City, and **RDR1** has New Austin, West
+Elizabeth and Nuevo Paraíso. Each is the whole map at its real size and in one piece. Only what's near is in memory:
+
+- **Levels of detail** are the games' own. Up close a building is everything it's made of, further away one simple model, and
+  a whole block of those is a simpler one still. Each takes over at the distance the game's files give, and only once everything
+  that replaces it is loaded, so there are no holes. RDR1's ground does the same in four sizes of square.
+- **Loading** is on background threads, nearest and biggest first, with a few milliseconds of each frame to hand things to the
+  graphics card. What hasn't been needed for twelve seconds is let go of. Textures and materials are shared, and go with the
+  last thing that uses them.
+- **Culling**: GTA IV's files have some 3,700 boxes that say what a building hides, and lists of what can't be seen from where.
+  Both are used, and in the six views tried they hid up to half of what would be drawn, without changing a pixel. s&box's renderer leaves out
+  what's off screen or behind something else. Interiors aren't even loaded until you're about 20 metres away.
+- **What's solid** comes in 64 metre squares around everyone playing. Loose things further away stay put until someone comes back.
+- **Trees and grass** in RDR1 are drawn by the graphics card from lists of places, with fewer and bigger leaves further away.
+
+- **Haze** hides what's furthest away, as it does in both games, and nothing past it is loaded or drawn: from about 1,000 metres in Liberty
+  City and 1,500 in RDR1, times "View distance" on the RAGE page. Only what stands tall shows a little further, as a shape against the sky.
+- **Nothing should pop in.** Whatever keeps a street near you from being shown in detail is loaded first, and then what you're heading
+  for, up to 180 metres ahead when you're driving. Parts of the map appear a few dots at a time, and what they replace goes only after
+  that. Plants grow out of the ground as you come closer. `rage.fades 0` turns the dots off.
+- **If loading can't keep up** all the same, the console says so once a minute, on a line starting "part of what's close by was still
+  simple", with how long the reading and the rest of it took.
+- **If frames take too long**, below about 40 a second, the map gets simpler a little sooner until that's better, and goes back when
+  there's time again. The RAGE page says how far it's seeing.
+
+If a map would use more of the graphics card's memory than `rage.memory` allows, it shows a little less far until it fits.
+Around Star Junction, with the files that could be copied here, it used about 330 MB.
+
+Two things take a moment the first time and are saved in s&box's cache: where GTA IV's collision is, and RDR1's water. They
+hold positions and shapes only, never leave your PC, and are made again if the game changes.
+
+### Time, weather and the minimap
+
+The Q menu's RAGE page has "Time and weather" while a map is open: any hour of the day, whether time passes, and every weather the game's files
+describe. The sky, sun, moon, haze and colours all go along. The maps start mid-morning in fair weather.
+
+While you play as somebody from either game, the game's own small map is in the bottom left corner. It turns with the camera, shows more the faster you
+go, and north is marked on its edge. The page can switch it off.
+
+## Weapons
+
+In the Q menu's RAGE page, under "Weapons", choose one from the list or everything a game has. Play as someone first and they use it the way their game
+does. As s&box's own player it goes in your inventory instead, with the same damage and sounds but no animations of its own. Either way
+you can also pick up what you spawn from the "Weapons" tab.
+
+| Do | GTA IV | RDR1 |
+| --- | --- | --- |
+| Aim | Hold right mouse | Hold right mouse |
+| Fire, swing or throw | Left mouse. Without aiming they raise it, fire and lower it again | Left mouse. Without aiming they fire from the hip |
+| Reload | R | R. Guns that take one round at a time can be fired before they're full |
+| Choose | Mouse wheel, or 1 blunt and sharp things, 2 pistols, 3 shotguns, 4 submachine guns, 5 rifles, 6 sniper rifles, 7 launchers, 8 things to throw | The same |
+| Put away, take out | 0 or H | 0 or H |
+| Scope | Aim with a sniper rifle. The wheel zooms | The same |
+| Dead Eye | | Caps Lock or the middle mouse button while aiming slows everything else down for up to eight seconds. It fills up again by itself. Only while nobody else is in your game |
+| Sticky bombs | Throw them, then R sets them off | |
+| On a horse or wagon | | Aim and fire to any side, with the game's own animations for each |
+
+They can be used while walking, jogging and crouched, and either game's people can use the other's guns. Shots knock things about, hurt anything in s&box that can
+be hurt, and frighten people and animals. A shot in the head does five times as much. Cars burn and blow up when they've had enough, and people can be shot
+through their doors.
+
+Damage is out of the hundred health s&box's player has. GTA IV's is what its `WeaponInfo.xml` says. RDR1's people have 30 health, so its figures are
+scaled up to match. Its files only have figures for each kind of gun. How many rounds each holds, and how strong, fast and far-reaching the game rates it, comes from the
+[Red Dead Wiki](https://reddead.fandom.com/wiki/Weapons_in_Redemption/Stats) and the [Internet Movie Firearms Database](https://www.imfdb.org/wiki/Red_Dead_Redemption),
+where players have written down what the game's menus say. The table is in `Code/Core/Weapons/WeaponSpec.cs`, if you want to change any.
+
+`rage.weapons` lists them all with their damage.
+
+## Vehicles, horses and people
+
+Drive, ride or meet anybody from the "Entities" and "NPCs" tabs, or anything that's already on the road. Press Use next to a seat to get in, and
+again to get out. It works as s&box's own player and as whoever you're playing as.
+
+| Do | Car | Wagon, stagecoach | Horse |
+| --- | --- | --- | --- |
+| Go, steer, stop | WASD. Back brakes, then reverses | WASD. They walk back slowly | WASD, where you look |
+| Faster | | Hold Run to gallop | Run for a canter, tap it twice and hold for a gallop |
+| Slower | | | Walk or Duck |
+| Jump | Handbrake | | Jumps while moving, rears up standing |
+| Reload | Horn | | |
+
+People say something when you press Use on them, bump into them, aim at them, pull them out of their car or get in their way. In both games the lines are their own voice's.
+
+People stroll about and stop now and then. They run when they or somebody near them gets hurt or shoved, fall over when a car hits them, and
+get up if they can.
+
+**Traffic is off until you switch it on**, in the Q menu's RAGE page under "Traffic and people", and only while one of the maps is open. **Switching it on
+causes a lag spike** while it reads the roads and the first models. That isn't a crash. It goes when you switch it off, and is off again
+the next time you start. "Amount" goes from a quarter to twice the usual. Everything follows the paths the games themselves have for it:
+
+- GTA IV's drivers keep to their lane, stop at red lights and for whoever's ahead, and give way when they turn. People walk on the pavements.
+- Which cars there are depends on the neighbourhood, as in the game. Up to twelve kinds are about at once, and none of them is more than a few.
+- A driver who's knocked off the road goes back to it if there's a way, and gets out and walks if there isn't.
+- RDR1's riders, wagons and stagecoaches follow its tracks between places. Townsfolk walk where the game says there's room to, and
+  animals wander outside towns.
+
+## If RAGE is missing
+
+Now and then s&box drops one of its mounts while starting, when two of them are added at the same moment. If neither game is in the lists and the
+console says `Couldn't add the types of mount assembly package.local.rage`, restart s&box. Nothing needs installing again.
+
+## When memory runs out
+
+The maps, and traffic even more, need memory your PC may be using for something else. If it runs out, the console says so once, the map lets
+go of what isn't on screen, stops loading for a few seconds and then shows a little less for a minute and a half, with half the traffic.
+What couldn't be loaded is tried again. If that happens often, close other programs, above all browsers, or lower `rage.detail` and `rage.memory`.
 
 ## Loading
 
 Only what's used is loaded. A cutscene reads its models on background threads and builds a few each frame, and prepares
 the next part while the current one plays. RDR1's file names are searched for the first time it's mounted, then saved in
-s&box's cache. That's the only thing saved, it holds names and no game content, and it's made again if the archives change.
+s&box's cache, and made again if the archives change.
 
 The console says how long each step took, on lines starting "mounted in", "indexed" and "Loaded in".
 
@@ -53,9 +184,16 @@ whole game has been read.
 
 ## 2. Install it
 
-Close s&box, then double-click `Install RAGE.cmd`. That runs `Install.ps1 -Play intro`, described below, which ends by opening s&box at GTA IV's
-opening scene. To choose the options
-yourself, run it from this folder:
+The folder has to be called `RAGE`, as s&box names the mount after it. To get it from GitHub that way, run this in any folder that's right beside `sbox-public`:
+
+```powershell
+git clone https://github.com/koollegz054-dev/sbox-mounts-RockstarAdvancedGameEngine RAGE
+```
+
+If you downloaded it as a zip instead, rename the folder that's in it to `RAGE`.
+
+Close s&box, then double-click `Install RAGE.cmd`. That runs `Install.ps1 -Map gtaiv -As gtaiv`, which ends by opening Liberty
+City with you as Niko. To choose the options yourself, run it from this folder:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\Install.ps1
@@ -63,10 +201,10 @@ powershell -ExecutionPolicy Bypass -File .\Install.ps1
 
 It looks for `sbox-public` two folders up from here, then in `Documents\Codex`, or takes `-Sbox "full path"`. It copies one file into the Sandbox addon
 (the RAGE page), builds the mount into `game/mounts/RAGE`, rebuilds the menus and starts s&box. It only says
-`Version 12 is installed.` after finding this version in what was built. What it showed is kept in
+`Version 23 is installed.` after finding this version in what was built. What it showed is kept in
 `game/logs/rage-install.log`.
 
-Add `-Samples` to also copy a few files of each game, up to 150 MB each, into `rage-samples-gtaiv.zip` and
+`-Map rdr1 -As rdr1` starts in Armadillo as John instead, and `-Play` with a cutscene's name starts in that. Add `-Samples` to also copy a few files of each game, up to 150 MB each, into `rage-samples-gtaiv.zip` and
 `rage-samples-rdr1.zip` in `game/logs` inside `sbox-public`: GTA IV's opening scene with its actors, and RDR1's sounds,
 ground and characters. The archives they come from are too large to share whole, and with them the untested parts above can
 be checked. It takes `-GtaIv` and `-Rdr1` with a full path if a game isn't in Steam's usual folder. Delete the zips
@@ -74,15 +212,38 @@ whenever you like, nothing uses them.
 
 ## 3. Use it
 
-Press Q in a Sandbox game.
+To walk around a map, start a new Sandbox game and pick it from the maps, under Mounts. Or double-click `Play Map.cmd`.
+
+For the rest, press Q in a Sandbox game.
 
 | To get | Go to |
 | --- | --- |
-| Cutscenes, and the controller's on/off switch | Tool side, the tab with a sliders icon ("Settings"), then "RAGE" |
-| Working guns | "Weapons" tab |
-| Characters that stand and move | "NPCs" tab |
-| Drivable vehicles | "Entities" tab |
-| Plain models to pose or build with | "Mounts" tab. Nothing from there fires, drives or walks. |
+| To a place on the map, how far you see, the time and the weather | Tool side, the tab with a sliders icon ("Settings"), then "RAGE" |
+| Playing as someone, and cutscenes | Tool side, the tab with a sliders icon ("Settings"), then "RAGE" |
+| Weapons | Tool side, "Settings", then "RAGE", or the "Weapons" tab to put one on the ground |
+| People and animals, horses to ride among them | "NPCs" tab |
+| Cars, wagons and stagecoaches | "Entities" tab |
+| Traffic and people everywhere | Tool side, "Settings", then "RAGE", with a map open |
+| Anything else | "Mounts" tab. Vehicles, people and animals from there come alive as well. Weapons only lie there. |
+
+### Playing as someone
+
+Under "Play as" choose a game, then who to be from the list under it. It starts with the ones you'd know, and typing in the
+box at its top finds anyone else. They're a person of their own: s&box's player is put away while you play, along with the
+physgun and hotbar, and comes back where you are when you choose Off. Health, spawning things, vehicles and noclip still work.
+
+| Do | With |
+| --- | --- |
+| Walk | WASD, or a little on a gamepad's stick |
+| Jog | Hold Run (Shift), or all the way on the stick |
+| Sprint | Tap Run twice and hold it, or keep tapping |
+| Jump | Jump. A standing jump goes up, a moving one goes far |
+| Crouch | Duck (Ctrl), and again to stand up |
+| Use weapons | See "Weapons" |
+
+The animations carry them, as they do in the games, so it takes a step to get going and another to stop. A long fall ends in
+a roll, or takes health. How each person walks is what their own game gives them. GTA IV's list says for everybody, and RDR1's
+is by whether they're a lead, a man or a woman.
 
 ### Straight into a cutscene
 
@@ -101,20 +262,50 @@ The console works too. `rage.cutscenes` lists every name, and `rage.cutscenes in
 | Variable | Values |
 | --- | --- |
 | `rage.controller` | `off`, `gtaiv`, `rdr1` |
-| `rage.character` | A character's model name, or empty |
+| `rage.character` | A character's model name, or empty for the lead. The list in the Q menu sets this |
 | `rage.pictures` | Saves a picture of the cutscene every this many seconds, into `game/data/facepunch/sandbox/rage-pictures`. 0 doesn't |
+| `rage.subtitles` | `1` or `0`. RDR1 only |
+| `rage.give` | A weapon to give you, such as `gtaiv/w_ak47`. `gtaiv/all` is everything that game has, and `none` takes them away. `rage.weapons` lists them |
+| `rage.goto` | A place on the map that's open, such as `Blackwater`. `rage.places` lists them |
+| `rage.detail` | How far away things turn into simpler ones, `0.5` to `2` times what the game does |
+| `rage.sight` | How far off the haze hides everything, `0.4` to `2` times the usual |
+| `rage.time`, `rage.time.passes` | The hour, `0` to `24`, or `-1` for the usual, and `1` to let time pass |
+| `rage.weather` | Such as `rain`. The RAGE page lists what each game has |
+| `rage.minimap`, `rage.fades` | `1` or `0` |
+| `rage.vehicles` | Not a variable: says how every vehicle that's out is doing |
+| `rage.memory` | Megabytes of the graphics card's memory a map may use. 1100 unless you change it |
+| `rage.traffic` | `1` fills the map with traffic and people, `0` clears it. Off when you start |
+| `rage.traffic.amount` | How much there is, `0.25` to `2` times the usual |
 | `rage.cutscene` | A cutscene's name, or `gtaiv/name`. Empty stops it, and Jump skips |
 
 ## Not there yet
 
-Subtitles, locomotion/player controller, campaign, hats and glasses, trees and grass in RDR1, each game's own sky and weather, and sounds for the weapons.
+Weapons: shooting out of a car's window, taking cover, the lasso, planted machine guns and cannons, aiming that finds people by itself as on a gamepad, painting
+targets in Dead Eye, and people who shoot back. There's no weapon wheel, only the wheel and the number keys.
+
+Vehicles: boats don't float, helicopters and planes don't fly and trains don't run. Nothing dents and windows don't break, and the lights on
+traffic lights don't change even though drivers obey them. Wagons can't get out of a tight corner by themselves, so back up.
+
+On the maps: rain and snow themselves, street lamps and lit windows at night, the grass GTA IV grows by itself, doors that open, and the
+changes its two episodes make to the city.
+
+Climbing and vaulting, swimming, GTA IV's subtitles and effects, and wind in the trees.
 
 ## Layout
 
 - `Code/Core`: format readers with no s&box types, so they can be tested on their own.
 - `Code/GtaIV`, `Code/Rdr1`: archives and what each game calls things.
 - `Code/Mounting`: turns the shared data into s&box models, textures and sounds.
-- `Code/Gameplay`: weapon, vehicle, controller and cutscene components.
+- `Code/Gameplay`: weapon, vehicle, character, cutscene and map components. `RageWorld.cs` brings the maps in, `WorldGround.cs`
+  what's solid on them and `WorldPlants.cs` what grows there. `WorldAir.cs` is their sky, sun and haze, and `RageMinimap.cs` the small map. What to show is worked out in `Code/Core/World/WorldMap.cs`. How people move is in `Code/Core/Animation/Locomotion.cs`.
+  What somebody's arms do with a weapon is in `Gunplay.cs` beside it, and `RageArms.cs` turns that into shots.
+  `RageVehicle.cs`, `RageAnimal.cs` and `RagePerson.cs` are what you drive, ride and meet, and `RageTraffic.cs` puts them on the roads that
+  `Code/Core/World/RoadMap.cs` and `WalkMap.cs` read.
 - `tests`: synthetic checks, the install probe and the sample exporter.
+
+## Credits
+
+File layouts were learned from [FourFury](https://pypi.org/project/fourfury/) (MIT),
+[SparkIV](https://github.com/ahmed605/SparkIV) (GPLv3), [CodeX.Games.RDR1](https://github.com/Foxxyyy/CodeX.Games.RDR1)
 and [Magic-RDR](https://github.com/Foxxyyy/Magic-RDR). The readers here are new code. RDR1's key fingerprint and offsets
 come from CodeX.Games.RDR1. The synthetic files in `tests/fixtures` were generated with FourFury's test suite.

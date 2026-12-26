@@ -1,0 +1,291 @@
+{
+ "drawable": {
+  "lods": 1,
+  "meshes": 1,
+  "vertices": 3,
+  "pos": [
+   [
+    0.0,
+    0.0,
+    0.0
+   ],
+   [
+    1.0,
+    0.0,
+    0.0
+   ],
+   [
+    0.0,
+    1.0,
+    0.0
+   ]
+  ],
+  "indices": [
+   0,
+   1,
+   2
+  ],
+  "attrs": {
+   "POSITION": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "NORMAL": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "COLOR_0": [
+    255.0,
+    0.0,
+    0.0,
+    255.0
+   ],
+   "TEXCOORD_0": [
+    0.0,
+    0.0
+   ]
+  },
+  "shaders": [
+   [
+    "default.sps",
+    "gta_default"
+   ]
+  ],
+  "tex": [
+   [
+    "sample"
+   ]
+  ]
+ },
+ "textured": {
+  "lods": 1,
+  "meshes": 1,
+  "vertices": 3,
+  "pos": [
+   [
+    0.0,
+    0.0,
+    0.0
+   ],
+   [
+    1.0,
+    0.0,
+    0.0
+   ],
+   [
+    0.0,
+    1.0,
+    0.0
+   ]
+  ],
+  "indices": [
+   0,
+   1,
+   2
+  ],
+  "attrs": {
+   "POSITION": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "NORMAL": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "COLOR_0": [
+    255.0,
+    0.0,
+    0.0,
+    255.0
+   ],
+   "TEXCOORD_0": [
+    0.0,
+    0.0
+   ]
+  },
+  "shaders": [
+   [
+    "default.sps",
+    "gta_default"
+   ]
+  ],
+  "tex": [
+   [
+    "sample"
+   ]
+  ]
+ },
+ "skeleton": {
+  "lods": 1,
+  "meshes": 1,
+  "vertices": 3,
+  "pos": [
+   [
+    0.0,
+    0.0,
+    0.0
+   ],
+   [
+    1.0,
+    0.0,
+    0.0
+   ],
+   [
+    0.0,
+    1.0,
+    0.0
+   ]
+  ],
+  "indices": [
+   0,
+   1,
+   2
+  ],
+  "attrs": {
+   "POSITION": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "NORMAL": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "COLOR_0": [
+    255.0,
+    0.0,
+    0.0,
+    255.0
+   ],
+   "TEXCOORD_0": [
+    0.0,
+    0.0
+   ]
+  },
+  "shaders": [
+   [
+    "default.sps",
+    "gta_default"
+   ]
+  ],
+  "tex": [
+   [
+    "sample"
+   ]
+  ],
+  "bones": [
+   [
+    "root",
+    null
+   ],
+   [
+    "child",
+    0
+   ]
+  ]
+ },
+ "fragment": {
+  "children": 1,
+  "child_drawables": [
+   true
+  ]
+ },
+ "clip": {
+  "hash": 2203077788,
+  "name": "pack:/walk.anim",
+  "frames": 3,
+  "duration": 0.06666667014360428,
+  "fpc": 3,
+  "tracks": [
+   {
+    "track": 0,
+    "type": 0,
+    "bone": 417,
+    "channels": [
+     "RAW_FLOAT",
+     "QUANTIZED_FLOAT",
+     "STATIC_FLOAT"
+    ],
+    "values": [
+     [
+      1.0,
+      10.0,
+      5.0
+     ],
+     [
+      2.0,
+      11.0,
+      5.0
+     ],
+     [
+      3.0,
+      12.0,
+      5.0
+     ]
+    ]
+   },
+   {
+    "track": 1,
+    "type": 1,
+    "bone": 417,
+    "channels": [
+     "STATIC_QUATERNION"
+    ],
+    "values": [
+     [
+      [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     ],
+     [
+      [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     ],
+     [
+      [
+       0.0,
+       0.0,
+       0.0,
+       1.0
+      ]
+     ]
+    ]
+   },
+   {
+    "track": 128,
+    "type": 3,
+    "bone": 0,
+    "channels": [
+     "RLE_INT",
+     "RAW_INT"
+    ],
+    "values": [
+     [
+      2048,
+      7
+     ],
+     [
+      0,
+      8
+     ],
+     [
+      0,
+      9
+     ]
+    ]
+   }
+  ]
+ }
+}

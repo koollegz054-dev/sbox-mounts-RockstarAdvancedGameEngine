@@ -1,0 +1,18 @@
+<Solution>
+  <Configurations>
+    <Platform Name="Any CPU" />
+  </Configurations>
+  <Folder Name="/Mounts/">
+    <Project Path="Code/rage.csproj" />
+  </Folder>
+  <Folder Name="/Tools/">
+    <Project Path="../../sbox-public/game/addons/tools/Code/Base Editor Library.csproj" />
+    <Project Path="../../sbox-public/game/editor/ActionGraph/Code/actiongraph.csproj" />
+    <Project Path="../../sbox-public/game/editor/AnimGraph/Code/animgraph.csproj" />
+    <Project Path="../../sbox-public/game/editor/AnimGraph/UnitTests/animgraph.unittest.csproj" />
+    <Project Path="../../sbox-public/game/editor/Hammer/Code/hammer.csproj" />
+    <Project Path="../../sbox-public/game/editor/MovieMaker/Code/moviemaker.csproj" />
+    <Project Path="../../sbox-public/game/editor/MovieMaker/UnitTests/moviemaker.unittest.csproj" />
+    <Project Path="../../sbox-public/game/editor/ShaderGraph/Code/shadergraph.csproj" />
+  </Folder>
+</Solution>

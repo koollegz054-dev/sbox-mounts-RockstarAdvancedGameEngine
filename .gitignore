@@ -1,0 +1,24 @@
+# Built by s&box and .NET
+bin/
+obj/
+.bin/
+*.shader_c
+*.log
+probe.txt
+rage-samples-*.zip
+
+# Each PC's own editor settings, with its own paths in them
+.sbox/
+.vs/
+.vscode/
+launchSettings.json
+
+# Nothing from the games belongs in here. The tests' own files are made up, and tiny.
+*.rpf
+*.img
+*.wtd
+*.wdd
+*.wdr
+*.wft
+*.wvd
+!tests/fixtures/*

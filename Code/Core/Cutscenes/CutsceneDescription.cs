@@ -1,0 +1,155 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using RageMounts.Core.Graphics;
+
+namespace RageMounts.Core.Cutscenes;
+
+/// <summary>An animation someone plays for part of a scene.</summary>
+/// <param name="Stop">When it's taken off again. Between that and the next they aren't in the scene.</param>
+internal readonly record struct SceneCue( float Time, string Clip, float Stop = float.PositiveInfinity );
+
+/// <summary>A recording that starts during a section.</summary>
+/// <param name="Delay">Seconds into the section.</param>
+/// <param name="Skip">Seconds into the recording to start from. They're longer than what's shown at both ends.</param>
+/// <param name="Unsure">Set when the scene doesn't say where to start from, see <see cref="Audio.SpeechFinder"/>.</param>
+internal readonly record struct SceneRecording( float Delay, string Name, float Skip = 0, bool Unsure = false );
+
+/// <summary>Something like a muzzle flash, dust or a spray of blood.</summary>
+/// <param name="Name">What the game calls it, as "blood_entry".</param>
+/// <param name="Clip">The animation that carries it around. Its Z axis is the way the effect goes.</param>
+/// <param name="Position">Where it starts, from the origin of its part of the scene.</param>
+internal readonly record struct SceneEffect( float Start, float Stop, string Name, string Clip, RVec3 Position );
+
+/// <summary>Blood that soaks into what somebody's wearing.</summary>
+/// <param name="Actor">Who, by <see cref="CutsceneActor.Index"/>.</param>
+/// <param name="Position">Where on them, as they stand before any animation.</param>
+internal readonly record struct SceneWound( float Start, int Actor, RVec3 Position );
+
+/// <summary>A gun going off. Its flash is mostly an effect of its own.</summary>
+/// <param name="Actor">The gun, by <see cref="CutsceneActor.Index"/>.</param>
+/// <param name="Gun">What kind it is, as "revolver_cattleman01x".</param>
+internal readonly record struct SceneShot( float Start, int Actor, string Gun );
+
+/// <summary>Blood on the ground.</summary>
+/// <param name="Across">Metres.</param>
+internal readonly record struct ScenePool( float Start, RVec3 Position, float Across );
+
+/// <summary>The screen going dark, or coming back.</summary>
+internal readonly record struct SceneFade( float Start, float Seconds, bool Out );
+
+/// <summary>Something that's said.</summary>
+/// <param name="Name">What the game calls it, until the text is known.</param>
+internal readonly record struct SceneLine( float Start, float Stop, string Name, string Text = null );
+
+/// <summary>A stretch of a scene that was made in a place of its own, which everything in it is relative to.</summary>
+internal readonly record struct ScenePlace( float Start, RVec3 Offset, float Heading );
+
+/// <summary>One performer or prop and the clip that moves it.</summary>
+internal sealed class CutsceneActor
+{
+	public int Index;
+	public string Model;
+	public string Clip;
+	/// <summary>The animation for the face, kept apart from the body's. Null if there isn't one.</summary>
+	public string FaceClip;
+	/// <summary>What this actor puts on and when, in seconds from the start of the scene. Slots never listed wear their first piece.</summary>
+	public List<(float Time, int Slot, PedPiece Piece)> Clothes = [];
+	/// <summary>Hats, glasses and earrings, as GTA IV numbers them: which one, and where it goes.</summary>
+	public List<(int Which, int Where)> Props = [];
+	/// <summary>What colours a car of GTA IV's is painted, or null if the scene doesn't say.</summary>
+	public int[] Paint;
+	/// <summary>Whether their bandana is up over their face, which only RDR1's player has.</summary>
+	public bool Bandana;
+	/// <summary>Set when the scene takes their hat off, or has it as a prop of its own so it can fall.</summary>
+	public bool Bareheaded;
+	/// <summary>When set, this actor follows a bone of another instead of its own root.</summary>
+	public int AttachedTo = -1;
+	public ushort AttachedBone;
+	/// <summary>When each of its animations starts and stops, in seconds from the start of the scene. Empty if it only has the one.</summary>
+	public List<SceneCue> Cues = [];
+
+	/// <summary>What's worn at a time.</summary>
+	public Dictionary<int, PedPiece> Outfit( float time )
+	{
+		var result = new Dictionary<int, PedPiece>();
+		foreach ( var (at, slot, piece) in Clothes.OrderBy( x => x.Time ) ) if ( at <= time + 0.001f ) result[slot] = piece;
+		return result;
+	}
+
+	/// <summary>The outfits worn through a section and when each starts, in seconds into it. Always has at least one.</summary>
+	public List<(float Start, Dictionary<int, PedPiece> Outfit)> Looks( CutsceneSection section )
+	{
+		var result = new List<(float, Dictionary<int, PedPiece>)> { (0, Outfit( section.Start )) };
+		foreach ( var time in Clothes.Select( x => x.Time ).Where( x => x > section.Start + 0.001f && x < section.Start + section.Duration ).Distinct().Order() )
+			result.Add( (time - section.Start, Outfit( time )) );
+		return result;
+	}
+}
+
+/// <summary>A continuous part of a cutscene, with its own set position and animation dictionary.</summary>
+internal sealed class CutsceneSection
+{
+	public float Start, Duration;
+	/// <summary>World position and heading the clips are relative to, in the game's own axes.</summary>
+	public RVec3 Offset;
+	public float Heading;
+	public string ClipDictionary, CameraClip;
+	/// <summary>How far into its animations this section starts, for a file of them that carries on from one place to another.</summary>
+	public float ClipStart;
+	public List<SceneRecording> Recordings = [];
+	/// <summary>The recording, for scenes that have one per section.</summary>
+	public string Audio
+	{
+		get => Recordings.Count == 0 ? null : Recordings[0].Name;
+		set { Recordings.Clear(); if ( value is not null ) Recordings.Add( new( 0, value ) ); }
+	}
+	/// <summary>Animations that place this section's own lights.</summary>
+	public List<string> Lights = [];
+	public List<SceneCue> CameraCues = [];
+	public List<CutsceneActor> Actors = [];
+	/// <summary>Set when the actors are listed for the whole scene, so some may not appear in this part.</summary>
+	public bool OnlyAnimated;
+	/// <summary>World models hidden while this plays, because the scene brings its own version.</summary>
+	public List<(RVec3 Position, string Model, float Radius)> Hidden = [];
+}
+
+internal sealed class CutsceneDescription
+{
+	public string Name;
+	/// <summary>The episode this belongs to, or empty for the base game. Each brings its own player and map changes.</summary>
+	public string Episode = "";
+	public List<CutsceneSection> Sections = [];
+	/// <summary>Where each stretch was made, for scenes in several places. Only kept until it's split into sections.</summary>
+	public List<ScenePlace> Places = [];
+	/// <summary>What else happens and when, in seconds from the start of the scene.</summary>
+	public List<SceneEffect> Effects = [];
+	public List<SceneWound> Wounds = [];
+	public List<SceneShot> Shots = [];
+	public List<ScenePool> Pools = [];
+	public List<SceneFade> Fades = [];
+	public List<SceneLine> Lines = [];
+	/// <summary>The files RDR1 has those in.</summary>
+	public List<string> TextFiles = [];
+	/// <summary>Seconds a recording of the scene has before its first frame.</summary>
+	public float RunUp;
+	public List<string> Notes = [];
+	public float Duration => Sections.Count == 0 ? 0 : Sections[^1].Start + Sections[^1].Duration;
+	public CutsceneSection At( float time ) => Sections.LastOrDefault( x => time >= x.Start ) ?? Sections.FirstOrDefault();
+
+	/// <summary>What's being said, or null. The latest if people talk over each other.</summary>
+	public string Subtitle( float time ) => Lines.LastOrDefault( x => x.Text is not null && time >= x.Start && time < x.Stop ).Text;
+
+	/// <summary>How dark the screen is, from 0 to 1.</summary>
+	public float Darkness( float time )
+	{
+		var result = 0f;
+		foreach ( var fade in Fades.OrderBy( x => x.Start ) )
+		{
+			if ( fade.Start > time ) break;
+			var done = fade.Seconds > 0 ? Math.Clamp( (time - fade.Start) / fade.Seconds, 0, 1 ) : 1;
+			result = fade.Out ? done : 1 - done;
+		}
+		return result;
+	}
+}

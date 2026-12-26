@@ -1,0 +1,336 @@
+using RageMounts.Core;
+using RageMounts.Core.Animation;
+using RageMounts.Core.Graphics;
+
+namespace RageMounts.Mounting;
+
+/// <summary>
+/// A built model's skeleton in its game's own terms. Clips are shared by hundreds of models, so instead of baking
+/// them into each, a rig poses its renderer from a clip while it plays.
+/// </summary>
+/// <param name="controls">What moves their face, if it isn't animated bone by bone.</param>
+internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] names, FaceControls controls = null )
+{
+	static readonly Dictionary<string, RageRig> Known = new( StringComparer.OrdinalIgnoreCase );
+
+	internal static void Remember( string path, RageRig rig ) { lock ( Known ) Known[path] = rig; }
+	internal static RageRig For( Model model ) { lock ( Known ) return model is null ? null : Known.GetValueOrDefault( model.Name ) ?? Known.GetValueOrDefault( model.ResourcePath ?? "" ); }
+
+	readonly (RVec3 Position, RQuat Rotation)[] pose = new (RVec3, RQuat)[skeleton.Bones.Length];
+	/// <summary>Each bone from the one it hangs from, before they're put together.</summary>
+	readonly (RVec3 Position, RQuat Rotation)[] local = new (RVec3, RQuat)[skeleton.Bones.Length], other = new (RVec3, RQuat)[skeleton.Bones.Length];
+	readonly Legs legs = new( skeleton, axes );
+
+	internal RageSkeleton Skeleton => skeleton;
+	internal RageAxes Axes => axes;
+	public int IndexOf( ushort id ) => skeleton.IndexOfId( id );
+
+	/// <summary>Works out every bone in model space.</summary>
+	/// <param name="face">A second clip that moves the bones of the face, where the first leaves them alone.</param>
+	public void Evaluate( RageClip clip, float time, RageClip face = null )
+	{
+		Read( clip, time, face, local );
+		Hang();
+	}
+
+	/// <summary>
+	/// Works out every bone from several movement clips at once. Where those would carry them is left out, except for the
+	/// height, which crouching needs.
+	/// </summary>
+	public void Evaluate( IReadOnlyList<Layer> layers )
+	{
+		Blend( layers, local );
+		Hang();
+	}
+
+	void Blend( IReadOnlyList<Layer> layers, (RVec3 Position, RQuat Rotation)[] into )
+	{
+		var total = 0f;
+		foreach ( var layer in layers )
+		{
+			Read( layer.Clip, layer.Time, null, total == 0 ? into : other, layer );
+			total += layer.Weight;
+			if ( total == layer.Weight ) continue;
+			var share = layer.Weight / total;
+			for ( var i = 0; i < into.Length; i++ )
+				into[i] = (into[i].Position + (other[i].Position - into[i].Position) * share, RQuat.Blend( into[i].Rotation, other[i].Rotation, share ));
+		}
+	}
+
+	/// <summary>
+	/// The same, but from the waist up they're doing something else as well, such as aiming. What their hips do then
+	/// doesn't throw that off: it's put as upright as that animation has it.
+	/// </summary>
+	/// <param name="upper">What their arms are doing. As in an animation of all of them.</param>
+	/// <param name="share">How much of that shows.</param>
+	/// <param name="whole">How much of it their legs do too.</param>
+	public void Evaluate( IReadOnlyList<Layer> layers, IReadOnlyList<Layer> upper, float share, float whole )
+	{
+		Blend( layers, local );
+		if ( holding is { } around )
+		{
+			Read( around.Clip, around.Time, null, other, around );
+			foreach ( var i in Fingers ) local[i] = other[i];
+		}
+		if ( upper.Count > 0 && (share > 0.001f || whole > 0.001f) && Spine.Length > 0 )
+		{
+			raised ??= new (RVec3, RQuat)[local.Length];
+			ahead.Clear();
+			foreach ( var layer in upper ) ahead.Add( layer with { Heading = layer.Heading + layer.Clip.Facing( axes ) } );
+			Blend( ahead, raised );
+			// How the lowest of the spine stands in each of them, which is measured from the ground and not from the hips
+			var top = Spine[0];
+			var (from, to) = (Standing( local, top ), Standing( raised, top ));
+			var above = From( top );
+			for ( var i = 0; i < local.Length; i++ )
+			{
+				var much = above.Contains( i ) ? Math.Max( share, whole ) : whole;
+				if ( much > 0.001f ) local[i] = (local[i].Position + (raised[i].Position - local[i].Position) * much, RQuat.Blend( local[i].Rotation, raised[i].Rotation, much ));
+			}
+			var hips = Standing( local, skeleton.Bones[top].Parent );
+			local[top] = (local[top].Position, (hips.Inverse() * RQuat.Blend( from, to, Math.Max( share, whole ) )).Normalized());
+		}
+		Hang();
+	}
+	(RVec3 Position, RQuat Rotation)[] raised;
+	readonly List<Layer> ahead = [];
+
+	/// <summary>Has the right hand closed around something, as it is in an animation, whatever the rest of them does.</summary>
+	public void Hold( Layer? around ) => holding = around;
+	Layer? holding;
+	/// <summary>Everything that hangs from the right hand, but not the hand itself.</summary>
+	int[] Fingers => fingers ??= new[] { "Char_R_Hand", "wrist_r" }.Select( skeleton.IndexOfName ).FirstOrDefault( x => x >= 0, -1 ) is var top and >= 0 ? [.. From( top ).Where( x => x != top )] : [];
+	int[] fingers;
+
+	/// <summary>Which way a bone is turned, before everything is put together.</summary>
+	RQuat Standing( (RVec3 Position, RQuat Rotation)[] of, int bone )
+	{
+		var turn = RQuat.Identity;
+		for ( ; bone >= 0; bone = skeleton.Bones[bone].Parent ) turn = of[bone].Rotation * turn;
+		return turn.Normalized();
+	}
+
+	/// <summary>The bones of their back, from the hips up. Empty for what has none these games know.</summary>
+	public int[] Spine => spine ??= new[] { "Char_Spine Char_Spine1 Char_Spine2 Char_Spine3", "spine00 spine01 spine02 spine03" }
+		.Select( x => x.Split( ' ' ).Select( skeleton.IndexOfName ).Where( i => i >= 0 ).ToArray() ).FirstOrDefault( x => x.Length > 1 ) ?? [];
+	int[] spine;
+
+	/// <summary>A bone and everything that hangs from it.</summary>
+	HashSet<int> From( int top )
+	{
+		if ( under.TryGetValue( top, out var known ) ) return known;
+		var found = new HashSet<int> { top };
+		for ( var i = top + 1; i < skeleton.Bones.Length; i++ ) if ( found.Contains( skeleton.Bones[i].Parent ) ) found.Add( i );
+		return under[top] = found;
+	}
+	readonly Dictionary<int, HashSet<int>> under = [];
+
+	/// <summary>The right hand, where a gun goes. Minus one if they have none these games know.</summary>
+	public int Hand => hand ??= new[] { "Char_R_Hand", "wrist_r_Attachment", "wrist_r" }.Select( skeleton.IndexOfName ).Where( x => x >= 0 ).FirstOrDefault( -1 );
+	int? hand;
+
+	/// <summary>Which way something goes, in degrees to the left and up.</summary>
+	internal static (float Yaw, float Pitch) Way( Vector3 v ) => (MathF.Atan2( v.y, v.x ) * (180 / MathF.PI), MathF.Atan2( v.z, MathF.Sqrt( v.x * v.x + v.y * v.y ) ) * (180 / MathF.PI));
+
+	/// <summary>Twists their back, a little in every bone of it, without leaning them over.</summary>
+	/// <param name="yaw">Degrees to the left.</param>
+	/// <param name="pitch">Degrees up.</param>
+	/// <param name="facing">Which way they'll be facing once they have, as up and down is around whatever is to the left of that.</param>
+	public void Twist( float yaw, float pitch, float facing )
+	{
+		if ( Spine.Length == 0 ) return;
+		var (sin, cos) = MathF.SinCos( facing * MathF.PI / 180 );
+		var left = axes.FromDirection( new RVec3( -sin, cos, 0 ) );
+		var (s, c) = MathF.SinCos( -pitch / Spine.Length * MathF.PI / 360 );
+		var turn = new RQuat( left.X * s, left.Y * s, left.Z * s, c ) * Turned( yaw / Spine.Length );
+		foreach ( var bone in Spine )
+		{
+			var centre = pose[bone].Position;
+			foreach ( var i in From( bone ) ) pose[i] = (centre + turn.Rotate( pose[i].Position - centre ), (turn * pose[i].Rotation).Normalized());
+		}
+	}
+
+	/// <param name="inPlace">For someone who's being moved, how far the animation has turned them and whether they're in the air.</param>
+	void Read( RageClip clip, float time, RageClip face, (RVec3, RQuat)[] into, Layer? inPlace = null )
+	{
+		var expressive = controls is not null && controls.Work( clip, time );
+		for ( var i = 0; i < into.Length; i++ )
+		{
+			var bone = skeleton.Bones[i];
+			var position = clip?.Position( TrackId.BonePosition, bone.Id, time ) ?? face?.Position( TrackId.BonePosition, bone.Id, time ) ?? bone.Position;
+			var animated = clip?.Rotation( TrackId.BoneRotation, bone.Id, time ) ?? face?.Rotation( TrackId.BoneRotation, bone.Id, time );
+			var rotation = animated ?? bone.Rotation;
+			var (with, roll) = skeleton.Followers[i];
+			if ( animated is null && with >= 0 )
+			{
+				var leader = skeleton.Bones[with];
+				if ( clip?.Rotation( TrackId.BoneRotation, leader.Id, time ) is { } led ) rotation = RageSkeleton.Follow( rotation, leader.Rotation, led, roll );
+			}
+			if ( expressive )
+			{
+				position = controls.Position( bone.Id, bone.Position ) ?? position;
+				rotation = controls.Rotation( bone.Id, bone.Rotation ) ?? rotation;
+			}
+			if ( bone.Parent < 0 && clip?.Position( TrackId.MoverPosition, 0, time ) is { } travel )
+			{
+				var turn = clip.Rotation( TrackId.MoverRotation, 0, time ) ?? RQuat.Identity;
+				if ( inPlace is { } layer )
+				{
+					turn = Turned( -layer.Heading ) * turn;
+					travel = Raised( layer.Airborne ? 0 : axes.Position( travel ).Z - clip.Above( axes ) );
+				}
+				position = travel + turn.Rotate( position );
+				rotation = turn * rotation;
+			}
+			into[i] = (position, rotation);
+		}
+	}
+
+	void Hang()
+	{
+		for ( var i = 0; i < pose.Length; i++ )
+		{
+			var (position, rotation) = local[i];
+			var above = skeleton.Bones[i].Parent;
+			if ( above < 0 ) { pose[i] = (position, rotation.Normalized()); continue; }
+			var parent = pose[above];
+			pose[i] = (parent.Position + parent.Rotation.Rotate( position ), (parent.Rotation * rotation).Normalized());
+		}
+	}
+
+	/// <summary>Whether a clip moves this one's bones, rather than those of some other sort of animal.</summary>
+	public bool Fits( RageClip clip )
+	{
+		int known = 0, all = 0;
+		foreach ( var (track, bone) in clip.Tracks )
+			if ( track == TrackId.BoneRotation ) { all++; if ( skeleton.IndexOfId( bone ) >= 0 ) known++; }
+		return all > 0 && known > all / 2;
+	}
+
+	/// <summary>Upwards, in the game's own axes.</summary>
+	RVec3 Up => axes == RageAxes.ZUp ? new RVec3( 0, 0, 1 ) : new RVec3( 0, 1, 0 );
+	RVec3 Raised( float inches ) => Up * (inches / RageAxes.InchesPerMetre);
+	RQuat Turned( float degrees )
+	{
+		var (sin, cos) = MathF.SinCos( degrees * MathF.PI / 360 );
+		return new( Up.X * sin, Up.Y * sin, Up.Z * sin, cos );
+	}
+
+	/// <summary>What they can do on foot, once <see cref="RageGameMount.MovesOf"/> has read it, and how far to raise them for that.</summary>
+	internal MoveSet Moves { get; set; }
+	/// <summary>What it can do, for an animal.</summary>
+	internal AnimalMoves Animal { get; set; }
+	internal float Lift { get; set; }
+
+	/// <summary>The wheels of a vehicle, by their bone: where the middle of each is on the model, and how big it is.</summary>
+	public IReadOnlyDictionary<string, (Vector3 Middle, float Radius)> Wheels { get; init; }
+	/// <summary>Everything a vehicle is but its wheels and the pole its horses pull it by.</summary>
+	public BBox Shell { get; init; }
+
+	/// <summary>The height of the lowest part of them as they were modelled, which is the soles of their feet.</summary>
+	public float Sole { get; init; }
+
+	/// <summary>
+	/// How far to raise them so they stand on the ground. GTA IV's people are placed by their hips and RDR1's by their
+	/// feet, so it's worked out from what they look like standing.
+	/// </summary>
+	public float Standing( RageClip idle )
+	{
+		if ( legs.Both.Length == 0 || idle is null ) return -Sole;
+		Evaluate( [new Layer( idle, 0, 1, false, 0 )] );
+		bind ??= ModelFactory.BindPose( axes, skeleton );
+		return -legs.Both.Min( x => Bone( x.Toe ).Position.z - (bind[x.Toe].Position.z - Sole) );
+	}
+
+	/// <summary>Where their hips are, in model space.</summary>
+	public Vector3 Hips => Bone( legs.Both.Length == 0 ? 0 : Math.Max( 0, skeleton.Bones[legs.Both[0].Hip].Parent ) ).Position;
+	public int Feet => legs.Both.Length;
+	/// <summary>Which way their hips face, in degrees, in model space.</summary>
+	public float Facing
+	{
+		get
+		{
+			if ( legs.Both.Length < 2 ) return 0;
+			var across = Bone( legs.Both[0].Hip ).Position - Bone( legs.Both[1].Hip ).Position;
+			return Degrees.Wrap( MathF.Atan2( across.y, across.x ) * (180 / MathF.PI) - 90 );
+		}
+	}
+	/// <summary>Where the ball of a foot is, in model space, and how far off the ground that is when they stand.</summary>
+	public (Vector3 Place, float Height) Foot( int side )
+	{
+		bind ??= ModelFactory.BindPose( axes, skeleton );
+		var toe = legs.Both[side].Toe;
+		return (Bone( toe ).Position, bind[toe].Position.z - Sole);
+	}
+	/// <summary>Bends a leg to put its foot higher or lower than the animation does, and tilts it to lie on a slope.</summary>
+	/// <param name="up">Which way is away from the ground there, in model space.</param>
+	public void Plant( int side, float raise, Vector3 up )
+	{
+		var leg = legs.Both[side];
+		if ( up.z < 0.995f )
+		{
+			var before = Bone( leg.Toe ).Position.z;
+			// Back to the game's axes, which are only turned from these
+			var there = axes == RageAxes.ZUp ? new RVec3( -up.y, up.x, up.z ) : new RVec3( -up.y, up.z, -up.x );
+			legs.Turn( pose, leg.Ankle, Legs.Between( Raised( 1 ), there ) );
+			// It turns at the ankle, but it's the ball of the foot that has to end up on the ground
+			raise += before - Bone( leg.Toe ).Position.z;
+		}
+		if ( MathF.Abs( raise ) > 0.05f ) legs.Reach( pose, leg, pose[leg.Ankle].Position + Raised( raise ) );
+	}
+
+	public Transform Bone( int index ) => ModelFactory.ToTransform( axes, pose[index].Position, pose[index].Rotation );
+
+	/// <summary>The end of a thing that's furthest forward as it was modelled, and the bone that's on.</summary>
+	public (Vector3 Place, int Bone) Front { get; init; }
+
+	/// <summary>Where that is now and which way it points, in model space.</summary>
+	public Transform Muzzle()
+	{
+		var bone = Math.Clamp( Front.Bone, 0, pose.Length - 1 );
+		var now = Bone( bone );
+		bind ??= ModelFactory.BindPose( axes, skeleton );
+		return new Transform( now.PointToWorld( bind[bone].PointToLocal( Front.Place ) ), now.Rotation * bind[bone].Rotation.Inverse );
+	}
+
+	/// <summary>
+	/// Places on a gun, in model space as it was modelled: "grip" for the hand that fires it, "hold" for the other one,
+	/// "muzzle", "eject" and "holster".
+	/// </summary>
+	public IReadOnlyDictionary<string, Transform> Marks { get; init; } = new Dictionary<string, Transform>();
+
+	/// <summary>Whether this is somebody, or a horse, and not a thing.</summary>
+	public bool HasSpine => skeleton.IndexOfName( "spine00" ) >= 0;
+
+	/// <summary>How far a point is from the nearest bone, and which that is. Both in model space.</summary>
+	public float Closest( Vector3 point, out int bone )
+	{
+		(bone, var best) = (0, float.MaxValue);
+		// The first only holds the rest
+		for ( var i = 1; i < pose.Length; i++ )
+			if ( ModelFactory.ToVector( axes.Position( pose[i].Position ) ).Distance( point ) is var away && away < best ) (bone, best) = (i, away);
+		return best;
+	}
+
+	/// <summary>Where a point on a bone would be if they stood as they were modelled. Both in model space.</summary>
+	public Vector3 Unposed( int bone, Vector3 point ) => (bind ??= ModelFactory.BindPose( axes, skeleton ))[bone].PointToWorld( Bone( bone ).PointToLocal( point ) );
+	Transform[] bind;
+
+	/// <param name="root">Where the pose is relative to, in the world.</param>
+	public void Apply( SkinnedModelRenderer renderer, Transform root )
+	{
+		// s&box describes these as being in the world, but takes them relative to the model, as its own ragdolls give them
+		var model = renderer.WorldTransform;
+		for ( var i = 0; i < pose.Length; i++ )
+			renderer.TrySetBoneTransform( names[i], model.ToLocal( root.ToWorld( Bone( i ) ) ) );
+	}
+
+	/// <summary>How far the model is being drawn from where <see cref="Apply"/> put it. Minus one if there's no telling.</summary>
+	public float Error( SkinnedModelRenderer renderer, Transform root )
+	{
+		var worst = -1f;
+		for ( var i = 0; i < pose.Length; i += Math.Max( 1, pose.Length / 8 ) )
+			if ( renderer.TryGetBoneTransform( names[i], out var drawn ) ) worst = Math.Max( worst, drawn.Position.Distance( root.ToWorld( Bone( i ) ).Position ) );
+		return worst;
+	}
+}

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Format checks that run without s&box. Set GTAIV_TEST_ROOT and RDR1_TEST_ROOT to also check installed games. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework Condition="'$(TargetFramework)' == ''">net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <UseAppHost>false</UseAppHost>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <Compile Include="..\Code\Core\**\*.cs" LinkBase="Core" />
+    <Compile Include="..\Code\Rdr1\Rpf6Archive.cs;..\Code\Rdr1\Rdr1Names.cs" LinkBase="Rdr1" />
+    <Compile Include="..\Code\GtaIV\Gta4ExecutableKeyResolver.cs;..\Code\GtaIV\Img3Archive.cs;..\Code\GtaIV\Rpf2Header.cs;..\Code\GtaIV\Rpf2ArchiveIndex.cs;..\Code\GtaIV\Rpf2Aes256.cs;..\Code\GtaIV\Gta4MountPathPolicy.cs" LinkBase="GtaIV" />
+    <None Include="fixtures\*" CopyToOutputDirectory="PreserveNewest" LinkBase="fixtures" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,88 @@
+using RageMounts.Core.Graphics;
+using RageMounts.Core.Weapons;
+
+namespace RageMounts.Gameplay;
+
+/// <summary>What's on the screen while they've something in their hands, as each game has it.</summary>
+internal sealed partial class RageArms
+{
+	static readonly Vector2[] Across = [new( 1, 0 ), new( -1, 0 ), new( 0, 1 ), new( 0, -1 )], Corners = [new( 1, 1 ), new( -1, 1 ), new( 1, -1 ), new( -1, -1 )];
+
+	/// <summary>The crosshair, how much is loaded and what's in their hand.</summary>
+	public void Draw()
+	{
+		if ( pawn.Scene.Camera is not { } camera || !camera.IsValid() || stowed ) return;
+		using var painter = camera.BeginHud();
+		var size = Screen.Size;
+		var (centre, scale) = (size / 2, size.y / 1080);
+		var spec = held?.Spec;
+		if ( focused ) Block( painter, new Rect( 0, 0, size.x, size.y ), new Color( 0.62f, 0.3f, 0.1f, 0.16f ) );
+		if ( Scoped ) Scope( painter, size, scale );
+		else if ( Pointing && spec is { Melee: false } ) Reticle( painter, spec, centre, scale );
+		if ( hitMark > 0 )
+			foreach ( var way in Corners ) Line( painter, centre + way * 8 * scale, centre + way * 14 * scale, 2 * scale, Color.White.WithAlpha( Math.Min( 1, hitMark * 6 ) ) );
+
+		var right = new Vector2( size.x - 60 * scale, size.y - 74 * scale );
+		if ( spec is { Melee: false } && (play.InHand || spec.Thrown) )
+			Say( painter, spec.Thrown ? $"{play.Loaded + play.Spare}" : $"{play.Loaded} / {play.Spare}", 34 * scale, right, play.Loaded > 0 ? Color.White : new Color( 0.95f, 0.3f, 0.25f ) );
+		if ( named > 0 || swapping )
+		{
+			var name = swapping ? wanted is null ? "Unarmed" : wanted.Spec?.Title ?? wanted.Name : spec?.Title ?? "Unarmed";
+			Say( painter, swapping && wanted is { Kit: null } ? $"{name}, loading" : name, 22 * scale, right - new Vector2( 0, 40 * scale ), Color.White );
+		}
+		if ( body.Game != RageGame.Rdr1 || !focused && focus > 0.99f ) return;
+		// How much more of Dead Eye there is
+		var bar = new Rect( centre.x - 90 * scale, size.y - 46 * scale, 180 * scale, 7 * scale );
+		Block( painter, bar, Color.Black.WithAlpha( 0.5f ) );
+		Block( painter, new Rect( bar.Left, bar.Top, bar.Width * focus, bar.Height ), new Color( 0.85f, 0.16f, 0.1f ) );
+	}
+
+	void Reticle( Painter painter, WeaponSpec spec, Vector2 centre, float scale )
+	{
+		var colour = (onSomebody ? new Color( 0.92f, 0.16f, 0.12f ) : Color.White).WithAlpha( 0.9f * play.Steady );
+		var dark = Color.Black.WithAlpha( 0.55f * play.Steady );
+		if ( body.Game == RageGame.Rdr1 )
+		{
+			// A single dot, with a ring around it for a shotgun
+			if ( spec.Pellets > 1 ) { painter.Fill = colour; painter.Ring( centre, 28 * scale, 30 * scale ); }
+			Dot( painter, centre, 3.5f * scale, dark );
+			Dot( painter, centre, 2.3f * scale, colour );
+			return;
+		}
+		var gap = (7 + spec.Spread * 5 + Math.Min( 16, flinch * 3 ) + Math.Min( 10, pawn.Velocity.Length / 20 )) * scale;
+		foreach ( var way in Across )
+		{
+			Line( painter, centre + way * gap, centre + way * (gap + 9 * scale), 4 * scale, dark );
+			Line( painter, centre + way * (gap + scale), centre + way * (gap + 8 * scale), 2 * scale, colour );
+		}
+		Dot( painter, centre, 1.6f * scale, colour );
+	}
+
+	static void Block( Painter painter, Rect rect, Color colour ) { painter.Stroke = Stroke.None; painter.Fill = colour; painter.Rect( rect ); }
+	static void Dot( Painter painter, Vector2 at, float radius, Color colour ) { painter.Stroke = Stroke.None; painter.Fill = colour; painter.Circle( at, radius ); }
+	static void Line( Painter painter, Vector2 from, Vector2 to, float width, Color colour ) { painter.Stroke = new Stroke( colour, width ); painter.Line( from, to ); painter.Stroke = Stroke.None; }
+
+	static void Say( Painter painter, string text, float size, Vector2 right, Color colour )
+	{
+		var box = new Rect( right.x - 800, right.y - size, 800, size * 1.4f );
+		var style = TextStyle.Default.WithSize( size ).WithBold().WithAlignment( TextFlag.RightCenter );
+		painter.TextStyle = style.WithColor( Color.Black.WithAlpha( 0.7f ) );
+		painter.Text( text, new Rect( box.Left + size * 0.07f, box.Top + size * 0.07f, box.Width, box.Height ) );
+		painter.TextStyle = style.WithColor( colour );
+		painter.Text( text, box );
+	}
+
+	static void Scope( Painter painter, Vector2 size, float scale )
+	{
+		var (centre, radius) = (size / 2, size.y * 0.46f);
+		// Wide enough to cover everything that isn't in it
+		painter.Stroke = Stroke.None;
+		painter.Fill = Color.Black;
+		painter.Ring( centre, radius, radius + size.x );
+		foreach ( var way in Across )
+		{
+			Line( painter, centre + way * 6 * scale, centre + way * radius, 1.5f * scale, Color.Black.WithAlpha( 0.9f ) );
+			Line( painter, centre + way * radius * 0.45f, centre + way * radius, 5 * scale, Color.Black );
+		}
+	}
+}

@@ -1,0 +1,617 @@
+using RageMounts.Core;
+using RageMounts.Core.Animation;
+using RageMounts.Core.Audio;
+using RageMounts.Core.Cutscenes;
+using RageMounts.Core.Driving;
+using RageMounts.Core.Graphics;
+using RageMounts.Core.Io;
+using RageMounts.Core.Weapons;
+using RageMounts.Core.World;
+using RageMounts.Gameplay;
+
+namespace RageMounts.Mounting;
+
+/// <summary>What the Q menu and the gameplay components can ask for by name.</summary>
+internal enum AssetKind { Weapon, Vehicle, Character }
+
+/// <summary>A model the mount offers, and where its files are.</summary>
+internal sealed record ModelAsset( AssetKind Kind, string Name, RageFile File, RageFile Textures, RageFile Skeleton )
+{
+	/// <summary>Texture dictionaries it shares with other models.</summary>
+	public IReadOnlyList<RageFile> Shared { get; init; } = [];
+	/// <summary>How an RDR1 character's face moves.</summary>
+	public RageFile Face { get; init; }
+	/// <summary>GTA IV's hats and glasses for this character, and their textures.</summary>
+	public RageFile Props { get; init; }
+	public RageFile PropTextures { get; init; }
+	/// <summary>Set for the player characters of GTA IV, who are stored as loose clothes and body parts.</summary>
+	public RageFileIndex Pieces { get; init; }
+	/// <summary>For RDR1's horses, what they have on.</summary>
+	public Tack Tack { get; init; }
+}
+
+/// <summary>One model of a cutscene's set, and everywhere it stands around the scene's origin.</summary>
+/// <param name="Hash">Which model to take when the file holds several.</param>
+/// <param name="Textures">Where to look for textures it doesn't have itself, in order.</param>
+internal sealed record SetModel( string Name, uint Hash, RageFile File, IReadOnlyList<RageFile> Textures, List<Transform> Places )
+{
+	public string Path( RageGameMount mount ) => $"{mount.Ident}/set/{Name}.vmdl";
+	/// <summary>
+	/// For grass and bushes, of which there are thousands: every place one stands, nearest first. They're joined into one model
+	/// that then goes in the only one of <see cref="Places"/>.
+	/// </summary>
+	public List<Transform> Scattered { get; init; }
+}
+
+/// <summary>Where one of the open world's models is.</summary>
+/// <param name="Hash">Which model to take when the file holds several.</param>
+/// <param name="Textures">Where to look for textures it doesn't have itself, in order.</param>
+internal sealed record WorldFile( RageFile File, uint Hash, IReadOnlyList<RageFile> Textures );
+
+/// <summary>A cutscene's recording, read but not yet turned into a sound. Has one or the other.</summary>
+internal sealed record Recording( RagePcm Pcm, OpusRecording Opus );
+
+/// <summary>
+/// Shared by both games. A subclass indexes its archives and describes its assets, everything after that (models,
+/// textures, clips, prefabs, cutscenes) works from the same neutral data.
+/// </summary>
+public abstract class RageGameMount : BaseGameMount
+{
+	internal abstract RageGame Game { get; }
+	internal abstract RageAxes Axes { get; }
+	internal IRageStorage Storage { get; private protected set; }
+	internal RageFileIndex Files { get; } = new();
+	internal Dictionary<string, ModelAsset> Models { get; } = new( StringComparer.OrdinalIgnoreCase );
+	/// <summary>Everything that can be fought with, by its model.</summary>
+	internal Dictionary<string, WeaponSpec> Weapons { get; } = new( StringComparer.OrdinalIgnoreCase );
+	internal CarColours Paint { get; } = new();
+	private protected Dictionary<string, VehicleSpec> Vehicles { get; } = new( StringComparer.OrdinalIgnoreCase );
+	/// <summary>What the game says about one of its vehicles, or a fair guess.</summary>
+	internal abstract VehicleSpec SpecOf( string vehicle );
+	internal List<string> Cutscenes { get; } = [];
+	/// <summary>The sounds its own list describes.</summary>
+	internal ScriptSounds Sounds => sounds ??= new( this );
+	ScriptSounds sounds;
+	/// <summary>Reads the lists of what sounds are made of, and of what things sound like. The ones to go by first.</summary>
+	internal abstract (List<SoundTable> Sounds, List<SoundTable> Things) ReadSoundLists();
+	/// <summary>What everybody in it has to say.</summary>
+	internal Voices Voices => voices ??= new( this );
+	Voices voices;
+	/// <summary>Whether somebody is a woman, as far as the game says.</summary>
+	internal bool IsWoman( string character ) => Manner( character ).Woman;
+	/// <summary>The game's list of everybody's lines, or null. Any thread.</summary>
+	internal abstract byte[] ReadSpeechList();
+	/// <summary>Reads some of the recordings in a file.</summary>
+	/// <param name="bank">What the list of sounds calls the file, with its folder.</param>
+	/// <param name="wanted">The hashes of the recordings' names.</param>
+	internal abstract List<(uint Wave, short[] Samples, int Rate, float Loud, int Loop)> ReadSounds( string bank, HashSet<uint> wanted );
+	/// <summary>The models of people and vehicles that come and go while playing.</summary>
+	internal ModelShelf Shelf => shelf ??= new( this );
+	ModelShelf shelf;
+
+	readonly object cacheLock = new();
+	readonly Dictionary<(RageTexture, RVec3), RageTexture> masks = [];
+	readonly Dictionary<string, Lazy<Dictionary<string, RageTexture>>> dictionaries = new( StringComparer.OrdinalIgnoreCase );
+	readonly Dictionary<string, List<RageClip>> clips = new( StringComparer.OrdinalIgnoreCase );
+
+	/// <summary>Characters to try, in order, when the controller hasn't been given one.</summary>
+	internal abstract string[] DefaultCharacters { get; }
+
+	internal abstract CutsceneDescription ReadCutscene( string name );
+	/// <summary>The clip dictionary file a cutscene section or movement set names.</summary>
+	internal abstract RageFile FindClips( string name );
+	/// <summary>The recording for a cutscene section, or null. <see cref="RageSoundLoader.Create"/> turns it into a sound.</summary>
+	internal abstract Recording ReadCutsceneAudio( string name );
+
+	/// <summary>Whose face to go by for someone in a scene who has none of their own. They're all built alike.</summary>
+	private protected virtual RageFile UsualFace => null;
+
+	/// <summary>How somebody's face moves, or null if it doesn't.</summary>
+	/// <param name="scene">Whether they're in a cutscene, where everyone's does.</param>
+	internal FaceControls ReadFace( ModelAsset asset, bool scene )
+	{
+		FaceControls Read( RageFile file ) => file is null ? null : Try( file.Name, () => FaceControls.Read( file.ReadResource() ) );
+		return Read( asset.Face ) ?? (scene ? Read( UsualFace ) : null);
+	}
+
+	/// <summary>Everything a gun does that can be heard, or null if there's no telling. Only RDR1's scenes need it.</summary>
+	internal virtual List<RdrSound> ReadGun( string model ) => null;
+	/// <summary>Notes in the log what the game's sound settings have on a recording, to tell how close a worked out start is.</summary>
+	internal virtual void NoteSoundSettings( string name ) { }
+	/// <summary>Finds the models that make up the interior or map piece around a cutscene. Nothing is loaded yet.</summary>
+	internal abstract List<SetModel> FindSet( CutsceneDescription scene, CutsceneSection section );
+	/// <summary>Lights the map keeps for this scene. GTA IV animates its scene lights instead.</summary>
+	internal virtual List<StageLight> FindLights( CutsceneDescription scene, CutsceneSection section ) => [];
+	/// <summary>The files for a cutscene's actor. Props aren't offered in the menu, but a scene can still use them.</summary>
+	internal abstract ModelAsset FindActor( CutsceneDescription scene, string name );
+
+	/// <summary>The files for something a character wears, such as a hat, or null. Only RDR1 keeps those apart.</summary>
+	internal virtual ModelAsset FindExtra( string name ) => null;
+
+	/// <summary>What the game's whole map is called.</summary>
+	internal abstract string WorldName { get; }
+	/// <summary>The map as something to pick from the list of maps, and the name of its file there. Null if the game's map isn't here.</summary>
+	private protected abstract (string File, ResourceLoader Loader)? WorldScene { get; }
+	/// <summary>A picture the game has of its map, or null. Main thread only.</summary>
+	internal virtual Texture WorldPicture() => null;
+	/// <summary>Metres it's usual to see on it, where the haze has become the only thing there is.</summary>
+	internal abstract float Sight { get; }
+	/// <summary>What its skies are like, or null if that's not to be found. Any thread.</summary>
+	internal abstract Skies ReadSkies();
+	/// <summary>Its pictures of the moon and the stars, either of which can be null. Any thread.</summary>
+	internal virtual (RageTexture Moon, RageTexture Stars) ReadSkyPictures() => default;
+	/// <summary>The drawing it has of its map, or null if that isn't here.</summary>
+	internal virtual MapSheet MapSheet => null;
+	/// <summary>Where on it to start, in its own metres. A little above the ground is fine.</summary>
+	internal abstract RVec3 WorldStart { get; }
+	/// <summary>
+	/// Everything there is on the game's map and where, but nothing of what it looks like. Takes a moment the first time, so
+	/// do it off the main thread.
+	/// </summary>
+	internal abstract WorldMap ReadWorld();
+	/// <summary>The files of one of the map's models, or null if the game hasn't got it.</summary>
+	internal abstract WorldFile FindWorldFile( WorldKind kind );
+	/// <summary>What the numbers on the map's collision mean.</summary>
+	internal abstract string[] ReadSolidNames();
+	/// <summary>Finds out where everything solid is. Call <see cref="ReadWorld"/> first.</summary>
+	internal abstract SolidMap OpenSolids( WorldMap map );
+	/// <summary>The squares of the map where something grows. Only RDR1's trees and grass are apart from the rest.</summary>
+	internal virtual IReadOnlyList<RdrField> Fields => [];
+	internal virtual List<PlantPatch> ReadField( RdrField field ) => [];
+	internal virtual WorldFile FindPlant( string model ) => null;
+
+	/// <summary>Every road the game's own traffic uses. Reads files, so do it off the main thread.</summary>
+	internal abstract RoadMap ReadRoads();
+	/// <summary>Where the game's own people walk.</summary>
+	internal abstract WalkMap OpenWalks();
+	/// <summary>Finds who and what belongs at a place, in the game's metres. Call <see cref="ReadWorld"/> first.</summary>
+	internal abstract Func<RVec3, Crowd> ReadPopulace();
+	/// <summary>Whether there are people walking about at a place, or only passing through.</summary>
+	internal virtual bool IsLived( RVec3 place ) => true;
+
+	/// <summary>Which of a map's placements stand on each square of its collision.</summary>
+	/// <param name="solid">Whether one of its models can be bumped into.</param>
+	private protected static Dictionary<(int X, int Y), List<int>> StandingOn( WorldMap map, Func<int, bool> solid )
+	{
+		var result = new Dictionary<(int, int), List<int>>();
+		for ( var i = 0; i < map.Nodes.Length; i++ )
+		{
+			ref readonly var node = ref map.Nodes[i];
+			if ( node.Kind < 0 || !solid( node.Kind ) ) continue;
+			var (a, b) = map.Flat( node.Middle );
+			var square = ((int)MathF.Floor( a / SolidMap.Size ), (int)MathF.Floor( b / SolidMap.Size ));
+			if ( !result.TryGetValue( square, out var list ) ) result[square] = list = [];
+			list.Add( i );
+		}
+		return result;
+	}
+
+	/// <summary>
+	/// Does many small jobs on this thread and a few others. Helpers that never get to start aren't waited for, so this
+	/// can't hang when every other thread is busy.
+	/// </summary>
+	private protected static void SideBySide( int count, Action<int> job )
+	{
+		if ( count == 0 ) return;
+		int next = -1, done = 0;
+		var finished = new TaskCompletionSource();
+		for ( var i = 1; i < 4; i++ ) _ = GameTask.RunInThreadAsync( Work );
+		Work();
+		finished.Task.Wait();
+
+		void Work()
+		{
+			for ( int i; (i = System.Threading.Interlocked.Increment( ref next )) < count; )
+				try { job( i ); }
+				finally { if ( System.Threading.Interlocked.Increment( ref done ) == count ) finished.SetResult(); }
+		}
+	}
+
+	/// <summary>Set when the PC ran out of memory while loading, so whatever can be left out is.</summary>
+	internal bool LowMemory { get; set; }
+
+	/// <summary>How many times it has. Whoever sees this change can let go of what it doesn't need, and try again later.</summary>
+	internal int Shortages => shortages;
+	int shortages;
+
+	/// <summary>Whether something went wrong only because the PC had no memory left. s&amp;box doesn't let addons name this kind of error.</summary>
+	internal static bool IsShortage( Exception e ) => e is not null && (e.Message.Contains( "OutOfMemory" ) || e.Message.Contains( "Insufficient system resources" ) || IsShortage( e.InnerException ));
+
+	/// <summary>Notes that the PC ran out of memory, and says so the first time.</summary>
+	internal void RanShort( string what )
+	{
+		System.Threading.Interlocked.Increment( ref shortages );
+		if ( !LowMemory ) Warn( $"the PC ran out of memory reading '{what}', so less is shown for a while. Closing other programs helps" );
+		LowMemory = true;
+	}
+
+	/// <summary>How many files still to be read want each texture dictionary, so it can go after the last of them.</summary>
+	readonly Dictionary<string, int> wanted = new( StringComparer.OrdinalIgnoreCase );
+
+	/// <summary>Says which texture dictionaries are about to be used. <see cref="ReadSetModels"/> lets go of them again.</summary>
+	internal void Expect( IEnumerable<SetModel> models )
+	{
+		lock ( cacheLock ) foreach ( var file in models.SelectMany( x => x.Textures ).DistinctBy( x => x.Source ) ) wanted[file.Source] = wanted.GetValueOrDefault( file.Source ) + 1;
+	}
+
+	/// <summary>Lets go of the decoded textures that only this model uses.</summary>
+	internal void Forget( ModelAsset asset ) => Forget( asset.Shared.Where( x => x.Stem.StartsWith( asset.Name, StringComparison.OrdinalIgnoreCase ) ).Append( asset.Textures ).OfType<RageFile>() );
+
+	/// <summary>Lets go of decoded textures. Any that are on the graphics card stay there.</summary>
+	internal void Forget( IEnumerable<RageFile> files )
+	{
+		lock ( cacheLock )
+			foreach ( var file in files )
+			{
+				var left = wanted.GetValueOrDefault( file.Source ) - 1;
+				if ( left > 0 ) { wanted[file.Source] = left; continue; }
+				wanted.Remove( file.Source );
+				dictionaries.Remove( file.Source );
+			}
+	}
+
+	/// <summary>Reads set models that share a <see cref="SetModel.File"/>, so it's only opened once.</summary>
+	internal IEnumerable<PreparedModel> ReadSetModels( IReadOnlyList<SetModel> models )
+	{
+		var file = models[0].File;
+		Dictionary<uint, RageModel> found = null;
+		if ( file.Extension is ".wdd" or ".wvd" )
+		{
+			var wanted = models.Select( x => x.Hash ).ToHashSet();
+			found = Try( file.Name, () => DrawableReader.ReadDictionary( file.ReadResource(), Game, file.Stem, Warn, wanted ), [] ).GroupBy( x => x.Hash ).ToDictionary( x => x.Key, x => x.First().Model );
+		}
+		foreach ( var model in models )
+			if ( Try( model.Name, () => Read( model ) ) is { } ready ) yield return ready;
+		Forget( models.SelectMany( x => x.Textures ).DistinctBy( x => x.Source ) );
+
+		PreparedModel Read( SetModel model )
+		{
+			var source = found is not null ? found.GetValueOrDefault( model.Hash )
+				: file.Extension == ".wft" ? DrawableReader.ReadFragment( file.ReadResource(), Game, model.Name ) : DrawableReader.ReadDrawable( file.ReadResource(), Game, model.Name );
+			var ready = source is null ? null : ModelFactory.Prepare( this, model.Path( this ), [source], source.Skeleton, model.Textures, Outline.None, forScene: true );
+			return ready is null || model.Scattered is null ? ready : ready.Repeated( model.Scattered );
+		}
+	}
+
+	internal void Warn( string message ) => Log.Warning( $"{Title}: {message}" );
+	internal void Say( string message ) => Log.Info( $"{Title}: {message}" );
+
+	/// <summary>Runs one step of loading. A bad file is reported and skipped, it never takes the mount down.</summary>
+	internal T Try<T>( string what, Func<T> action, T fallback = default )
+	{
+		try { return action(); }
+		catch ( Exception e ) when ( IsShortage( e ) )
+		{
+			// Whatever this was for is better missing than taking the game down
+			RanShort( what );
+			return fallback;
+		}
+		catch ( Exception e ) when ( e is IOException or ArithmeticException )
+		{
+			Warn( $"{what}: {e.Message}" );
+			return fallback;
+		}
+	}
+
+	internal void Register( MountContext context )
+	{
+		foreach ( var asset in Models.Values )
+		{
+			var folder = asset.Kind switch { AssetKind.Weapon => "weapons", AssetKind.Vehicle => "vehicles", _ => "characters" };
+			context.Add( ResourceType.Model, $"models/{folder}/{asset.Name}", new RageModelLoader( asset ) );
+			// What they carry but can't fight with is only something to put down somewhere
+			if ( asset.Kind == AssetKind.Weapon && !Weapons.ContainsKey( asset.Name ) ) continue;
+			if ( asset.Kind != AssetKind.Weapon ) context.Add( ResourceType.Model, $"models/previews/{asset.Name}", new RagePreviewLoader( asset ) { Flags = ResourceFlags.DeveloperOnly } );
+			ResourceLoader prefab = asset.Kind switch
+			{
+				AssetKind.Weapon => new WeaponPrefabLoader( asset ),
+				AssetKind.Vehicle => new VehiclePrefabLoader( asset ),
+				_ => new CharacterPrefabLoader( asset )
+			};
+			prefab.Tags.Add( asset.Kind switch { AssetKind.Weapon => "weapon", AssetKind.Vehicle => "item", _ => "npc" } );
+			// So the RAGE page can leave them out of who there is to play as
+			if ( Game == RageGame.Rdr1 && asset.Kind == AssetKind.Character && AnimalMoves.Is( asset.Name ) ) prefab.Tags.Add( "animal" );
+			context.Add( ResourceType.PrefabFile, $"entities/{folder}/{asset.Name}", prefab );
+			if ( asset.Kind != AssetKind.Weapon ) continue;
+			context.Add( ResourceType.PrefabFile, $"entities/weapons/world/{asset.Name}", new WeaponModelPrefabLoader( asset, firstPerson: false ) { Flags = ResourceFlags.DeveloperOnly } );
+			context.Add( ResourceType.PrefabFile, $"entities/weapons/view/{asset.Name}", new WeaponModelPrefabLoader( asset, firstPerson: true ) { Flags = ResourceFlags.DeveloperOnly } );
+		}
+		if ( WorldScene is { } map ) context.Add( ResourceType.Scene, $"maps/{map.File}", map.Loader );
+		foreach ( var name in Cutscenes )
+		{
+			var loader = new CutscenePrefabLoader( name );
+			// What the RAGE page looks for. They're not things to spawn, so the stock Entities tab doesn't list them.
+			loader.Tags.Add( "cutscene" );
+			context.Add( ResourceType.PrefabFile, $"entities/cutscenes/{name}", loader );
+		}
+	}
+
+	internal static string ModelPath( RageGameMount mount, string name ) => mount.Models.TryGetValue( name, out var asset )
+		? $"mount://{mount.Ident}/models/{(asset.Kind switch { AssetKind.Weapon => "weapons", AssetKind.Vehicle => "vehicles", _ => "characters" })}/{asset.Name}.vmdl"
+		: null;
+
+	internal List<RageClip> Clips( string name )
+	{
+		if ( string.IsNullOrEmpty( name ) ) return [];
+		lock ( cacheLock ) if ( clips.TryGetValue( name, out var known ) ) return known;
+		var file = FindClips( name );
+		var loaded = file is null ? [] : Try( $"animations '{name}'", () => RageClip.ReadDictionary( file.ReadResource(), Game, x => Warn( $"{name}: {x}" ) ), [] );
+		if ( file is null ) Warn( $"animation dictionary '{name}' wasn't found" );
+		lock ( cacheLock ) clips[name] = loaded;
+		return loaded;
+	}
+
+	/// <summary>How somebody moves: the style their game gives them, and whether they're a woman or one of the leads.</summary>
+	private protected abstract (string Style, bool Woman, bool Lead) Manner( string character );
+
+	/// <summary>The animation of someone sitting in a driver's seat.</summary>
+	internal abstract (string File, string Name) Sitting { get; }
+
+	/// <summary>Reads a single animation out of a file, or null.</summary>
+	internal RageClip ReadClip( string name, string clip ) => FindClips( name ) is not { } file ? null
+		: Try( $"animation '{clip}'", () => RageClip.ReadDictionary( file.ReadResource(), Game, null, x => x == clip ).FirstOrDefault() );
+
+	/// <summary>
+	/// One of the game's animations by its name, looked for in several files, first ones first. Null if none has it. What's
+	/// been asked for is kept, as people in cars all sit alike. Reads files, so do it off the main thread.
+	/// </summary>
+	internal RageClip Action( string name, params string[] files )
+	{
+		foreach ( var file in files )
+		{
+			if ( string.IsNullOrEmpty( file ) ) continue;
+			RageClip known;
+			var key = $"{file}/{name}".ToLowerInvariant();
+			lock ( actions )
+				if ( !actions.TryGetValue( key, out known ) )
+				{
+					bool Is( string x ) => x.Equals( name, StringComparison.OrdinalIgnoreCase );
+					known = actions[key] = FindClips( file ) is not { } found ? null : Try( $"animation '{name}'", () => RageClip.ReadDictionary( found.ReadResource(), Game, null, Is ), [] ).FirstOrDefault( x => Is( x.Name ) || x.Aliases.Any( a => Is( a.Name ) ) );
+				}
+			if ( known is not null ) return known;
+		}
+		return null;
+	}
+	readonly Dictionary<string, RageClip> actions = [];
+
+	/// <summary>
+	/// Everything somebody can do on foot. Reading and measuring it takes a moment, so do it off the main thread. It's kept
+	/// with their rig.
+	/// </summary>
+	internal MoveSet MovesOf( string character, RageRig rig )
+	{
+		lock ( rig )
+		{
+			if ( rig.Moves is not null ) return rig.Moves;
+			// Animals have animations of their own, and people's would only tie them in knots
+			if ( rig.Feet == 0 || Game == RageGame.Rdr1 && AnimalMoves.Is( character ) ) return rig.Moves = new MoveSet();
+			var manner = Manner( character );
+			MoveSet set;
+			// Most people of a kind move alike, so they share what's been read
+			lock ( moveSets )
+				if ( !moveSets.TryGetValue( manner, out set ) )
+				{
+					set = moveSets[manner] = MoveSet.Build( Game, Axes, rig.Skeleton, name => FindClips( name ) is not { } file ? null
+						: Try( $"animations '{name}'", () => RageClip.ReadDictionary( file.ReadResource(), Game, x => Warn( $"{name}: {x}" ), x => MoveSet.Wanted( Game, x ) ), [] ), manner.Style, manner.Woman, manner.Lead );
+					if ( set.Idle is null || set.Gaits.Length < 3 ) Warn( $"'{character}' can't do everything on foot, as these animations weren't found: {string.Join( ", ", set.Missing.Take( 12 ) )}" );
+				}
+			rig.Lift = rig.Standing( set.Idle?.Clip );
+			return rig.Moves = set;
+		}
+	}
+	readonly Dictionary<(string Style, bool Woman, bool Lead), MoveSet> moveSets = [];
+
+	/// <summary>The same with something in their hands. Off the main thread too.</summary>
+	internal MoveSet MovesOf( string character, RageRig rig, Carry carry )
+	{
+		var usual = MovesOf( character, rig );
+		if ( carry == Carry.Nothing ) return usual;
+		var (style, woman, _) = Manner( character );
+		lock ( armedSets )
+		{
+			if ( armedSets.TryGetValue( (style, woman, carry), out var known ) ) return known;
+			var made = MoveSet.Build( Game, Axes, rig.Skeleton, name => ReadClips( name, x => MoveSet.Wanted( Game, x, carry ), $"moves {carry}" ), style, woman, true, carry );
+			return armedSets[(style, woman, carry)] = made.Idle is null ? usual : made;
+		}
+	}
+	readonly Dictionary<(string Style, bool Woman, Carry Carry), MoveSet> armedSets = [];
+
+	/// <summary>What somebody does with a weapon, or with their bare hands if it's null. Off the main thread.</summary>
+	internal ArmSet ArmsOf( RageRig rig, WeaponSpec spec )
+	{
+		var key = spec is null ? "" : $"{spec.Game}/{spec.Group}/{spec.Kind}/{spec.Interval < 0.6f}";
+		lock ( armSets )
+		{
+			if ( armSets.TryGetValue( key, out var known ) ) return known;
+			return armSets[key] = Try( $"animations for '{spec?.Title ?? "bare hands"}'", () => ArmSet.Build( Game, Axes, rig.Skeleton, spec, ( name, wanted ) => ReadClips( name, wanted, "arms" ) ) );
+		}
+	}
+	readonly Dictionary<string, ArmSet> armSets = [];
+
+	/// <summary>Some of the animations in a file, or null if there's no such file. Guns of a kind share most of theirs, so they're kept.</summary>
+	/// <param name="why">What they're for, as others can want different ones from the same file.</param>
+	List<RageClip> ReadClips( string name, Func<string, bool> wanted, string why )
+	{
+		if ( string.IsNullOrEmpty( name ) ) return null;
+		lock ( some )
+		{
+			if ( some.TryGetValue( (name, why), out var known ) ) return known;
+			return some[(name, why)] = FindClips( name ) is not { } file ? null : Try( $"animations '{name}'", () => RageClip.ReadDictionary( file.ReadResource(), Game, x => Warn( $"{name}: {x}" ), wanted ), [] );
+		}
+	}
+	readonly Dictionary<(string Name, string Why), List<RageClip>> some = [];
+
+	/// <summary>Reads what an animal can do, or gives null if it isn't one or can't do anything.</summary>
+	internal AnimalMoves AnimalOf( string name, RageRig rig )
+	{
+		if ( Game != RageGame.Rdr1 || AnimalMoves.Files( name ) is not { Length: > 0 } files ) return null;
+		lock ( rig )
+		{
+			if ( rig.Animal is not null ) return rig.Animal;
+			AnimalMoves made;
+			lock ( animals )
+				if ( !animals.TryGetValue( files[0], out made ) )
+					made = animals[files[0]] = AnimalMoves.Build( Axes, [.. files.Select( x => FindClips( x ) is not { } file ? []
+						: Try( $"animations '{x}'", () => RageClip.ReadDictionary( file.ReadResource(), Game, y => Warn( $"{x}: {y}" ), AnimalMoves.Wanted ), [] ) )], rig.Fits );
+			if ( made.Stand is null && made.Gaits.Length == 0 ) return null;
+			return rig.Animal = made;
+		}
+	}
+	readonly Dictionary<string, AnimalMoves> animals = [];
+
+	/// <summary>What somebody does when they stand about, or null for what doesn't stand.</summary>
+	internal RageClip StandOf( string character, RageRig rig ) => AnimalOf( character, rig )?.Stand?.Clip ?? MovesOf( character, rig ).Idle?.Clip;
+
+	/// <summary>Finds a texture in the model, then in each dictionary it can use. Safe on any thread.</summary>
+	/// <param name="mask">For textures that pack several shapes together, which one to take out.</param>
+	internal PreparedTexture FindTexture( string name, RageModel model, IReadOnlyList<RageFile> dictionaries, RVec3? mask = null )
+	{
+		if ( string.IsNullOrEmpty( name ) ) return null;
+		var source = model.Textures.GetValueOrDefault( name );
+		RageFile from = null;
+		// Red Dead's models carry tiny copies of textures that a file beside them has in full
+		var tiny = Game == RageGame.Rdr1 && source is { Width: <= 128 };
+		foreach ( var file in dictionaries )
+			if ( (source is null || tiny) && Dictionary( file )?.GetValueOrDefault( name ) is { } other && (source is null || other.Width > source.Width) ) (source, from, tiny) = (other, file, false);
+		if ( source is null ) { Missing( name, model.Name ); return null; }
+		if ( mask is not { } channels ) return new PreparedTexture( source );
+		lock ( cacheLock ) if ( masks.TryGetValue( (source, channels), out var known ) ) return new PreparedTexture( known );
+		// Another model may have sent the whole texture to the graphics card already, and nothing keeps a copy
+		var data = source.Data ?? (from is null ? null : Decode( from )?.GetValueOrDefault( name )?.Data);
+		if ( data is null ) return null;
+		var made = TextureMask.Extract( source, channels, data );
+		lock ( cacheLock ) masks[(source, channels)] = made;
+		return new PreparedTexture( made );
+	}
+
+	readonly HashSet<string> missing = new( StringComparer.OrdinalIgnoreCase );
+
+	/// <summary>Says which textures couldn't be found, once each and not endlessly.</summary>
+	internal void Missing( string name, string model )
+	{
+		lock ( cacheLock ) if ( missing.Count >= 40 || !missing.Add( name ) ) return;
+		Warn( $"texture '{name}' for '{model}' wasn't found" );
+	}
+
+	/// <summary>Says something that would otherwise be said over and over.</summary>
+	internal void SayOnce( string message )
+	{
+		lock ( cacheLock ) if ( !said.Add( message ) ) return;
+		Say( message );
+	}
+	readonly HashSet<string> said = [];
+
+	/// <summary>The names in a texture dictionary.</summary>
+	internal IEnumerable<string> TextureNames( RageFile file ) => Dictionary( file )?.Keys ?? Enumerable.Empty<string>();
+
+	Dictionary<string, RageTexture> Dictionary( RageFile file )
+	{
+		if ( file is null ) return null;
+		// Models being read side by side often share a dictionary. The first decodes it and the others wait for that.
+		Lazy<Dictionary<string, RageTexture>> entry;
+		lock ( cacheLock )
+			if ( !dictionaries.TryGetValue( file.Source, out entry ) )
+				dictionaries[file.Source] = entry = new( () => Decode( file ) );
+		return entry.Value;
+	}
+
+	/// <summary>Reads all of a texture dictionary, without keeping it.</summary>
+	internal Dictionary<string, RageTexture> Decode( RageFile file ) => Try( file.Name, () => { using var resource = file.OpenResource(); return ListTextures( file, resource, copy: true ); } );
+
+	/// <summary>The textures in a file that's open.</summary>
+	/// <param name="copy">Whether to take their pixels too, rather than only say where they are.</param>
+	internal Dictionary<string, RageTexture> ListTextures( RageFile file, RageResource resource, bool copy ) => file.Extension == ".wvd"
+		? DrawableReader.ReadSharedTextures( resource, x => Warn( $"{file.Name}: {x}" ), copy )
+		: TextureReader.ReadDictionary( resource, Game, x => Warn( $"{file.Name}: {x}" ), copy );
+
+	/// <summary>
+	/// Puts a texture on the graphics card, once however many models use it. Safe on any thread, and better on any but the main
+	/// one: that has to wait until each has arrived, and from anywhere else they go along with the next frame.
+	/// </summary>
+	internal Texture Upload( PreparedTexture texture )
+	{
+		if ( texture is null ) return null;
+		var t = texture.Source;
+		if ( t.Uploaded is Texture known ) return known;
+		lock ( t )
+		{
+			if ( t.Uploaded is Texture other ) return other;
+			if ( t.Data is null ) return null;
+			var made = Texture.Create( t.Width, t.Height, t.Format switch
+			{
+				RageTextureFormat.Dxt1 => ImageFormat.DXT1,
+				RageTextureFormat.Dxt3 => ImageFormat.DXT3,
+				RageTextureFormat.Dxt5 => ImageFormat.DXT5,
+				RageTextureFormat.Bgra8 => ImageFormat.BGRA8888,
+				_ => ImageFormat.I8
+			// Without this s&box makes something to draw onto, which it refuses to do with compressed formats
+			} ).WithStaticUsage().WithMips( t.Mips ).WithData( t.SmallestFirst(), t.Borrowed ? t.Size : t.Data.Length ).Finish();
+			// Asking for its number is what has s&box send it off. Otherwise that waits until something's drawn with it, and then
+			// the whole frame waits for that.
+			if ( made is not null && !ThreadSafe.IsMainThread ) _ = made.Index;
+			// s&box has taken a copy
+			if ( t.Borrowed ) RagePool.Return( t.Data );
+			t.Data = null;
+			t.Uploaded = made;
+			return made;
+		}
+	}
+
+	/// <summary>The pictures smoke, dust and blood are made of, which every scene uses the same few of.</summary>
+	readonly Dictionary<(string Name, int Cell), PreparedTexture> pictures = [];
+
+	/// <summary>One of those, or null if the game hasn't got it. Safe on any thread.</summary>
+	/// <param name="across">How many share its sheet, from side to side.</param>
+	internal PreparedTexture EffectPicture( string name, int across, int cell )
+	{
+		lock ( cacheLock ) if ( pictures.TryGetValue( (name, cell), out var known ) ) return known;
+		var texture = FindEffectPicture( name ) is { } file ? Try( file.Name, () => EffectPictures.Read( file.Read(), name, across, cell ) ) : EffectPictures.Made( name, cell );
+		var made = texture is null ? null : new PreparedTexture( texture );
+		lock ( cacheLock ) return pictures.TryAdd( (name, cell), made ) ? made : pictures[(name, cell)];
+	}
+
+	/// <summary>Only RDR1's effects are shown.</summary>
+	private protected virtual RageFile FindEffectPicture( string name ) => null;
+
+	/// <summary>
+	/// Drops decoded source data once part of a cutscene is on screen or it ends. Textures still used by live materials
+	/// stay valid, whatever needs them next just decodes its own again.
+	/// </summary>
+	internal void ReleaseDecoded()
+	{
+		lock ( cacheLock ) { dictionaries.Clear(); clips.Clear(); masks.Clear(); wanted.Clear(); }
+	}
+
+	protected override void Shutdown()
+	{
+		ReleaseDecoded();
+		lock ( cacheLock ) pictures.Clear();
+		lock ( moveSets ) moveSets.Clear();
+		lock ( animals ) animals.Clear();
+		lock ( actions ) actions.Clear();
+		lock ( armedSets ) armedSets.Clear();
+		lock ( armSets ) armSets.Clear();
+		lock ( some ) some.Clear();
+		Sounds.Clear();
+		Voices.Clear();
+		Files.Clear();
+		Models.Clear();
+		Weapons.Clear();
+		lock ( Vehicles ) Vehicles.Clear();
+		Shelf.Clear();
+		Paint.Clear();
+		Cutscenes.Clear();
+	}
+}
+
+/// <summary>The installed game through s&amp;box's read-only filesystem, optionally from a folder inside it.</summary>
+internal sealed class MountStorage( BaseFileSystem files, string root ) : IRageStorage
+{
+	string Full( string path ) => root.Length == 0 ? path : $"{root}/{path}";
+	public bool FileExists( string path ) => files.FileExists( Full( path ) );
+	public bool DirectoryExists( string path ) => files.DirectoryExists( Full( path ) );
+	public IEnumerable<string> Find( string folder, string pattern ) => DirectoryExists( folder )
+		? files.FindFile( Full( folder ), pattern, recursive: true ).Select( x => $"{folder}/{x.Replace( '\\', '/' ).TrimStart( '/' )}" ).ToArray()
+		: [];
+	public Stream Open( string path ) => files.OpenRead( Full( path ), FileMode.Open );
+}
