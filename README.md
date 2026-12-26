@@ -7,6 +7,17 @@ copied or changed, and archive keys are found in your own game executable, never
 The maps come in around you as you move, and go again behind you. Cars, wagons, stagecoaches and horses can be driven and ridden,
 and traffic and people can be switched on. There's no mission logic.
 
+## Disclaimer
+
+This is an unofficial, fan-made project. It is not affiliated with, endorsed by,
+sponsored by or approved by Rockstar Games, Take-Two Interactive, or any of their
+subsidiaries. It is also not an official project of Facepunch Studios.
+
+Grand Theft Auto, Grand Theft Auto IV, Red Dead Redemption, Rockstar Games and all
+related names, logos, characters and content are trademarks or copyrights of
+Take-Two Interactive Software, Inc. and its subsidiaries. They are used here only to
+say which games this project support.
+
 ## Supported games
 
 RAGE is the Rockstar Advanced Game Engine, which Rockstar's games have run on since 2006. Two of them work so far:
