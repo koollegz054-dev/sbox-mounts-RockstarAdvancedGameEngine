@@ -10,6 +10,7 @@ static class WorldChecks
 	[
 		( "Simple models stay until what replaces them is all there", Replacing ),
 		( "What holds up something close by is loaded before what's for later", Hurrying ),
+		( "Nobody waits for something that's never going to be loaded", Stuck ),
 		( "Nothing on a map flickers for someone standing at its edge", Lingering ),
 		( "What's behind a building isn't shown, and what's beside it is", Hiding ),
 		( "Interiors only load from next to them", Rooms ),
@@ -93,6 +94,23 @@ static class WorldChecks
 		Check.True( look.Wanted.ContainsKey( 1 ) );
 		look.Look( new( -110, 0, 0 ), Ahead, 1, [yes, no, yes, no, no], going: new( -80, 0, 0 ) );
 		Check.Equal( false, look.Wanted.ContainsKey( 1 ) );
+	}
+
+	static void Stuck()
+	{
+		const WorldState yes = WorldState.Ready, no = WorldState.Missing;
+		var map = Block();
+		var states = new[] { yes, yes, no, yes };
+		// Known to be too small to make out from here, so nobody loads it, and nobody should wait for it either
+		map.Kinds[2].Limit = 20;
+		var look = new WorldLook( map );
+		Check.Equal( "house", string.Join( " ", See( look, map, new( -70, 0, 0 ), states ).Split( ' ' ).Where( x => x != "lamp" ) ) );
+		Check.Equal( (0, false), (look.Late, look.Wanted.ContainsKey( 2 )) );
+		// The same for what the haze has swallowed
+		map = Block();
+		look = new( map );
+		look.Look( new( -70, 0, 0 ), Ahead, 1, states, 65 );
+		Check.True( look.Late == 0 || look.Wanted.ContainsKey( 2 ) );
 	}
 
 	static void Lingering()

@@ -231,16 +231,17 @@ internal sealed class WorldLook( WorldMap map )
 		// If the game hasn't got the simpler one, what it's made of has to do from further away
 		var spare = node.Kind >= 0 && states[node.Kind] == WorldState.Hopeless ? 2 : 1;
 		var open = opened[index] = node.Count > 0 && own < node.Split * stretch * spare * (opened[index] ? Linger : 1);
+		var blind = IsBlind( node );
+		if ( blind ) Blind++;
 		if ( open )
 		{
 			// Takes over only once everything that matters is there, or there'd be holes in the street
-			if ( node.Kind < 0 || Complete( node, own ) ) { Inside( node, own ); return; }
+			if ( node.Kind < 0 || blind || Complete( node, own ) ) { Inside( node, own ); return; }
 			Late++;
 		}
 		else if ( node.Count > 0 && own < node.Split * ahead + rush ) Prepare( node, own, Later );
 
-		if ( node.Kind < 0 ) return;
-		if ( hidden.Count > 0 && map.Kinds[node.Kind].IsFar && hidden.Contains( map.Kinds[node.Kind].Hash ) ) { Blind++; if ( open ) Inside( node, own ); return; }
+		if ( node.Kind < 0 || blind ) return;
 
 		var state = states[node.Kind];
 		// Right next to it there's no point in loading what's only for a distance
@@ -252,6 +253,9 @@ internal sealed class WorldLook( WorldMap map )
 		}
 		else if ( open ) Inside( node, own );
 	}
+
+	/// <summary>Whether it's one of the simpler models that the city says can't be seen from here.</summary>
+	bool IsBlind( in WorldNode node ) => hidden.Count > 0 && node.Kind >= 0 && map.Kinds[node.Kind].IsFar && hidden.Contains( map.Kinds[node.Kind].Hash );
 
 	/// <summary>Seeing less far only makes things simpler sooner. The simple ones are seen from as far as ever.</summary>
 	float Stretch( in WorldNode node, float usual ) => node.Kind >= 0 && map.Kinds[node.Kind].IsFar ? MathF.Max( usual, usual / stretch ) : usual;
@@ -288,9 +292,11 @@ internal sealed class WorldLook( WorldMap map )
 			ref readonly var child = ref map.Nodes[i];
 			if ( child.Minor || child.Kind < 0 || states[child.Kind] != WorldState.Missing ) continue;
 			var away = child.DistanceTo( eye );
-			if ( (child.Apart ? away : own) >= child.Reach * Stretch( child, stretch ) || child.Radius < away * Slight ) continue;
+			// Nothing past any of this is ever loaded, so waiting for it would be forever
+			if ( (child.Apart ? away : own) >= ReachOf( child ) * Stretch( child, stretch ) || away >= SightOf( child ) || child.Radius < away * Slight ) continue;
 			// The ones inside it will do if they're all there already
-			if ( child.Count > 0 && away < child.Split * stretch && Complete( child, away ) ) continue;
+			var opens = child.Count > 0 && away < child.Split * stretch * (opened[i] ? Linger : 1);
+			if ( opens ? Complete( child, away ) : IsBlind( child ) ) continue;
 			return false;
 		}
 		return true;
@@ -302,10 +308,12 @@ internal sealed class WorldLook( WorldMap map )
 		for ( var i = node.First; i < node.First + node.Count; i++ )
 		{
 			ref readonly var child = ref map.Nodes[i];
-			var distance = child.Apart ? child.DistanceTo( eye ) : own;
-			if ( distance > MathF.Min( ReachOf( child ) * Stretch( child, ahead ), SightOf( child ) ) + Rush( child ) ) continue;
-			if ( child.Kind >= 0 ) Want( child, distance, distance > ReachOf( child ) * Stretch( child, stretch ) ? Later : soon );
-			if ( child.Count > 0 && child.DistanceTo( eye ) is var inside && inside < child.Split * stretch ) Prepare( child, inside, soon );
+			var away = child.DistanceTo( eye );
+			var distance = child.Apart ? away : own;
+			var rush = Rush( child );
+			if ( distance > ReachOf( child ) * Stretch( child, ahead ) + rush || away > SightOf( child ) + rush ) continue;
+			if ( child.Kind >= 0 && !IsBlind( child ) ) Want( child, distance, distance > ReachOf( child ) * Stretch( child, stretch ) ? Later : soon );
+			if ( child.Count > 0 && away < child.Split * stretch * (opened[i] ? Linger : 1) ) Prepare( child, away, soon );
 		}
 	}
 

@@ -9,7 +9,7 @@ param(
 	[string] $Rdr1 = "C:\Program Files (x86)\Steam\steamapps\common\Red Dead Redemption"
 )
 $ErrorActionPreference = "Stop"
-$Version = 23
+$Version = 24
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if ( -not $Sbox ) {
 	# Beside the folder this one is in, or where it usually is when this was unzipped somewhere else
@@ -65,6 +65,7 @@ if ( -not (Test-Contains "game\mounts\RAGE\package.local.rage.dll" $Mark) ) { St
 if ( -not (Test-Path -LiteralPath (Join-Path $Sbox "game\mounts\RAGE\Assets\shaders\rage.shader_c")) ) { Stop-With "The mount's shader wasn't built, so models would have no textures." }
 if ( -not (Test-Path -LiteralPath (Join-Path $Sbox "game\mounts\RAGE\Assets\shaders\rage_ground.shader_c")) ) { Stop-With "The mount's ground shader wasn't built, so Red Dead's ground would be missing." }
 if ( -not (Test-Path -LiteralPath (Join-Path $Sbox "game\mounts\RAGE\Assets\shaders\rage_sky.shader_c")) ) { Stop-With "The mount's sky shader wasn't built, so the maps would have no sky." }
+if ( -not (Test-Path -LiteralPath (Join-Path $Sbox "game\mounts\RAGE\Assets\shaders\rage_lens.shader_c")) ) { Stop-With "The mount's lens shader wasn't built, so the maps would be too dark." }
 if ( -not (Test-Contains "game\addons\sandbox\.bin\package.facepunch.sandbox.dll" (Get-Mark "RAGE mounts, version $Version")) ) { Stop-With "The Q menu wasn't rebuilt, so it wouldn't have the RAGE page." }
 
 if ( $Samples ) {

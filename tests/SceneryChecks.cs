@@ -16,6 +16,8 @@ static class SceneryChecks
 		( "A city's sky goes round the day without a jump", CityDay ),
 		( "A frontier's sky reads from its lists", FrontierDay ),
 		( "Weathers blend into each other", Blending ),
+		( "Some places have a weather of their own", Local ),
+		( "Day, dusk and night come out as bright as they should", Picture ),
 		( "Everybody's lines are found by what happens to them", Speech ),
 		( "An engine's recordings hand over evenly as it revs", Engine ),
 		( "Recordings that go round don't click where they start again", Rounds )
@@ -56,7 +58,7 @@ static class SceneryChecks
 	static IEnumerable<float> Numbers( Mood m )
 	{
 		foreach ( var c in new[] { m.Zenith, m.Horizon, m.Haze, m.Sun, m.Glow, m.Sunset, m.CloudLit, m.CloudDark, m.Light, m.Above, m.Below } ) { yield return c.X; yield return c.Y; yield return c.Z; }
-		foreach ( var x in new[] { m.Rise, m.SunSize, m.Cover, m.Soft, m.CloudSize, m.Moon, m.Stars, m.HazeStart, m.HazeBend, m.HazeMost, m.Saturation, m.Contrast } ) yield return x;
+		foreach ( var x in new[] { m.Rise, m.SunSize, m.Cover, m.Soft, m.CloudSize, m.Moon, m.Stars, m.HazeStart, m.HazeBend, m.HazeMost, m.Saturation, m.Contrast, m.Gamma, m.Exposure, m.White, m.Tint.X, m.Tint.Y, m.Tint.Z } ) yield return x;
 	}
 
 	static void Sound( Skies skies )
@@ -101,6 +103,39 @@ static class SceneryChecks
 		var b = new Mood { Light = new( 0, 1, 0 ), HazeStart = 300, Zenith = new( 0, 0, 3 ) };
 		var half = Mood.Between( a, b, 0.5f );
 		Check.True( Math.Abs( half.Light.X - 0.5f ) < 1e-5f && Math.Abs( half.Light.Y - 0.5f ) < 1e-5f && Math.Abs( half.HazeStart - 200 ) < 1e-3f && Math.Abs( half.Zenith.Z - 2 ) < 1e-5f );
+	}
+
+	static void Local()
+	{
+		string Item( string weather, string on, string excludes, float from, float to, float x = 100 ) => $"<Item><OuterSphere x=\"{x}\" y=\"5\" z=\"-200\" w=\"300\" /><InnerRadius value=\"100\" /><Weather value=\"{weather}\" /><StartTime value=\"{from}\" /><EndTime value=\"{to}\" /><IsEnabled value=\"{on}\" /><IsExclusionSphere value=\"{excludes}\" /></Item>";
+		var zones = WeatherZone.Read( "<Spheres>" + Item( "5", "true", "false", 0, 24 ) + Item( "14", "true", "false", 18.5f, 5.5f, 5000 ) + Item( "3", "false", "false", 0, 24 ) + Item( "3", "true", "true", 0, 24 ) + Item( "77", "true", "false", 0, 24 ) + "</Spheres>" );
+		Check.Equal( "snowy forest", string.Join( " ", zones.Select( x => x.Weather ) ) );
+		var snow = zones[0];
+		Check.Equal( (1f, 0f), (snow.At( new( 100, 5, -150 ), 3 ), snow.At( new( 100, 5, 200 ), 3 )) );
+		Check.Near( 0.5f, snow.At( new( 100, 5, 0 ), 12 ) );
+		// The other only at night, on both sides of midnight
+		var middle = new RVec3( 5000, 5, -200 );
+		Check.Equal( "1 1 0 0", string.Join( " ", new[] { 23f, 2f, 7f, 18f }.Select( x => zones[1].At( middle, x ) ) ) );
+		Check.Equal( 0, WeatherZone.Read( null ).Count );
+	}
+
+	/// <summary>What the shader makes of it, from 0 for black to 1 for white.</summary>
+	static float Shown( Mood m, RVec3 light )
+	{
+		float One( float v, float tint ) => Math.Clamp( 2 * tint * (v * m.Exposure / m.White + 1) * v * m.Exposure / (v * m.Exposure + 1), 0, 1 );
+		return One( light.X, m.Tint.X ) * 0.2125f + One( light.Y, m.Tint.Y ) * 0.7154f + One( light.Z, m.Tint.Z ) * 0.0721f;
+	}
+
+	static void Picture()
+	{
+		// Plain ground, which gives back a fifth of what falls on it
+		static RVec3 Ground( Mood m ) => (m.Above + m.Light * MathF.Max( 0, m.LightWay.Z )) * 0.2f;
+		var day = new Mood { Above = new( 0.8f, 0.8f, 0.8f ), Light = new( 3, 3, 3 ), LightWay = new( 0, 0, 1 ) };
+		Check.True( Shown( day, Ground( day ) ) is > 0.3f and < 0.7f );
+		Check.True( Shown( day, new( 0, 0, 0 ) ) == 0 && Shown( day, new( 50, 50, 50 ) ) > 0.999f );
+		// More light never makes a darker picture
+		var last = -1f;
+		for ( var i = 0; i < 60; i++ ) { var now = Shown( day, new RVec3( 1, 1, 1 ) * (i * 0.1f) ); Check.True( now >= last ); last = now; }
 	}
 
 	static void Speech()

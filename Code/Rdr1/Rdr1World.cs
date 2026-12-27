@@ -19,6 +19,29 @@ public sealed partial class Rdr1Mount
 	private protected override (string, ResourceLoader)? WorldScene => Find( "swall.wsi" ) is null ? null : ("new_austin", new WorldSceneLoader<Rdr1Mount>());
 	internal override float Sight => 1500;
 	internal override Skies ReadSkies() => FrontierSkies.Read( name => Find( $"kfskyhat_{name}.xml" ) is { } file ? Try( file.Name, () => Encoding.UTF8.GetString( file.Read() ) ) : null );
+	internal override IReadOnlyList<WeatherZone> WeatherZones => weatherZones ??= Find( "weatherspheres.xml" ) is { } file ? Try( file.Name, () => WeatherZone.Read( Encoding.UTF8.GetString( file.Read() ) ), [] ) : [];
+	IReadOnlyList<WeatherZone> weatherZones;
+
+	/// <summary>What everything on the map can use: rails, signs, and where there's snow.</summary>
+	RageFile Common => Find( "swall.wtd" );
+
+	internal override (PreparedTexture, PreparedTexture)? Snow
+	{
+		get
+		{
+			lock ( snowLock )
+			{
+				if ( snowRead ) return snow;
+				snowRead = true;
+				if ( Common is not { } file || Decode( file ) is not { } all || all.GetValueOrDefault( "snow_layout" ) is not { } map || all.GetValueOrDefault( "snow_bump" ) is not { } bump ) { Warn( "where there's snow wasn't found" ); return null; }
+				return snow = (new PreparedTexture( map ), new PreparedTexture( bump ));
+			}
+		}
+	}
+	readonly object snowLock = new();
+	bool snowRead;
+	(PreparedTexture, PreparedTexture)? snow;
+
 	internal override (RageTexture, RageTexture) ReadSkyPictures() => (FindEffectPicture( "moon" ) is { } file ? Try( file.Name, () => EffectPictures.Read( file.Read(), "moon", 1, 0 ) ) : null, null);
 	/// <summary>Rows of twelve squares, which go seven kilometres from west to east between them. The last few rows are empty.</summary>
 	internal override MapSheet MapSheet => mapSheet ??= Find( "streaming_worldmap_1.wtd" ) is null ? null : new( -5120, 0, 7168f / 12, 12, 9, ( x, y ) => ReadPicture( $"streaming_worldmap_{y * 12 + x + 1}.wtd", null ) )
@@ -46,6 +69,8 @@ public sealed partial class Rdr1Mount
 		{
 			if ( world is not null ) return world;
 			var times = new LoadTimes();
+			// While there's time to
+			_ = Snow;
 			var ground = times.Measure( "the ground", GroundSquares );
 			var maker = new FrontierMap
 			{
@@ -99,7 +124,7 @@ public sealed partial class Rdr1Mount
 	internal override WorldFile FindWorldFile( WorldKind kind )
 	{
 		var part = (RdrPart)kind.Source;
-		return Find( part.File, part.Folder ) is { } file ? new( file, part.Hash, [.. part.Textures.Distinct().Select( x => Find( x ) ).OfType<RageFile>()] ) : null;
+		return Find( part.File, part.Folder ) is { } file ? new( file, part.Hash, [.. part.Textures.Distinct().Select( x => Find( x ) ).Append( Common ).OfType<RageFile>()] ) : null;
 	}
 
 	internal override WorldFile FindPlant( string model ) => Find( $"{model}.wft" ) is { } file ? new( file, 0, SharedBy( model ) ) : null;

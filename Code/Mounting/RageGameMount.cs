@@ -138,6 +138,10 @@ public abstract class RageGameMount : BaseGameMount
 	internal abstract float Sight { get; }
 	/// <summary>What its skies are like, or null if that's not to be found. Any thread.</summary>
 	internal abstract Skies ReadSkies();
+	/// <summary>Where the weather is always the same. Safe on any thread.</summary>
+	internal virtual IReadOnlyList<WeatherZone> WeatherZones => [];
+	/// <summary>Where snow can lie on the map, as a picture of all of it from above, and what it looks like close up. Null if it never snows.</summary>
+	internal virtual (PreparedTexture Map, PreparedTexture Bump)? Snow => null;
 	/// <summary>Its pictures of the moon and the stars, either of which can be null. Any thread.</summary>
 	internal virtual (RageTexture Moon, RageTexture Stars) ReadSkyPictures() => default;
 	/// <summary>The drawing it has of its map, or null if that isn't here.</summary>
@@ -269,7 +273,9 @@ public abstract class RageGameMount : BaseGameMount
 			var source = found is not null ? found.GetValueOrDefault( model.Hash )
 				: file.Extension == ".wft" ? DrawableReader.ReadFragment( file.ReadResource(), Game, model.Name ) : DrawableReader.ReadDrawable( file.ReadResource(), Game, model.Name );
 			var ready = source is null ? null : ModelFactory.Prepare( this, model.Path( this ), [source], source.Skeleton, model.Textures, Outline.None, forScene: true );
-			return ready is null || model.Scattered is null ? ready : ready.Repeated( model.Scattered );
+			if ( ready is not null && model.Scattered is not null ) ready = ready.Repeated( model.Scattered );
+			if ( ready is not null ) ready.Settles = true;
+			return ready;
 		}
 	}
 

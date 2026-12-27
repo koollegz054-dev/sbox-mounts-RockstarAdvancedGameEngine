@@ -33,9 +33,10 @@ internal sealed class WorldSceneLoader<T> : SceneLoader<T> where T : RageGameMou
 		var fog = air.AddComponent<Fog>();
 		(fog.Mode, fog.DistanceRange, fog.FalloffExponent, fog.MaximumOpacity) = (FogMode.Distance, new Vector2( 0.1f, 1 ) * WorldAir.Sight( Host ) * RageAxes.InchesPerMetre, 1.5f, 1);
 		fog.ColorSource = FogColorSource.SceneSky;
-		// The games' own colours are for a picture that's always as bright, not for one that gets used to the light
+		// The games' own colours are for a picture that's always as bright, not for one that gets used to the light. This is
+		// only for until their own way of making one has loaded, and takes in as much light as that does.
 		var lens = air.AddComponent<Tonemapping>();
-		(lens.Mode, lens.AutoExposureEnabled, lens.MinimumExposure, lens.MaximumExposure) = (Tonemapping.TonemappingMode.HableFilmic, false, 1, 1);
+		(lens.Mode, lens.AutoExposureEnabled, lens.MinimumExposure, lens.MaximumExposure, lens.Rate) = (Tonemapping.TonemappingMode.HableFilmic, true, 2, 2, 10);
 		air.AddComponent<ColorAdjustments>();
 		air.AddComponent<WorldAir>().Mount = Host.Ident;
 

@@ -98,7 +98,7 @@ public sealed partial class Rdr1Mount : RageGameMount
 		Register( context );
 		int Count( AssetKind kind ) => Models.Values.Count( x => x.Kind == kind );
 		Say( $"{archives.Count} archives, {names.Known} of {names.Wanted} names recovered, {Count( AssetKind.Weapon )} weapons, {Count( AssetKind.Vehicle )} vehicles, {Count( AssetKind.Character )} characters, {Cutscenes.Count} cutscenes. Nothing was copied or changed." );
-		Say( $"v23 mounted in {times}" );
+		Say( $"v24 mounted in {times}" );
 		IsMounted = archives.Count > 0;
 		return Task.CompletedTask;
 	}
@@ -193,7 +193,7 @@ public sealed partial class Rdr1Mount : RageGameMount
 	/// a few pixels and have the proper ones beside them, and what several people have in common, such as their skin and
 	/// saddles, is in one file for all of them.
 	/// </summary>
-	RageFile[] SharedBy( string name ) => [.. (sharedTextures.GetValueOrDefault( name ) ?? []).Select( x => Find( $"{x}.wtd" ) ).Prepend( Find( $"{name}_hilod.wtd" ) ).Append( Find( "fragmenttexturelist.wtd" ) ).OfType<RageFile>()];
+	RageFile[] SharedBy( string name ) => [.. (sharedTextures.GetValueOrDefault( name ) ?? []).Select( x => Find( $"{x}.wtd" ) ).Prepend( Find( $"{name}_hilod.wtd" ) ).Append( Find( "fragmenttexturelist.wtd" ) ).Append( Common ).OfType<RageFile>()];
 
 	internal override VehicleSpec SpecOf( string vehicle )
 	{
@@ -380,6 +380,7 @@ public sealed partial class Rdr1Mount : RageGameMount
 
 	internal override List<SetModel> FindSet( CutsceneDescription scene, CutsceneSection section )
 	{
+		_ = Snow;
 		var found = new List<(string Name, uint Hash, RageFile File, IReadOnlyList<RageFile> Textures, RVec3 Position, RQuat Rotation, float Distance)>();
 		var missing = new HashSet<string>();
 		foreach ( var (place, whole) in PlacesAround( section.Offset ) )

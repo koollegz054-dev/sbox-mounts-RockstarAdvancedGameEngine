@@ -88,7 +88,7 @@ public sealed class RagePage : UtilityPage
 		_list = Add.Panel();
 		_list.Style.FlexDirection = FlexDirection.Column;
 		_list.Style.MarginTop = 7;
-		AddChild( new Label { Text = "RAGE mounts, version 23", Classes = "note" } );
+		AddChild( new Label { Text = "RAGE mounts, version 24", Classes = "note" } );
 	}
 
 	public override void Tick()

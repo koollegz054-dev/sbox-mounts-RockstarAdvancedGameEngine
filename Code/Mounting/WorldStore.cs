@@ -393,7 +393,7 @@ internal sealed class WorldStore( RageGameMount mount )
 	Material Hold( WorldModel model, PreparedMaterial source )
 	{
 		var (material, users) = materials.GetValueOrDefault( source );
-		material ??= PreparedModel.Create( mount, source, null );
+		material ??= PreparedModel.Create( mount, source, null, settles: true );
 		materials[source] = (material, users + 1);
 		model.Holds.Add( source );
 		return material;

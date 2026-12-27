@@ -35,4 +35,6 @@ internal interface ISeating
 	ChaseCamera Open { get; }
 	/// <summary>Whether someone is still getting in, so it shouldn't set off.</summary>
 	bool Waiting { get; set; }
+	/// <summary>Lets go of whoever is in a seat because they've died, if there's nothing around it to hold them in.</summary>
+	bool Drop( BaseChair chair );
 }

@@ -198,6 +198,53 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 		}
 	}
 
+	/// <summary>What their body is made of once they've gone limp. Empty for what hasn't got one like people do.</summary>
+	internal IReadOnlyList<Limb> Limbs => limbs ??= Core.Animation.Limbs.Of( skeleton, axes );
+	List<Limb> limbs;
+
+	/// <summary>How each bone hangs from the one before it, as they are now.</summary>
+	internal (RVec3 Position, RQuat Rotation)[] Held()
+	{
+		var made = new (RVec3, RQuat)[pose.Length];
+		for ( var i = 0; i < pose.Length; i++ )
+			made[i] = skeleton.Bones[i].Parent is >= 0 and var above ? Hung( above, i ) : pose[i];
+		return made;
+	}
+
+	(RVec3 Position, RQuat Rotation) Hung( int above, int bone )
+	{
+		var back = pose[above].Rotation.Inverse();
+		return (back.Rotate( pose[bone].Position - pose[above].Position ), (back * pose[bone].Rotation).Normalized());
+	}
+
+	/// <summary>Puts every bone where physics has taken the parts of their body.</summary>
+	/// <param name="held">How the rest hang from those.</param>
+	/// <param name="parts">Where each of <see cref="Limbs"/> is, in model space.</param>
+	internal void Limp( (RVec3 Position, RQuat Rotation)[] held, Transform[] parts )
+	{
+		moved ??= [.. Enumerable.Range( 0, pose.Length ).Select( bone => Enumerable.Range( 0, Limbs.Count ).FirstOrDefault( x => Limbs[x].Bone == bone, -1 ) )];
+		for ( var i = 0; i < pose.Length; i++ )
+		{
+			if ( moved[i] >= 0 )
+			{
+				var (p, r) = (parts[moved[i]].Position, parts[moved[i]].Rotation);
+				var turn = axes.FromDirection( new RVec3( r.x, r.y, r.z ) );
+				pose[i] = (axes.FromPosition( new RVec3( p.x, p.y, p.z ) ), new RQuat( turn.X, turn.Y, turn.Z, r.w ).Normalized());
+				continue;
+			}
+			var above = skeleton.Bones[i].Parent;
+			if ( above < 0 ) { pose[i] = held[i]; continue; }
+			var (position, rotation) = held[i];
+			// The ones that keep a sleeve from wringing go with the arm
+			var (with, roll) = skeleton.Followers[i];
+			if ( with >= 0 && with < i && moved[with] >= 0 && skeleton.Bones[with].Parent is >= 0 and var from )
+				rotation = RageSkeleton.Follow( skeleton.Bones[i].Rotation, skeleton.Bones[with].Rotation, Hung( from, with ).Rotation, roll );
+			var parent = pose[above];
+			pose[i] = (parent.Position + parent.Rotation.Rotate( position ), (parent.Rotation * rotation).Normalized());
+		}
+	}
+	int[] moved;
+
 	/// <summary>Whether a clip moves this one's bones, rather than those of some other sort of animal.</summary>
 	public bool Fits( RageClip clip )
 	{
@@ -323,5 +370,19 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 		var model = renderer.WorldTransform;
 		for ( var i = 0; i < pose.Length; i++ )
 			renderer.TrySetBoneTransform( names[i], model.ToLocal( root.ToWorld( Bone( i ) ) ) );
+	}
+
+	/// <summary>Where every bone is in the world.</summary>
+	public Transform[] Spread( Transform root ) => [.. Enumerable.Range( 0, pose.Length ).Select( x => root.ToWorld( Bone( x ) ) )];
+
+	/// <summary>The same, on their way there from somewhere else.</summary>
+	public void Apply( SkinnedModelRenderer renderer, Transform root, Transform[] from, float share )
+	{
+		var model = renderer.WorldTransform;
+		for ( var i = 0; i < pose.Length; i++ )
+		{
+			var to = root.ToWorld( Bone( i ) );
+			renderer.TrySetBoneTransform( names[i], model.ToLocal( new Transform( Vector3.Lerp( from[i].Position, to.Position, share ), Rotation.Slerp( from[i].Rotation, to.Rotation, share ) ) ) );
+		}
 	}
 }

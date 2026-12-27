@@ -45,6 +45,27 @@ public sealed class RagePerson : RageBody, Component.IDamageable, Component.ICol
 	RageClip lies;
 	readonly List<Layer> layers = [];
 
+	/// <summary>Their body once they've gone limp, and whether they're about to.</summary>
+	Ragdoll limp;
+	bool falling;
+	/// <summary>What's sending them flying, how much more of that their legs get, and where they were hit and how hard.</summary>
+	Vector3 thrown, struck, blow;
+	float low;
+	/// <summary>What they were sitting on until now.</summary>
+	Sitting? sat;
+	/// <summary>Getting up again: how, where every bone was when they started, and how long ago that is.</summary>
+	Task<RageClip> rising;
+	Transform[] lay;
+	float risen, waited;
+	bool rests;
+	/// <summary>All that's left of the time someone's down while they wait for what they're lying on to stop moving.</summary>
+	const float Barely = 0.001f;
+	/// <summary>Everyone who's limp, longest first, and how many there can be before the dead ones start to go.</summary>
+	static readonly List<RagePerson> Sprawled = [];
+	const int MostSprawled = 12;
+	/// <summary>Seconds the dead stay, and that anybody else stays down.</summary>
+	const float DeadFor = 30, DownFor = 2.6f;
+
 	internal bool Dead => dead;
 	internal bool Fleeing => fled > 0;
 	internal bool Down => down > 0;
@@ -184,6 +205,8 @@ public sealed class RagePerson : RageBody, Component.IDamageable, Component.ICol
 
 	protected override void OnDestroy()
 	{
+		Sprawled.Remove( this );
+		limp?.Remove();
 		if ( saying.IsValid() ) saying.Stop( 0.1f );
 		if ( Renderer.IsValid() && Renderer.GameObject.Parent != GameObject ) Renderer.GameObject.Destroy();
 	}
@@ -207,6 +230,7 @@ public sealed class RagePerson : RageBody, Component.IDamageable, Component.ICol
 		(home, last, placed) = (place, place, false);
 		if ( capsule.IsValid() ) (capsule.Enabled, body.Enabled) = (true, true);
 		if ( actor.IsValid() && actor.Ready ) actor.Motion.Reset( yaw );
+		if ( dead ) { Fall( 0, true ); return; }
 		if ( !thrown ) return;
 		Say( Topic.Robbed, true );
 		Scare( place );
@@ -223,33 +247,63 @@ public sealed class RagePerson : RageBody, Component.IDamageable, Component.ICol
 	}
 
 	/// <summary>Whether that's part of their head, going by how high up it is.</summary>
-	internal bool IsHead( Vector3 place ) => down <= 0 && Chair is null && place.z - WorldPosition.z > 58;
+	internal bool IsHead( Vector3 place ) => limp is not null ? limp.IsHead( place ) : down <= 0 && Chair is null && place.z - WorldPosition.z > 58;
 
 	void IDamageable.OnDamage( in DamageInfo damage )
 	{
-		if ( dead || IsProxy ) return;
+		if ( IsProxy ) return;
+		var blast = damage.Tags?.Contains( "explosion" ) == true;
+		if ( dead )
+		{
+			// Bullets push whatever they hit by themselves
+			if ( blast ) limp?.Throw( Blast( damage ), Tumbles );
+			return;
+		}
 		// Nobody in either game gets up from being shot in the head
 		Health -= damage.Damage * (damage.Tags?.Contains( "bullet" ) == true && IsHead( damage.Position ) ? 5 : 1);
 		var from = damage.Attacker.IsValid() ? damage.Attacker.WorldPosition : damage.Origin;
 		foreach ( var other in Scene.GetAllComponents<RagePerson>() ) if ( other.WorldPosition.Distance( WorldPosition ) < 900 ) other.Scare( from );
 		Say( Health <= 0 ? Topic.Death : damage.Damage > 25 ? Topic.Agony : Topic.Pain, true );
-		if ( Health <= 0 ) Fall( (WorldPosition - from).WithZ( 0 ).Normal * 60, true );
+		if ( Health > 0 && !(blast && damage.Damage > 12) ) return;
+		var way = damage.Position - damage.Origin;
+		way = way.Length > 1 ? way.Normal : (WorldPosition - from).WithZ( 0 ).Normal;
+		if ( blast ) Fall( Blast( damage ), Health <= 0, legs: Tumbles );
+		else Fall( way * 40, true, damage.Position, way * Math.Clamp( damage.Damage, 12, 120 ) * 55 );
 	}
 
+	/// <summary>How much more of an explosion their legs get, which has them turn over in the air.</summary>
+	const float Tumbles = 0.45f;
+
+	/// <summary>How fast and which way an explosion throws them.</summary>
+	Vector3 Blast( in DamageInfo damage ) => ((WorldPosition + Vector3.Up * 40 - damage.Origin).Normal + Vector3.Up * 0.45f) * Math.Clamp( damage.Damage * 3, 120, 330 );
+
 	/// <summary>Knocks them off their feet.</summary>
-	internal void Fall( Vector3 push, bool forGood )
+	/// <param name="at">Where they were hit, if it was in one place, and how hard.</param>
+	/// <param name="legs">How much more of the push their legs get.</param>
+	internal void Fall( Vector3 push, bool forGood, Vector3 at = default, Vector3 hit = default, float legs = 0 )
 	{
 		if ( Chair is not null )
 		{
-			// Whoever dies at the wheel stays there
 			dead |= forGood;
 			Upset?.Invoke( this );
+			// Whoever dies at the wheel stays there, but nothing holds them on a horse or a motorbike
+			var (chair, on, way) = (Chair, seating, seating?.Carrier.IsValid() == true ? seating.Carrier.GetComponentInParent<Rigidbody>()?.Velocity ?? default : default);
+			if ( !forGood || !Limber || on?.Look( chair ) is not { } sits || !on.Drop( chair ) ) return;
+			(sat, seating, Chair, WorldPosition) = (sits, null, null, chair.WorldPosition);
+			if ( Renderer.GameObject.Parent != GameObject ) Renderer.GameObject.SetParent( GameObject );
+			push += way;
+		}
+		else if ( !dead && down <= 0 ) Upset?.Invoke( this );
+		dead |= forGood;
+		(down, Goal, fled) = (dead ? DeadFor : DownFor, null, 0);
+		if ( !actor.IsValid() || !body.IsValid() ) return;
+		if ( Limber )
+		{
+			(thrown, struck, blow, low, rising) = (push, at, hit, legs, null);
+			if ( limp is not null ) { limp.Throw( push, legs ); if ( hit != default ) limp.Hit( at, hit ); }
+			else falling = true;
 			return;
 		}
-		if ( !dead && down <= 0 ) Upset?.Invoke( this );
-		dead |= forGood;
-		(down, Goal, fled) = (forGood ? 14 : 2.6f, null, 0);
-		if ( !actor.IsValid() || !body.IsValid() ) return;
 		// Forwards or backwards, whichever is closer to where they're sent
 		onBack = push.Length > 1 && Vector3.Dot( Rotation.FromYaw( Yaw ).Forward, push ) < 0 && Source.Game == RageGame.GtaIv;
 		if ( push.Length > 1 ) actor.Motion.Reset( MathF.Atan2( push.y, push.x ).RadianToDegree() + (onBack ? 180 : 0) );
@@ -259,6 +313,89 @@ public sealed class RagePerson : RageBody, Component.IDamageable, Component.ICol
 		body.Gravity = true;
 
 		async Task Swap() { if ( await GameTask.RunInThreadAsync( () => LyingDown( source, back ) ) is { } found && this.IsValid() ) lies = found; }
+	}
+
+	/// <summary>Whether physics can throw them about, or if they have to make do with an animation of lying there.</summary>
+	bool Limber => actor.IsValid() && actor.Ready && Rig.Limbs.Count > 0;
+
+	/// <summary>Lets go of every bone they have.</summary>
+	void Collapse()
+	{
+		falling = false;
+		// From just how they were standing, sitting or getting up
+		if ( sat is { } sits ) actor.Do( sits.Place, sits.Hips, sits.Layers );
+		else if ( lay is not null && lies is not null ) Rise( 0 );
+		else actor.Pose( new Transform( WorldPosition, Rotation.FromYaw( actor.Motion.Yaw ) ), false );
+		var (x, y) = sat is null && lay is null ? actor.Motion.Velocity : (0, 0);
+		(sat, lay) = (null, null);
+		(capsule.Enabled, body.Enabled) = (false, false);
+		limp = new Ragdoll( GameObject, Rig, Renderer.WorldTransform );
+		(rests, waited) = (false, 0);
+		limp.Throw( new Vector3( x, y, 0 ) );
+		limp.Throw( thrown + Vector3.Up * Math.Min( 160, thrown.WithZ( 0 ).Length * 0.3f ), low );
+		if ( blow != default ) limp.Hit( struck, blow );
+		Sprawled.RemoveAll( x => !x.IsValid() || x == this );
+		Sprawled.Add( this );
+		if ( Sprawled.Count > MostSprawled && Sprawled.Find( x => x.dead && x != this ) is { } oldest ) oldest.GameObject.Destroy();
+	}
+
+	/// <summary>Lies wherever they've ended up, until they can get up again.</summary>
+	void Sprawl( float delta )
+	{
+		limp.Held = !Solid;
+		WorldPosition = limp.Hips - Vector3.Up * 4;
+		// Once they've come to rest there's nothing new to show
+		var asleep = limp.Asleep;
+		if ( !asleep || !rests ) actor.Show( limp.Pose() );
+		rests = asleep;
+		down = Math.Max( Barely, down - delta );
+		if ( down > Barely ) return;
+		if ( dead ) { GameObject.Destroy(); return; }
+		// They might still be somewhere up in the air, or rolling down a hill
+		waited += delta;
+		if ( !limp.Still && waited < 4 ) return;
+		onBack = limp.OnBack && Source.Game == RageGame.GtaIv;
+		var (source, back) = (Source, onBack);
+		rising ??= GameTask.RunInThreadAsync( () => LyingDown( source, back ) );
+		if ( !rising.IsCompleted ) return;
+		if ( rising.IsCompletedSuccessfully && rising.Result is { } found ) lies = found;
+		rising = null;
+		var hips = limp.Hips;
+		var yaw = limp.Yaw + (onBack ? 180 : 0);
+		actor.Show( limp.Pose() );
+		lay = Rig.Spread( Renderer.WorldTransform );
+		limp.Remove();
+		limp = null;
+		Sprawled.Remove( this );
+		(down, lying, risen) = (0, 0, 0);
+		actor.Motion.Reset( yaw );
+		if ( lies is not null )
+		{
+			// The animation starts with their hips where they are
+			Rig.Evaluate( [new( lies, 0, 1, false, 0 )] );
+			hips -= (Rotation.FromYaw( yaw ) * Rig.Hips).WithZ( 0 );
+			down = lies.Duration;
+		}
+		else lay = null;
+		(WorldPosition, placed) = (hips, false);
+		if ( Floor( out var under ) ) (WorldPosition, placed) = (hips.WithZ( under ), true);
+		Transform.ClearInterpolation();
+		(capsule.Enabled, body.Enabled) = (true, true);
+		(body.Velocity, body.Gravity) = (0, false);
+		last = WorldPosition;
+	}
+
+	/// <summary>Gets up, starting from however they were lying.</summary>
+	void Rise( float delta )
+	{
+		const float settles = 0.45f;
+		risen += delta;
+		var left = Math.Max( 0, down );
+		layers.Clear();
+		layers.Add( new( lies, lies.Duration - left, 1, false, 0 ) );
+		var place = new Transform( WorldPosition + Vector3.Up * (Rig.Lift + 3 * Math.Clamp( left / Math.Max( 0.1f, lies.Duration ), 0, 1 )), Rotation.FromYaw( actor.Motion.Yaw ) );
+		actor.Do( place, null, layers );
+		if ( lay is not null && risen < settles ) Rig.Apply( Renderer, place, lay, risen / settles is var t ? t * t * (3 - 2 * t) : 1 );
 	}
 
 	void ICollisionListener.OnCollisionStart( Collision collision )
@@ -276,7 +413,8 @@ public sealed class RagePerson : RageBody, Component.IDamageable, Component.ICol
 		if ( hard < 110 ) { if ( hard > 30 ) { Say( Topic.Dodging, true ); Scare( collision.Contact.Point ); } return; }
 		Health -= (hard - 110) * 0.22f;
 		Say( Health <= 0 ? Topic.Death : Topic.Agony, true );
-		Fall( other.Velocity * 0.8f, Health <= 0 );
+		// A bumper gets them in the legs, and the rest of them goes over it
+		Fall( other.Velocity * 0.8f, Health <= 0, legs: 0.35f );
 	}
 
 	// ---- Getting about
@@ -314,6 +452,8 @@ public sealed class RagePerson : RageBody, Component.IDamageable, Component.ICol
 		if ( !Ready ) return;
 		Chat();
 		if ( !actor.IsValid() || !actor.Ready ) return;
+		if ( falling ) Collapse();
+		if ( limp is not null ) { Sprawl( Time.Delta ); return; }
 		owed += Time.Delta;
 		var away = Scene.Camera is { } camera && camera.IsValid() ? camera.WorldPosition.Distance( WorldPosition ) : 0;
 		if ( Chair is not null && owed < (seating is RageVehicle ? away > 1500 ? 0.25f : 0.05f : away > 2500 ? 0.12f : away > 1200 ? 0.04f : 0) ) return;
@@ -347,14 +487,11 @@ public sealed class RagePerson : RageBody, Component.IDamageable, Component.ICol
 		var up = !dead && down <= 0 ? 1 : 0;
 		lying = Math.Clamp( lying + delta / 0.45f, 0, 1 );
 		if ( dead && down <= 0 ) { if ( !IsProxy ) GameObject.Destroy(); return; }
-		var getUp = lies is null ? 0 : lies.Duration;
-		if ( !dead && down <= getUp && lies is not null )
+		if ( !dead && lies is not null && down <= lies.Duration )
 		{
-			layers.Clear();
-			layers.Add( new( lies, getUp - Math.Max( 0, down ), 1, false, 0 ) );
-			actor.Do( new Transform( WorldPosition + Vector3.Up * (Rig.Lift + 3 * Math.Clamp( down / getUp, 0, 1 )), Rotation.FromYaw( actor.Motion.Yaw ) ), null, layers );
+			Rise( delta );
 			if ( up == 0 ) return;
-			(down, lying, body.Gravity) = (0, 0, false);
+			(down, lying, lay, body.Gravity) = (0, 0, null, false);
 			Scare( WorldPosition - Rotation.FromYaw( actor.Motion.Yaw ).Forward * 50 );
 			return;
 		}

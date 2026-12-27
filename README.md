@@ -33,12 +33,13 @@ Nothing for the planned ones is in here yet, so having them installed doesn't ad
 
 ## Status
 
-This is version 23. The RAGE page says so, and the console says `v23 mounted in` for each game, when it's the one running.
+This is version 24. The RAGE page says so, and the console says `v24 mounted in` for each game, when it's the one running.
 "Checked" below means your own files were put together by this code and drawn outside s&box, and looked right. "Simulated"
 means it ran in a small stand-in for s&box with the real map's ground and walls. Cutscenes and the player controller have worked in s&box
 since version 18, and the maps since 19. Vehicles, horses, traffic and people came in version 20. Working weapons came in version 21, and
-each game's sky, light, haze, minimap, voices and engine sounds in version 22. New in version 23, and not seen in s&box yet: textures reach the graphics card without
-holding up the game, so the detailed map is there in time, and GTA IV's traffic is on the streets instead of under them, with every kind of car.
+each game's sky, light, haze, minimap, voices and engine sounds in version 22. Version 23 brought the detailed map in on time and put GTA IV's traffic on the streets.
+New in version 24, and not seen in s&box yet: the picture is as bright as the games make it, with the last steps of their own timecycles, Cochinay
+has its snow, and people fall over by physics.
 "Drawn" means s&box's own renderer drew it here, without the rest of s&box.
 
 | | GTA IV | RDR1 |
@@ -65,7 +66,9 @@ holding up the game, so the detailed map is there in time, and GTA IV's traffic 
 | Traffic and people | Simulated at Star Junction and three other places with streets above each other, up to 90 seconds: every lane is on its street, and cars knocked aside were back in theirs within fifteen seconds or left behind. Roads, lanes, traffic lights and pavements are the game's own, and so is who and what turns up where. Only the episodes' people could be checked | Simulated in Armadillo and Blackwater, the same way, on the game's own tracks and walkable ground |
 | Horses' saddles and harness | | Shaped right, one set at a time. Their pictures weren't among the files that could be copied here. If they aren't found they're plain brown leather |
 | Cars and their paint | Drawn with one car, painted, burnt and posed by its bones, and all 167 vehicles measured. They didn't show up in version 21, and why wasn't certain, so if one still doesn't, `rage.vehicles` in the console says how each is doing | |
-| Sky, sun, haze | Drawn at morning, dusk and night. The colours for every hour and weather are the game's own, from its `timecyc.dat`. The clouds' shapes aren't | The same, from its `kfskyhat` files |
+| Sky, sun, haze | Drawn at morning, dusk and night. The colours for every hour and weather are the game's own, from its `timecyc.dat`, and so are the tint, contrast, saturation and gamma of the finished picture. How much light it takes in is matched by eye. The clouds' shapes aren't the game's | The same, from its `kfskyhat` files, with the formula its own shader turns light into a picture by. Cochinay, Thieves' Landing and the woods around Tall Trees have the weather the game gives them |
+| Snow | | Drawn on Cochinay, where the game's own picture of the map says there is some. The ground's own textures there are only in an archive too big to check here |
+| Falling over | Simulated, with a small physics of its own: shot, run over and blown up on their own and in Star Junction's traffic. Joints bend no further than in the game's own animations | Simulated, the same, in Armadillo |
 | Minimap | Checked: the game's drawing of the city lines up with its own roads | Checked, the same |
 | Engines, horns, doors | Checked: the game's own recordings, put together as its own list says. 145 of 167 vehicles have an engine, and the rest are boats, aircraft and trains | Hooves, breathing and wagons are the game's own. The motor car's engine wasn't found, so that's made up |
 | What people say | Checked with the lines of the 43 voices that could be copied here, out of about a thousand | Checked with about 120 of the 673 voices |
@@ -110,7 +113,10 @@ hold positions and shapes only, never leave your PC, and are made again if the g
 ### Time, weather and the minimap
 
 The Q menu's RAGE page has "Time and weather" while a map is open: any hour of the day, whether time passes, and every weather the game's files
-describe. The sky, sun, moon, haze and colours all go along. The maps start mid-morning in fair weather.
+describe. The sky, sun, moon, haze and colours all go along, and so does what the game does to the finished picture. The maps start mid-morning in fair weather.
+
+As long as you haven't picked a weather, some of RDR1's places have their own, as in the game: it always snows in Cochinay, it's dull around Thieves' Landing,
+and the woods around Tall Trees have nights of their own. Cutscenes that happen there have it too.
 
 While you play as somebody from either game, the game's own small map is in the bottom left corner. It turns with the camera, shows more the faster you
 go, and north is marked on its edge. The page can switch it off.
@@ -159,8 +165,9 @@ again to get out. It works as s&box's own player and as whoever you're playing a
 
 People say something when you press Use on them, bump into them, aim at them, pull them out of their car or get in their way. In both games the lines are their own voice's.
 
-People stroll about and stop now and then. They run when they or somebody near them gets hurt or shoved, fall over when a car hits them, and
-get up if they can.
+People stroll about and stop now and then. They run when they or somebody near them gets hurt or shoved. Whoever is shot, blown up or run over goes limp and falls
+wherever that sends them, as neither game has an animation of it either, and gets up again from there if they can. The dead stay for half a minute, twelve at most.
+On a horse or a motorbike they fall off, and in a car they stay in their seat.
 
 **Traffic is off until you switch it on**, in the Q menu's RAGE page under "Traffic and people", and only while one of the maps is open. **Switching it on
 causes a lag spike** while it reads the roads and the first models. That isn't a crash. It goes when you switch it off, and is off again
@@ -225,7 +232,7 @@ powershell -ExecutionPolicy Bypass -File .\Install.ps1
 
 It looks for `sbox-public` two folders up from here, then in `Documents\Codex`, or takes `-Sbox "full path"`. It copies one file into the Sandbox addon
 (the RAGE page), builds the mount into `game/mounts/RAGE`, rebuilds the menus and starts s&box. It only says
-`Version 23 is installed.` after finding this version in what was built. What it showed is kept in
+`Version 24 is installed.` after finding this version in what was built. What it showed is kept in
 `game/logs/rage-install.log`.
 
 `-Map rdr1 -As rdr1` starts in Armadillo as John instead, and `-Play` with a cutscene's name starts in that. Add `-Samples` to also copy a few files of each game, up to 150 MB each, into `rage-samples-gtaiv.zip` and
@@ -320,8 +327,9 @@ Climbing and vaulting, swimming, GTA IV's subtitles and effects, and wind in the
 - `Code/GtaIV`, `Code/Rdr1`: archives and what each game calls things.
 - `Code/Mounting`: turns the shared data into s&box models, textures and sounds.
 - `Code/Gameplay`: weapon, vehicle, character, cutscene and map components. `RageWorld.cs` brings the maps in, `WorldGround.cs`
-  what's solid on them and `WorldPlants.cs` what grows there. `WorldAir.cs` is their sky, sun and haze, and `RageMinimap.cs` the small map. What to show is worked out in `Code/Core/World/WorldMap.cs`. How people move is in `Code/Core/Animation/Locomotion.cs`.
+  what's solid on them and `WorldPlants.cs` what grows there. `WorldAir.cs` is their sky, sun, haze and the way the picture's made, `Snow.cs` where there's snow, and `RageMinimap.cs` the small map. What to show is worked out in `Code/Core/World/WorldMap.cs`. How people move is in `Code/Core/Animation/Locomotion.cs`.
   What somebody's arms do with a weapon is in `Gunplay.cs` beside it, and `RageArms.cs` turns that into shots.
+  `Limbs.cs` is what a body is made of, and `Ragdoll.cs` has physics throw it about.
   `RageVehicle.cs`, `RageAnimal.cs` and `RagePerson.cs` are what you drive, ride and meet, and `RageTraffic.cs` puts them on the roads that
   `Code/Core/World/RoadMap.cs` and `WalkMap.cs` read.
 - `tests`: synthetic checks, the install probe and the sample exporter.

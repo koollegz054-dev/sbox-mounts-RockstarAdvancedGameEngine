@@ -46,6 +46,9 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 	/// <summary>Whether one is on, or about to be. Nobody should be walking about meanwhile.</summary>
 	internal static bool Playing( Scene scene ) => scene.GetAllComponents<RageCutscenePlayer>().Any();
 
+	/// <summary>Where on the game's map the one that's on happens, in its own metres, or null if none is.</summary>
+	internal static RVec3? Setting { get; private set; }
+
 	/// <summary>Which game the scene is from. Null looks for it in each.</summary>
 	public string Mount { get; set; }
 	public string SceneName { get; set; }
@@ -123,6 +126,7 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 		sound = null;
 		current?.Root?.Destroy();
 		current = null;
+		Setting = null;
 		if ( frozen.IsValid() ) (frozen.UseInputControls, frozen.UseLookControls) = controls;
 		frozen = null;
 		models.Clear();
@@ -172,9 +176,9 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 		status = "Getting everyone in place";
 		await Task.DelaySeconds( 1.5f );
 		if ( !this.IsValid() ) return;
-		// The stage is far from the map and its light, so without this whatever the sun doesn't reach is pitch black. There's
-		// one for the whole scene, as s&box adds them together.
-		new GameObject( GameObject, true, "Sky" ).AddComponent<AmbientLight>().Color = new Color( 0.30f, 0.34f, 0.40f );
+		// Without this whatever the sun doesn't reach is pitch black. It takes the place of all other light from the sky though,
+		// everywhere in the scene, so not where one of the games' own skies sees to that.
+		if ( !Scene.GetAllComponents<WorldAir>().Any() ) new GameObject( GameObject, true, "Sky" ).AddComponent<AmbientLight>().Color = new Color( 0.30f, 0.34f, 0.40f );
 		Show( first );
 		moment = Moment();
 		Pose();
@@ -424,6 +428,10 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 	{
 		current?.Root?.Destroy();
 		current = section;
+		Setting = section.Info.Offset;
+		Snow.Stage( Scene, section.Info.Offset );
+		// The map sees to this itself, but there might not be one
+		if ( !Scene.GetAllComponents<WorldAir>().Any() ) Snow.Lie( Scene, source );
 		section.Root.LocalPosition = Vector3.Zero;
 		section.Root.Enabled = true;
 		// Nothing is loading at this point, so whatever only the last section used can go

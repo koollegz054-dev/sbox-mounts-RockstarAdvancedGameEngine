@@ -67,6 +67,10 @@ CreateInputTexture2D( TextureSpecular, Linear, 8, "", "_spec", "Material", Defau
 Texture2D g_tColor < Channel( RGB, AlphaWeighted( TextureColor, TextureTranslucency ), Srgb ); Channel( A, Box( TextureTranslucency ), Linear ); OutputFormat( BC7 ); SrgbRead( true ); >;
 Texture2D g_tNormal < Channel( RGB, Box( TextureNormal ), Linear ); OutputFormat( BC7 ); SrgbRead( false ); >;
 Texture2D g_tSpecular < Channel( R, Box( TextureSpecular ), Linear ); OutputFormat( BC7 ); SrgbRead( false ); >;
+CreateInputTexture2D( TextureSnowMap, Linear, 8, "", "_snow", "Material", Default3( 0, 0, 0 ) );
+CreateInputTexture2D( TextureSnowBump, Linear, 8, "NormalizeNormals", "_snowbump", "Material", Default3( 0.5, 0.5, 1 ) );
+Texture2D g_tSnowMap < Channel( RGB, Box( TextureSnowMap ), Linear ); OutputFormat( BC7 ); SrgbRead( false ); >;
+Texture2D g_tSnowBump < Channel( RGB, Box( TextureSnowBump ), Linear ); OutputFormat( BC7 ); SrgbRead( false ); >;
 TextureAttribute( RepresentativeTexture, g_tColor );
 
 #define MATERIAL_ALPHA_TEXTURE g_tColor
@@ -186,6 +190,38 @@ float3 Painted()
 	return g_vPaint.a < 1.5 ? g_vPaint1.rgb : g_vPaint.a < 2.5 ? g_vPaint2.rgb : g_vPaint.a < 3.5 ? g_vPaint3.rgb : g_vPaint4.rgb;
 }
 
+// Whether snow can lie on this at all
+float g_flSnow < Default( 0.0 ); >;
+// The part of the game's map where it always snows, in its own metres: the middle, how far it's deep, and where there's none any more
+float4 g_vSnowZone < Attribute( "RageSnowZone" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+// How much there is everywhere else
+float g_flSnowing < Attribute( "RageSnowing" ); Default( 0.0 ); >;
+// Where on that map a cutscene's stage stands for, high above everything
+float4 g_vSnowStage < Attribute( "RageSnowStage" ); Default4( 0.0, 0.0, 0.0, 0.0 ); >;
+SamplerState SnowMapSampler < Filter( MIN_MAG_MIP_LINEAR ); AddressU( CLAMP ); AddressV( CLAMP ); >;
+SamplerState SnowSampler < Filter( ANISOTROPIC ); MaxAniso( 8 ); >;
+
+// RDR1 puts snow over everything that's level enough, after it's been drawn, where a picture of the whole map says
+void Snow( inout Material m, float3 world, float3 level )
+{
+	if ( g_flSnow <= 0.0 || g_vSnowZone.w + g_flSnowing <= 0.0 ) return;
+	float2 at = -world.yx / 39.37 + ( world.z > 22000.0 ? g_vSnowStage.xy : 0.0 );
+	float much = max( g_flSnowing, g_vSnowZone.w > 0.0 ? 1.0 - smoothstep( g_vSnowZone.z, g_vSnowZone.w, distance( at, g_vSnowZone.xy ) ) : 0.0 );
+	if ( much <= 0.0 ) return;
+	float mask = g_tSnowMap.Sample( SnowMapSampler, float2( at.x / 4096.0 + 1.0, at.y / 2048.0 ) ).r;
+	mask *= mask * much;
+	// The more there is, the steeper it can be and still have some
+	float covers = clamp( mask * 1.6, 0.1, 1.0 );
+	float up = lerp( level.z, m.Normal.z, 0.5 );
+	float snow = saturate( mask * 10.0 ) * 0.85 * saturate( ( up - ( 1.0 - covers ) ) / covers * 1.4 );
+	if ( snow <= 0.004 ) return;
+	float3 bump = g_tSnowBump.Sample( SnowSampler, at * 0.5 ).rgb * 2.0 - 1.0;
+	m.Normal = normalize( lerp( m.Normal, normalize( float3( -bump.y, -bump.x, max( bump.z, 0.2 ) ) ), saturate( snow * 1.2 ) ) );
+	m.Albedo = lerp( m.Albedo, float3( 0.8, 0.83, 0.88 ), snow );
+	m.Roughness = lerp( m.Roughness, 0.7, snow );
+	m.Emission *= 1.0 - snow;
+}
+
 [shader( "pixel" )] float4 MainPs( PixelInput i ) : SV_Target0
 {
 	Arrive( i.vPositionSs.xy );
@@ -232,6 +268,7 @@ float3 Painted()
 	}
 	m.AmbientOcclusion = 1.0;
 	m.TextureCoords = uv;
+	Snow( m, i.vPositionWithOffsetWs + g_vCameraPositionWs, normalize( i.vNormalWs ) );
 	return ShadingModelStandard::Shade( i, m );
 }
 #endif

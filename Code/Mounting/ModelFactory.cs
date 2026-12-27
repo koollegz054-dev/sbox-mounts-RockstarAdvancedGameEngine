@@ -345,6 +345,8 @@ internal sealed class PreparedModel( RageGameMount mount, string path )
 			}
 	}
 	public bool IsVehicle { get; set; }
+	/// <summary>Whether it's part of the scenery, which snow can lie on.</summary>
+	public bool Settles { get; set; }
 	/// <summary>The end of it that's furthest forward, which for a gun is where shots come out, and the bone that's on.</summary>
 	public (Vector3 Place, int Bone) Front
 	{
@@ -527,12 +529,19 @@ internal sealed class PreparedModel( RageGameMount mount, string path )
 		return made;
 	}
 
-	Material Create( PreparedMaterial source, int[] colours ) => Create( mount, source, colours );
+	Material Create( PreparedMaterial source, int[] colours ) => Create( mount, source, colours, settles: Settles );
 
 	/// <summary>Main thread only.</summary>
-	internal static Material Create( RageGameMount mount, PreparedMaterial source, int[] colours )
+	/// <param name="settles">Whether snow stays on it, as it does on everything that never moves.</param>
+	internal static Material Create( RageGameMount mount, PreparedMaterial source, int[] colours, bool settles = false )
 	{
 		var material = ModelFactory.Template( source.AlphaTest, source.Transparent, source.Ground is not null, source.TwoSided ).CreateCopy();
+		if ( settles && !source.Water && mount.Snow is var (map, bump) && mount.Upload( map ) is { } where && mount.Upload( bump ) is { } looks )
+		{
+			material.Set( "g_tSnowMap", where );
+			material.Set( "g_tSnowBump", looks );
+			material.Set( "g_flSnow", 1f );
+		}
 		material.Set( "g_tColor", mount.Upload( source.Color ) ?? (source.Water ? ModelFactory.Deep : source.Leather ? ModelFactory.Leather : ModelFactory.Plain) );
 		if ( mount.Upload( source.Normal ) is { } normal ) material.Set( "g_tNormal", normal );
 		if ( source.Ground is { } ground )

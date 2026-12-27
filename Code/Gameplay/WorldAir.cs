@@ -30,6 +30,9 @@ public sealed class WorldAir : Component
 	SkyBox2D sky;
 	Fog fog;
 	ColorAdjustments picture;
+	Tonemapping lens;
+	/// <summary>How the game makes a picture of it all, or null if that couldn't be set up.</summary>
+	Material curve;
 	/// <summary>The sky's material, twice. s&amp;box only takes in a new picture to light things by along with another material.</summary>
 	readonly Material[] materials = new Material[2];
 	readonly Texture[] cubes = new Texture[2];
@@ -38,6 +41,12 @@ public sealed class WorldAir : Component
 	float turning = 1, nextColour, nextLight;
 	bool stale = true;
 	RVec3 litAbove, litBelow;
+	/// <summary>The weather of the place someone's in, if it has its own, and how much of that has set in.</summary>
+	string local;
+	float share;
+	Snowfall falling;
+	/// <summary>Seconds it takes to.</summary>
+	const float LocalTakes = 7;
 
 	/// <summary>What time it is there, from 0 to 24.</summary>
 	public float Hour { get; private set; } = -1;
@@ -55,6 +64,7 @@ public sealed class WorldAir : Component
 		sky = Scene.GetAllComponents<SkyBox2D>().FirstOrDefault();
 		fog = Scene.GetAllComponents<Fog>().FirstOrDefault( x => x.GameObject.Name == "Air" );
 		picture = Scene.GetAllComponents<ColorAdjustments>().FirstOrDefault( x => x.GameObject.Name == "Air" );
+		lens = Scene.GetAllComponents<Tonemapping>().FirstOrDefault( x => x.GameObject.Name == "Air" );
 		_ = Open();
 	}
 
@@ -63,7 +73,7 @@ public sealed class WorldAir : Component
 		try
 		{
 			if ( await Sandbox.Mounting.Directory.Mount( Mount ) is not RageGameMount { IsMounted: true } mount || !await mount.PrepareAsync() ) return;
-			var (read, moon, stars) = await GameTask.RunInThreadAsync( () => mount.Try( "its skies", () => { var (m, s) = mount.ReadSkyPictures(); return (mount.ReadSkies(), m, s); } ) );
+			var (read, moon, stars) = await GameTask.RunInThreadAsync( () => mount.Try( "its skies", () => { var (m, s) = mount.ReadSkyPictures(); _ = (mount.Snow, mount.WeatherZones); return (mount.ReadSkies(), m, s); } ) );
 			if ( !this.IsValid() ) return;
 			if ( read is null || !sky.IsValid() || !sun.IsValid() || !fog.IsValid() ) { mount.Say( "its skies couldn't be read, so this one is s&box's" ); return; }
 			(Texture moonPicture, Texture starPicture) = (moon is null ? null : mount.Upload( new PreparedTexture( moon ) ), stars is null ? null : mount.Upload( new PreparedTexture( stars ) ));
@@ -74,6 +84,8 @@ public sealed class WorldAir : Component
 				if ( starPicture is not null ) materials[i].Set( "g_tStars", starPicture );
 			}
 			(game, skies) = (mount, read);
+			curve = Material.Create( $"rage_lens_{mount.Ident}", "shaders/rage_lens.shader" );
+			if ( !curve.IsValid() || curve.IsError ) curve = null;
 			game.Say( $"its skies have {skies.Weathers.Count} weathers: {string.Join( ", ", skies.Weathers )}" );
 		}
 		catch ( Exception e ) when ( e is not TaskCanceledException ) { Log.Warning( e, $"The sky couldn't be set up: {e.Message}" ); }
@@ -90,17 +102,40 @@ public sealed class WorldAir : Component
 		if ( RageSystem.TimePasses ) (Hour, stale) = ((Hour + Time.Delta / HourLasts) % 24, true);
 		var sight = Sight( game );
 		if ( sight != shownSight ) (shownSight, stale) = (sight, true);
+		Visit();
+		// There's no telling whether a cutscene is indoors
+		if ( game.Snow is not null ) (falling ??= new( GameObject )).Update( RageCutscenePlayer.Setting is not null ? 0 : local == "snowy" ? share : weather.Equals( "snowy", StringComparison.OrdinalIgnoreCase ) ? turning : 0 );
 
 		if ( !stale || RealTime.Now < nextColour ) return;
 		nextColour = RealTime.Now + ColourEvery;
 		stale = false;
 		var mood = skies.At( weather, Hour );
 		if ( turning < 1 && before is not null ) mood = Mood.Between( skies.At( before, Hour ), mood, turning );
+		if ( share > 0 ) mood = Mood.Between( mood, skies.At( local, Hour ), share * share * (3 - 2 * share) );
 		Show( mood, sight );
+		Snow.Lie( Scene, game, weather.Equals( "snowy", StringComparison.OrdinalIgnoreCase ) ? turning : before?.Equals( "snowy", StringComparison.OrdinalIgnoreCase ) == true ? 1 - turning : 0 );
 		RageSystem.SkyStatus = $"{Hour.ToString( "0.00", System.Globalization.CultureInfo.InvariantCulture )}|{weather}|{string.Join( ",", skies.Weathers )}";
 	}
 	float asked = float.NaN, shownSight;
 	Vector3 shining;
+
+	/// <summary>Some places have a weather of their own, for whoever hasn't picked one: it always snows in Cochinay.</summary>
+	void Visit()
+	{
+		var (found, much) = ((string)null, 0f);
+		if ( string.IsNullOrEmpty( RageSystem.Weather ) && Scene.Camera is { } camera )
+		{
+			var place = RageCutscenePlayer.Setting ?? game.Axes.FromPosition( new( camera.WorldPosition.x, camera.WorldPosition.y, camera.WorldPosition.z ) );
+			foreach ( var zone in game.WeatherZones ) if ( zone.At( place, Hour ) is var here && here > much ) (found, much) = (zone.Weather, here);
+		}
+		// One has to go before another can come, but a cutscene starts wherever it does
+		var cut = RageCutscenePlayer.Setting is not null;
+		if ( share <= 0 || cut ) local = found;
+		var target = local is not null && local == found ? much : 0;
+		if ( MathF.Abs( target - share ) < 0.002f ) return;
+		share = cut ? target : target > share ? Math.Min( target, share + Time.Delta / LocalTakes ) : Math.Max( target, share - Time.Delta / LocalTakes );
+		stale = true;
+	}
 
 	static Color Tint( RVec3 c ) => new( c.X, c.Y, c.Z );
 	static Vector3 Plain( RVec3 c ) => new( c.X, c.Y, c.Z );
@@ -114,7 +149,17 @@ public sealed class WorldAir : Component
 		(fog.Mode, fog.ColorSource, fog.Color, fog.ColorScale) = (FogMode.Distance, FogColorSource.Constant, Tint( mood.Haze ), 1);
 		var start = Math.Min( mood.HazeStart, sight * 0.25f );
 		(fog.DistanceRange, fog.FalloffExponent, fog.MaximumOpacity) = (new Vector2( start, sight ) * RageAxes.InchesPerMetre, mood.HazeBend, mood.HazeMost);
-		if ( picture.IsValid() ) (picture.Saturation, picture.Contrast) = (mood.Saturation, mood.Contrast);
+		if ( curve is not null && lens.IsValid() )
+		{
+			curve.Set( "g_flExposure", mood.Exposure );
+			curve.Set( "g_flWhite", mood.White );
+			curve.Set( "g_vTint", Plain( mood.Tint ) );
+			curve.Set( "g_flSaturation", mood.Saturation );
+			curve.Set( "g_flContrast", mood.Contrast );
+			curve.Set( "g_flGamma", mood.Gamma );
+			if ( lens.CurveMaterial != curve ) (lens.CurveMaterial, lens.AutoExposureEnabled) = (curve, false);
+		}
+		else if ( picture.IsValid() ) picture.Saturation = mood.Saturation;
 
 		// Only when it makes a difference anyone could see
 		var light = cubes[current] is null || RealTime.Now > nextLight && ((mood.Above - litAbove).LengthSquared > 0.0002f || (mood.Below - litBelow).LengthSquared > 0.0002f);

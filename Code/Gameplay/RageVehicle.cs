@@ -298,6 +298,13 @@ public sealed class RageVehicle : RageBody, Component.IPressable, Component.ICol
 		return person;
 	}
 
+	bool ISeating.Drop( BaseChair chair )
+	{
+		if ( !IsWagon && Spec.Kind != VehicleKind.Bike || Of( chair ) is not { } seat ) return false;
+		seat.Rider = null;
+		return true;
+	}
+
 	Sitting? ISeating.Look( BaseChair chair )
 	{
 		if ( Of( chair ) is not { Moves: { } moves } seat ) return null;

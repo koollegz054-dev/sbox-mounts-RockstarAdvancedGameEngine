@@ -179,6 +179,12 @@ public sealed class RageAnimal : RageBody, Component.IPressable, Component.IDama
 		return person;
 	}
 
+	bool ISeating.Drop( BaseChair chair )
+	{
+		Rider = null;
+		return true;
+	}
+
 	Sitting? ISeating.Look( BaseChair chair )
 	{
 		seated.Clear();

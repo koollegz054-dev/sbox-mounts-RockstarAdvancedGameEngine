@@ -17,9 +17,62 @@ static class MovementChecks
 		( "Characters turn, stop on the right foot and don't walk into walls", Turning ),
 		( "Jumps leave the ground once and land", Jumping ),
 		( "Knees bend to put feet where they're told", Reaching ),
+		( "A body gone limp bends where people do", Limp ),
 		( "Everyone in RDR1 is offered, and nobody's hat is", People ),
 		( "Gun sounds in blocks of any size decode", Blocks )
 	];
+
+	/// <summary>Somebody standing with their arms out, by the names either game has for that.</summary>
+	static RageSkeleton Body( bool city )
+	{
+		var made = new List<(string Name, int Parent, RVec3 Place)>();
+		// In s&box's axes and inches, as that's easier to write down
+		void Add( string first, string second, string parent, float x, float y, float z ) => made.Add( (city ? first : second, parent is null ? -1 : made.FindIndex( b => b.Name == (city ? parent.Split( '|' )[0] : parent.Split( '|' )[1]) ), new( x, y, z )) );
+		Add( "Char", "root", null, 0, 0, 38 );
+		Add( "Char_Spine1", "spine01", "Char|root", 0, 0, 43 );
+		Add( "Char_Spine3", "spine03", "Char_Spine1|spine01", 0, 0, 51 );
+		Add( "Char_Neck", "neck", "Char_Spine3|spine03", 0, 0, 60 );
+		Add( "Char_Head", "head", "Char_Neck|neck", 0, 0, 63 );
+		foreach ( var (a, b, y) in new[] { ("L", "l", 1f), ("R", "r", -1f) } )
+		{
+			Add( $"Char_{a}_UpperArm", $"arm_{b}", "Char_Spine3|spine03", 0, 8 * y, 58 );
+			Add( $"Char_{a}_Forearm", $"elbow_{b}", $"Char_{a}_UpperArm|arm_{b}", 0, 14 * y, 49 );
+			Add( $"Char_{a}_Hand", $"wrist_{b}", $"Char_{a}_Forearm|elbow_{b}", 0, 19 * y, 41 );
+			Add( $"Char_{a}_Thigh", $"hip_{b}", "Char|root", 0, 4 * y, 37 );
+			Add( $"Char_{a}_Calf", $"knee_{b}", $"Char_{a}_Thigh|hip_{b}", 0, 4 * y, 20 );
+			Add( $"Char_{a}_Foot", $"ankle_{b}", $"Char_{a}_Calf|knee_{b}", 0, 4 * y, 4 );
+		}
+		var axes = city ? RageAxes.ZUp : RageAxes.YUp;
+		return new RageSkeleton { Bones = [.. made.Select( ( b, i ) => new RageBone { Name = b.Name, Id = (ushort)(i + 1), Parent = b.Parent, Position = axes.FromPosition( b.Parent < 0 ? b.Place : b.Place - made[b.Parent].Place ), Rotation = RQuat.Identity } )] };
+	}
+
+	static void Limp()
+	{
+		foreach ( var city in new[] { true, false } )
+		{
+			var axes = city ? RageAxes.ZUp : RageAxes.YUp;
+			var limbs = Limbs.Of( Body( city ), axes );
+			Check.Equal( 14, limbs.Count );
+			Check.True( limbs.Sum( x => x.Mass ) is > 60 and < 110 );
+			for ( var i = 1; i < limbs.Count; i++ ) Check.True( limbs[i].Parent >= 0 && limbs[i].Parent < i && limbs[i].Least < limbs[i].Most );
+			// Bending it by some degrees has to take a shin back and a forearm forward, and never the other way
+			foreach ( var (name, forward) in new[] { ("left calf", -1f), ("right calf", -1f), ("left forearm", 1f), ("right forearm", 1f) } )
+			{
+				var limb = limbs.Find( x => x.Name == name );
+				Check.True( limb.Hinge && limb.Most > 90 && limb.Least > -15 );
+				var axis = limb.OnParent.Rotation.Rotate( new( 0, 0, 1 ) );
+				var way = limb.To - limb.From;
+				// The bones aren't turned to begin with, so this is what a small turn around that does to it
+				var goes = new RVec3( axis.Y * way.Z - axis.Z * way.Y, axis.Z * way.X - axis.X * way.Z, axis.X * way.Y - axis.Y * way.X );
+				Check.True( goes.X * forward > 0.9f * MathF.Sqrt( goes.LengthSquared ), $"{name} goes {goes.X:0.0} {goes.Y:0.0} {goes.Z:0.0}" );
+			}
+			// They hang together where the bones do
+			var elbow = limbs.Find( x => x.Name == "left forearm" );
+			Check.Near( 0, elbow.OnSelf.Position.LengthSquared );
+			Check.True( Math.Abs( elbow.OnParent.Position.Y - 6 ) < 0.01f && Math.Abs( elbow.OnParent.Position.Z + 9 ) < 0.01f );
+		}
+		Check.Equal( 0, Limbs.Of( new RageSkeleton { Bones = [new RageBone { Name = "chassis", Id = 1, Parent = -1, Rotation = RQuat.Identity }] }, RageAxes.ZUp ).Count );
+	}
 
 	/// <summary>An animation with a value for every frame, put straight into the clip as no test file has one.</summary>
 	internal static RageClip Clip( string name, float seconds, params (byte Track, ushort Bone, Func<float, float[]> Values)[] tracks )
