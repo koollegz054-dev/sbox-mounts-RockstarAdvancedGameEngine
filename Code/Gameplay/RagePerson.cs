@@ -133,7 +133,8 @@ public sealed class RagePerson : RageBody, Component.IDamageable, Component.ICol
 	internal bool Say( Topic topic, bool urgent = false )
 	{
 		if ( voice is null || dead && topic != Topic.Death || !urgent && (hush > 0 || saying.IsValid() && saying.IsPlaying) || !Source.Voices.Room( urgent ) ) return false;
-		if ( Scene.Camera is not { } ears || !ears.IsValid() || ears.WorldPosition.Distance( WorldPosition ) > (urgent ? 1800 : 1000) ) return false;
+		// A cutscene brings all of its own sound
+		if ( RageCutscenePlayer.Showing || Scene.Camera is not { } ears || !ears.IsValid() || ears.WorldPosition.Distance( WorldPosition ) > (urgent ? 1800 : 1000) ) return false;
 		if ( voice.Say( topic, Mouth, urgent ? 1 : 0.85f, urgent ? 2400 : 1500 ) is not { } said ) return false;
 		if ( saying.IsValid() ) saying.Stop( 0.05f );
 		(saying, hush, voice.Used) = (said, 2.5f, RealTime.Now);

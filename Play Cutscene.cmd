@@ -7,5 +7,5 @@ if not exist "%~dp0Play.ps1" (
   pause
   exit /b 1
 )
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Play.ps1" %1
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Play.ps1" %*
 if errorlevel 1 pause

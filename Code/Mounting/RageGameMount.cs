@@ -43,6 +43,11 @@ internal sealed record SetModel( string Name, uint Hash, RageFile File, IReadOnl
 	public List<Transform> Scattered { get; init; }
 }
 
+/// <summary>How the map that's open differs from what a cutscene has around it.</summary>
+/// <param name="Lacks">What isn't there, or not like that.</param>
+/// <param name="Hidden">Which of the map's nodes shouldn't be there while it plays.</param>
+internal sealed record MapChanges( List<SetModel> Lacks, IReadOnlyCollection<int> Hidden );
+
 /// <summary>Where one of the open world's models is.</summary>
 /// <param name="Hash">Which model to take when the file holds several.</param>
 /// <param name="Textures">Where to look for textures it doesn't have itself, in order.</param>
@@ -120,6 +125,11 @@ public abstract class RageGameMount : BaseGameMount
 	internal virtual void NoteSoundSettings( string name ) { }
 	/// <summary>Finds the models that make up the interior or map piece around a cutscene. Nothing is loaded yet.</summary>
 	internal abstract List<SetModel> FindSet( CutsceneDescription scene, CutsceneSection section );
+	/// <summary>
+	/// The same for a scene that plays on the map itself, which has nearly all of that already. Also finds what the scene takes
+	/// off the map, mostly because it brings its own to break or pick up.
+	/// </summary>
+	internal abstract MapChanges FindChanges( WorldMap map, CutsceneDescription scene, CutsceneSection section );
 	/// <summary>Lights the map keeps for this scene. GTA IV animates its scene lights instead.</summary>
 	internal virtual List<StageLight> FindLights( CutsceneDescription scene, CutsceneSection section ) => [];
 	/// <summary>The files for a cutscene's actor. Props aren't offered in the menu, but a scene can still use them.</summary>

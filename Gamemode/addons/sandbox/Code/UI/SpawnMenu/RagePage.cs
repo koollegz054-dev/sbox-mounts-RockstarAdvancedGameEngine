@@ -88,7 +88,7 @@ public sealed class RagePage : UtilityPage
 		_list = Add.Panel();
 		_list.Style.FlexDirection = FlexDirection.Column;
 		_list.Style.MarginTop = 7;
-		AddChild( new Label { Text = "RAGE mounts, version 24", Classes = "note" } );
+		AddChild( new Label { Text = "RAGE mounts, version 25", Classes = "note" } );
 	}
 
 	public override void Tick()
@@ -245,6 +245,13 @@ public sealed class RagePage : UtilityPage
 
 	sealed class Watching
 	{
+		[Property, Title( "Play on the map" ), Description( "With the map of the same game open, cutscenes play right where they happen on it. Off gives them a stage of their own." )]
+		public bool OnMap
+		{
+			get => ConsoleSystem.GetValue( "rage.cutscene.onmap" )?.ToLowerInvariant() is not ("0" or "false");
+			set => ConsoleSystem.SetValue( "rage.cutscene.onmap", value ? "1" : "0" );
+		}
+
 		[Property, Title( "Subtitles" ), Description( "Red Dead Redemption only." )]
 		public bool Subtitles
 		{

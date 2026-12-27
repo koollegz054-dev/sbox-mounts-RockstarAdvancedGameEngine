@@ -27,14 +27,24 @@ public sealed class RageCutsceneTrigger : Component
 }
 
 /// <summary>
-/// Plays one cutscene on a private stage high above the map: its actors, camera and sound, and only the interior or
-/// map piece around it. While one section plays the next is read on worker threads and built a little each frame, and
-/// each is released when the scene leaves it. Exists only on this machine.
+/// Plays one cutscene. With the map of the same game open it plays right where it happens, at the place and heading its file
+/// gives, and the map is its set: that's how the games do it. Anywhere else it gets a private stage high above everything, with
+/// only the interior or map piece around it. While one section plays the next is read on worker threads and built a little each
+/// frame, and each is released when the scene leaves it. Exists only on this machine.
 /// </summary>
 public sealed class RageCutscenePlayer : Component, ICameraModifier
 {
 	/// <summary>Clear of any map, and of the player.</summary>
 	static readonly Vector3 Stage = new( 0, 0, 30000 );
+	/// <summary>Seconds to wait for the map before the first shot, and before one somewhere else or in the same place. After that it goes on without.</summary>
+	const float LongestWait = 45, LongestHold = 5, ShortHold = 0.4f;
+	/// <summary>Metres that make it somewhere else, and that the map of either game doesn't reach.</summary>
+	const float Elsewhere = 60, OffTheMap = 12_000;
+	/// <summary>Seconds ahead that the map is made ready for the camera, and for the next section or the player before those are up.</summary>
+	const float LookAhead = 7, SectionAhead = 15, HomeAhead = 10;
+	/// <summary>How many places that can be, and how many metres they are from each other.</summary>
+	const int MostPlaces = 6;
+	const float PlacesApart = 3.5f;
 
 	/// <summary>Threads reading models at once, and how many models can wait to be built before they pause.</summary>
 	const int Readers = 2, MostWaiting = 6;
@@ -48,6 +58,9 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 
 	/// <summary>Where on the game's map the one that's on happens, in its own metres, or null if none is.</summary>
 	internal static RVec3? Setting { get; private set; }
+
+	/// <summary>Whether there's a picture on, which has all of its own sound and nobody else's.</summary>
+	internal static bool Showing => Setting is not null;
 
 	/// <summary>Which game the scene is from. Null looks for it in each.</summary>
 	public string Mount { get; set; }
@@ -81,6 +94,12 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 		public bool Waiting;
 		/// <summary>Paths of the models this uses.</summary>
 		public HashSet<string> Models = [];
+		/// <summary>For one on the map: which of its nodes aren't there meanwhile, and where nobody else can be.</summary>
+		public IReadOnlyCollection<int> Hidden = [];
+		public List<BBox> Spot = [];
+		/// <summary>Where on the map it's seen from when, in the game's metres, and how much its lens magnifies.</summary>
+		public List<(float Time, RVec3 Place)> Path = [];
+		public List<float> Zooms = [];
 	}
 
 	/// <summary>Built models by path. Sections in the same place share most of theirs.</summary>
@@ -111,6 +130,16 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 	PlayerController frozen;
 	(bool Input, bool Look) controls;
 
+	/// <summary>The map it's on, or null if it has a stage of its own.</summary>
+	RageWorld map;
+	Clearing clearing;
+	/// <summary>Where the map has to be ready for next, which section that's for already, and how close up it's seen.</summary>
+	List<RVec3> soon = [];
+	Loaded planned;
+	float closeness = 1, nextPlan;
+	/// <summary>Since when it has been waiting for the next section, and when it was over. Negative if that's not so.</summary>
+	float held = -1, over = -1;
+
 	// Above everything else that wants the camera
 	int ICameraModifier.CameraOrder => 10000;
 
@@ -129,6 +158,10 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 		Setting = null;
 		if ( frozen.IsValid() ) (frozen.UseInputControls, frozen.UseLookControls) = controls;
 		frozen = null;
+		// However it ends, the map and everyone on it are as they were
+		clearing?.Restore();
+		if ( map.IsValid() ) map.Release( this );
+		map = null;
 		models.Clear();
 		source?.ReleaseDecoded();
 	}
@@ -158,6 +191,7 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 		scene = await GameTask.RunInThreadAsync( () => source.ReadCutscene( SceneName ) );
 		if ( !this.IsValid() ) return;
 		if ( scene is null || scene.Duration <= 0 ) { Fail( $"'{SceneName}' couldn't be read" ); return; }
+		if ( RageSystem.CutsceneOnMap && RageWorld.Current is { } open && open.IsValid() && open.Ready && open.Host == source && scene.Sections.All( x => IsPlace( x.Offset ) ) ) map = open;
 
 		var first = await Load( scene.Sections[0] );
 		if ( !this.IsValid() ) { first?.Root?.Destroy(); return; }
@@ -174,8 +208,17 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 		// starts empty and fills in
 		Prepare( first );
 		status = "Getting everyone in place";
-		await Task.DelaySeconds( 1.5f );
-		if ( !this.IsValid() ) return;
+		nextPlan = 0;
+		planned = first;
+		RealTimeSince since = 0;
+		// What's only just out of sight can come later, if there's a lot of it
+		while ( since < 1.5f || map is not null && since < LongestWait && (!map.IsThere || map.Coming > 0 && since < LongestWait / 3) )
+		{
+			if ( map is not null && map.Coming is > 0 and var coming ) status = $"Loading the place itself, {coming} models to go";
+			await Task.DelaySeconds( 0.05f );
+			if ( !this.IsValid() ) return;
+		}
+		if ( map is not null ) source.Say( $"'{SceneName}' plays where it happens, at {Where( first.Info.Offset )}. The map was ready for it in {(float)since:0.0} s{(map.IsThere ? "" : ", but not all of it")}" );
 		// Without this whatever the sun doesn't reach is pitch black. It takes the place of all other light from the sky though,
 		// everywhere in the scene, so not where one of the games' own skies sees to that.
 		if ( !Scene.GetAllComponents<WorldAir>().Any() ) new GameObject( GameObject, true, "Sky" ).AddComponent<AmbientLight>().Color = new Color( 0.30f, 0.34f, 0.40f );
@@ -184,6 +227,11 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 		Pose();
 		started = true;
 	}
+
+	/// <summary>Whether a scene says where on the map it is. Without that it would be in the middle of the sea.</summary>
+	static bool IsPlace( RVec3 at ) => at.IsFinite && at.LengthSquared is > 1 and < OffTheMap * OffTheMap;
+
+	static string Where( RVec3 at ) => string.Create( System.Globalization.CultureInfo.InvariantCulture, $"{at.X:0.0}, {at.Y:0.0}, {at.Z:0.0}" );
 
 	void Fail( string reason )
 	{
@@ -201,7 +249,10 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 		// None of these need each other, so they're all read at once
 		var reading = Read( "animations", () => source.Clips( section.ClipDictionary ) );
 		var listening = section.Recordings.Select( x => Read( "sound", () => source.ReadCutsceneAudio( x.Name ) ) ).ToArray();
-		var set = await Read( "finding the set", () => source.FindSet( scene, section ) );
+		// The map has all of it already, but for what an episode has different
+		var changes = map is null ? null : await Read( "finding what's different", () => source.FindChanges( map.Map, scene, section ) );
+		if ( changes is not null ) result.Hidden = changes.Hidden;
+		var set = changes?.Lacks ?? await Read( "finding the set", () => source.FindSet( scene, section ) );
 		var clips = await reading;
 		for ( var i = 0; i < listening.Length; i++ )
 		{
@@ -296,7 +347,9 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 			if ( timelines[info].Count == 0 ) source.Warn( $"'{SceneName}' has no clip '{info.Clip}' for '{info.Model}'" );
 			result.Performers.Add( new Performer { Info = info, Object = made, Renderer = renderer, Rig = RageRig.For( model ), Clips = timelines[info], Face = info.FaceClip is null ? null : RageClip.Find( clips, info.FaceClip ), Looks = looks } );
 		}
-		source.Say( $"'{SceneName}' part {scene.Sections.IndexOf( section ) + 1} of {scene.Sections.Count}: {actors.Length} actors, {set.Sum( x => x.Places.Count )} set pieces, {fresh} new models. Loaded in {times}" );
+		if ( map is not null ) await Read( "where it's seen from", () => { Survey( result ); return true; } );
+		if ( !this.IsValid() ) return null;
+		source.Say( $"'{SceneName}' part {scene.Sections.IndexOf( section ) + 1} of {scene.Sections.Count}: {actors.Length} actors, {set.Sum( x => x.Places.Count )} {(map is null ? "set pieces" : $"pieces the map lacks and {result.Hidden.Count} hidden")}, {fresh} new models. Loaded in {times}" );
 		return result;
 	}
 
@@ -427,12 +480,16 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 	void Show( Loaded section )
 	{
 		current?.Root?.Destroy();
+		var moved = current is null || (current.Info.Offset - section.Info.Offset).LengthSquared > 25;
 		current = section;
 		Setting = section.Info.Offset;
+		clearing ??= new( Scene );
+		clearing.Update( GameObject, section.Spot, Origin, [], early: moved );
+		if ( map is not null ) map.Hide( this, section.Hidden );
 		Snow.Stage( Scene, section.Info.Offset );
 		// The map sees to this itself, but there might not be one
 		if ( !Scene.GetAllComponents<WorldAir>().Any() ) Snow.Lie( Scene, source );
-		section.Root.LocalPosition = Vector3.Zero;
+		section.Root.WorldPosition = Origin;
 		section.Root.Enabled = true;
 		// Nothing is loading at this point, so whatever only the last section used can go
 		foreach ( var path in models.Keys.Where( x => !section.Models.Contains( x ) ).ToArray() ) models.Remove( path );
@@ -466,23 +523,142 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 		time += MathF.Abs( drift ) > 0.25f ? drift : drift * Math.Min( 1, Time.Delta * 4 );
 	}
 
-	protected override void OnUpdate()
+	// ---- On the map
+
+	RVec3 Metres( Vector3 place ) => source.Axes.FromPosition( new( place.x, place.y, place.z ) );
+
+	/// <summary>Finds out where a section is seen from all the way through, and who's where in it. Safe on any thread.</summary>
+	void Survey( Loaded section )
 	{
+		const float every = 0.25f;
+		// The angle people usually see the map at, from top to bottom
+		var usual = MathF.Tan( 25f.DegreeToRadian() );
+		for ( var time = 0f; time <= section.Info.Duration; time += every )
+		{
+			if ( ReadCamera( section, time ) is not { } shot ) continue;
+			section.Path.Add( (time, Metres( shot.Transform.Position )) );
+			section.Zooms.Add( usual / MathF.Tan( shot.Fov.DegreeToRadian() / 2 ) );
+		}
+
+		var placement = PlacementOf( section.Info );
+		Vector3 There( RVec3 metres ) => ModelFactory.ToVector( source.Axes.Position( section.Info.Offset + metres ) );
+		foreach ( var (min, max) in section.Info.Closed ) section.Spot.Add( BBox.FromPoints( [There( min ), There( max )] ) );
+		foreach ( var performer in section.Performers )
+		{
+			// What somebody holds is where they are
+			if ( performer.Info.AttachedTo >= 0 ) continue;
+			var places = new List<Vector3>();
+			for ( var time = 0f; time <= section.Info.Duration; time += every * 2 )
+				if ( CutsceneTimeline.At( performer.Clips, time ) is { } playing )
+					places.Add( placement.PointToWorld( performer.Rig?.Middle( playing.Clip, time - playing.Start ) ?? ModelFactory.ToVector( source.Axes.Position( playing.Clip.Position( TrackId.BonePosition, 0, time - playing.Start ) ?? default ) ) ) );
+			if ( places.Count > 0 ) section.Spot.Add( BBox.FromPoints( places ) );
+		}
+	}
+
+	/// <summary>Has the map ready around wherever the scene is seen from, now and in a moment.</summary>
+	/// <param name="waiting">Whether the scene can't go on without.</param>
+	void Follow( bool waiting )
+	{
+		if ( map is null || !map.IsValid() || !Scene.Camera.IsValid() ) return;
+		var home = Metres( Scene.Camera.WorldPosition );
+		var shot = started && over < 0 ? ReadCamera( current, moment ) : null;
+		var eye = shot is { } seen ? Metres( seen.Transform.Position ) : home;
+		var towards = source.Axes.FromDirection( ToRage( shot?.Transform.Rotation.Forward ?? Scene.Camera.WorldRotation.Forward ) );
+		if ( RealTime.Now > nextPlan ) Plan( home );
+		map.Attend( this, [eye, .. soon], towards, closeness, waiting );
+	}
+
+	static RVec3 ToRage( Vector3 v ) => new( v.x, v.y, v.z );
+
+	/// <summary>Works out where the map has to be ready for next.</summary>
+	void Plan( RVec3 home )
+	{
+		var upcoming = next is { IsCompletedSuccessfully: true, Result: { } early } && early != current ? early : null;
+		var left = started ? current.Info.Duration - moment : 0;
+		// Changing it now would only keep the next section waiting
+		if ( over < 0 && started && left < 1.2f && upcoming is not null && planned == upcoming && held < 0 ) return;
+		nextPlan = RealTime.Now + 0.4f;
+		soon = [];
+		closeness = 1;
+		void Add( Loaded section, float from, float span, int most )
+		{
+			soon.AddRange( CameraPath.Ahead( section.Path, from, span, most, PlacesApart ) );
+			for ( var i = 0; i < section.Path.Count; i++ )
+				if ( section.Path[i].Time >= from && section.Path[i].Time <= from + span ) closeness = Math.Max( closeness, section.Zooms[i] );
+		}
+		if ( over >= 0 ) return;
 		if ( !started )
 		{
+			if ( planned is { Path.Count: > 0 } ) Add( planned, 0, LookAhead, MostPlaces );
+			// Nothing's known yet but where it is
+			else if ( scene is not null ) soon.Add( scene.Sections[0].Offset + (source.Axes == RageAxes.ZUp ? new RVec3( 0, 0, 1.6f ) : new RVec3( 0, 1.6f, 0 )) );
+		}
+		else
+		{
+			Add( current, moment, LookAhead, MostPlaces );
+			if ( upcoming is not null && (left < SectionAhead || (upcoming.Info.Offset - current.Info.Offset).LengthSquared < Elsewhere * Elsewhere) ) { Add( upcoming, 0, 3, 3 ); planned = upcoming; }
+			if ( scene.Duration - time < HomeAhead ) soon.Add( home );
+		}
+		// In a few steps, or the slightest zoom would have all of it worked out again
+		closeness = Math.Min( 1.3f, MathF.Ceiling( closeness * 10 ) / 10 );
+	}
+
+	/// <summary>Whether the map is ready for a section, or has had long enough to be.</summary>
+	bool IsMapReady( Loaded section )
+	{
+		if ( map is null || section is null || !map.IsValid() ) return true;
+		if ( planned == section && map.IsThere ) return true;
+		if ( held < 0 ) (held, nextPlan) = (RealTime.Now, 0);
+		Follow( true );
+		return RealTime.Now - held > ((section.Info.Offset - current.Info.Offset).LengthSquared < Elsewhere * Elsewhere ? ShortHold : LongestHold);
+	}
+
+	/// <summary>It's over, or somebody has seen enough of it. On the map, that first has to be there again where the player is.</summary>
+	void End()
+	{
+		if ( map is null || !map.IsValid() ) { GameObject.Destroy(); return; }
+		sound?.Stop( 0.2f );
+		sound = null;
+		current.Root?.Destroy();
+		(over, nextPlan, Setting) = (RealTime.Now, 0, null);
+		clearing.Restore();
+		map.Hide( this, [] );
+	}
+
+	/// <summary>Keeps the screen dark until the player's own surroundings are back, and then gives it back to them.</summary>
+	void Leave()
+	{
+		const float longest = 8, takes = 0.35f;
+		Follow( true );
+		var waited = RealTime.Now - over;
+		if ( lit < 0 && (waited > longest || waited > 0.1f && map.IsThere) ) lit = RealTime.Now;
+		var dark = lit < 0 ? 1 : 1 - (RealTime.Now - lit) / takes;
+		if ( dark <= 0 ) { GameObject.Destroy(); return; }
+		if ( Scene.Camera.IsValid() ) Scene.Camera.Hud.DrawRect( new Rect( 0, 0, Screen.Width, Screen.Height ), Color.Black.WithAlpha( dark ) );
+	}
+	float lit = -1;
+
+	protected override void OnUpdate()
+	{
+		if ( map is not null && (!map.IsValid() || !map.Ready) ) { GameObject.Destroy(); return; }
+		if ( over >= 0 ) { Leave(); return; }
+		if ( !started )
+		{
+			Follow( true );
 			if ( Scene.Camera.IsValid() )
 				Scene.Camera.Hud.DrawText( $"Loading '{SceneName}'\n{status}", 26, Color.White, new Rect( 0, Screen.Height * 0.72f, Screen.Width, 120 ), TextFlag.Center );
 			return;
 		}
-		if ( Input.Pressed( "jump" ) || time >= scene.Duration ) { GameObject.Destroy(); return; }
+		if ( Input.Pressed( "jump" ) || time >= scene.Duration ) { End(); return; }
 
 		var wanted = scene.At( time );
 		if ( wanted != current.Info )
 		{
 			if ( nextInfo != wanted ) { next = Load( wanted ); nextInfo = wanted; }
 			// Hold on the last frame until the next set is ready, then carry on
-			if ( !next.IsCompleted ) { if ( sound is not null ) sound.Paused = true; return; }
+			if ( !next.IsCompleted || next is { IsCompletedSuccessfully: true, Result: { } coming } && !IsMapReady( coming ) ) { if ( sound is not null ) sound.Paused = true; return; }
 			if ( sound is not null ) sound.Paused = false;
+			(held, nextPlan) = (-1, 0);
 			if ( next.IsCompletedSuccessfully && next.Result is { } ready ) Show( ready );
 			else { Log.Warning( $"RAGE cutscene: part of '{SceneName}' couldn't be loaded, ending it" ); GameObject.Destroy(); return; }
 		}
@@ -498,6 +674,7 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 		Listen();
 		moment = Moment();
 		Pose();
+		Follow( false );
 		if ( !Scene.Camera.IsValid() ) return;
 		var hud = Scene.Camera.Hud;
 		if ( scene.Darkness( current.Info.Start + moment ) is var dark && dark > 0 ) hud.DrawRect( new Rect( 0, 0, Screen.Width, Screen.Height ), Color.Black.WithAlpha( dark ) );
@@ -518,8 +695,13 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 		return CutsceneTimeline.At( current.Camera, local ) is { } playing ? playing.Start + CameraShot.HoldBeforeCut( playing.Clip, local - playing.Start ) : local;
 	}
 
-	/// <summary>The section's position is the stage origin, so only its heading is left to apply.</summary>
-	Transform Placement => new( Stage, Rotation.FromYaw( current.Info.Heading ) );
+	/// <summary>Where a section's origin goes: where its file says on the map, and otherwise the middle of the stage.</summary>
+	Vector3 OriginOf( CutsceneSection section ) => map is null ? Stage : ModelFactory.ToVector( source.Axes.Position( section.Offset ) );
+	Vector3 Origin => OriginOf( current.Info );
+
+	/// <summary>Everything in a scene is relative to that, and turned by its heading.</summary>
+	Transform PlacementOf( CutsceneSection section ) => new( OriginOf( section ), Rotation.FromYaw( section.Heading ) );
+	Transform Placement => PlacementOf( current.Info );
 
 	void Pose()
 	{
@@ -563,8 +745,14 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 
 		foreach ( var (clip, spot, point) in current.Lights )
 			if ( StageLight.Read( clip, moment ) is { } light ) Place( light, (spot.IsValid() ? spot.GameObject : point.GameObject), spot, point, Rotation.FromYaw( current.Info.Heading ) );
-		if ( current.Fill.IsValid() && ReadCamera() is { } view ) current.Fill.WorldPosition = view.Transform.Position + Vector3.Up * 12;
+		if ( ReadCamera( current, moment ) is not { } view ) return;
+		if ( current.Fill.IsValid() ) current.Fill.WorldPosition = view.Transform.Position + Vector3.Up * 12;
+		cast.Clear();
+		if ( map is not null ) foreach ( var performer in current.Performers ) if ( performer.Object.Enabled && performer.Rig is { Spine.Length: > 0 } rig ) cast.Add( performer.Root.PointToWorld( rig.Bone( rig.Spine[0] ).Position ) );
+		clearing.Update( GameObject, current.Spot, view.Transform.Position, cast );
 	}
+	/// <summary>Where everybody is who's in the picture.</summary>
+	readonly List<Vector3> cast = [];
 
 	/// <summary>Fires the guns that are due. The recordings leave their sound out, as the game makes it here too.</summary>
 	void Shoot( Transform placement )
@@ -618,8 +806,8 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 
 	void ICameraModifier.ModifyCamera( CameraComponent camera, ref CameraView view )
 	{
-		if ( !started || current is null || Scene.Camera != camera ) return;
-		if ( ReadCamera() is not { } shot ) return;
+		if ( !started || over >= 0 || current is null || Scene.Camera != camera ) return;
+		if ( ReadCamera( current, moment ) is not { } shot ) return;
 		view.Position = shot.Transform.Position;
 		view.Rotation = shot.Transform.Rotation;
 		// The games give the angle from top to bottom. A camera here can be set to either.
@@ -627,12 +815,12 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 		view.ZNear = 1;
 	}
 
-	(Transform Transform, float Fov)? ReadCamera()
+	(Transform Transform, float Fov)? ReadCamera( Loaded section, float moment )
 	{
-		if ( CutsceneTimeline.At( current.Camera, moment ) is not { } playing || CameraShot.Read( playing.Clip, source.Game, moment - playing.Start ) is not { } shot ) return null;
+		if ( CutsceneTimeline.At( section.Camera, moment ) is not { } playing || CameraShot.Read( playing.Clip, source.Game, moment - playing.Start ) is not { } shot ) return null;
 		var forward = ModelFactory.ToVector( source.Axes.Direction( shot.Forward ) );
 		var up = ModelFactory.ToVector( source.Axes.Direction( shot.Up ) );
-		var placed = Placement.ToWorld( new Transform( ModelFactory.ToVector( source.Axes.Position( shot.Position ) ), Rotation.LookAt( forward, up ) ) );
+		var placed = PlacementOf( section.Info ).ToWorld( new Transform( ModelFactory.ToVector( source.Axes.Position( shot.Position ) ), Rotation.LookAt( forward, up ) ) );
 		return (placed, Math.Clamp( shot.FieldOfView, 5, 120 ));
 	}
 }

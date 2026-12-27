@@ -15,6 +15,9 @@ public sealed class RageSystem : GameObjectSystem<RageSystem>
 	[ConVar( "rage.cutscene", Help = "Plays a cutscene, by name or as game/name. Empty stops it. Works as a launch option too." )]
 	public static string Cutscene { get; set; } = "";
 
+	[ConVar( "rage.cutscene.onmap", ConVarFlags.Saved, Help = "Plays cutscenes right where they happen while the map of the same game is open. 0 keeps them on a stage of their own high above it." )]
+	public static bool CutsceneOnMap { get; set; } = true;
+
 	[ConVar( "rage.subtitles", Help = "Shows what's said in RDR1's cutscenes. 0 doesn't." )]
 	public static bool Subtitles { get; set; } = true;
 

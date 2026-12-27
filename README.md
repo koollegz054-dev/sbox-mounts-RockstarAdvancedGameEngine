@@ -33,13 +33,14 @@ Nothing for the planned ones is in here yet, so having them installed doesn't ad
 
 ## Status
 
-This is version 24. The RAGE page says so, and the console says `v24 mounted in` for each game, when it's the one running.
+This is version 25. The RAGE page says so, and the console says `v25 mounted in` for each game, when it's the one running.
 "Checked" below means your own files were put together by this code and drawn outside s&box, and looked right. "Simulated"
 means it ran in a small stand-in for s&box with the real map's ground and walls. Cutscenes and the player controller have worked in s&box
 since version 18, and the maps since 19. Vehicles, horses, traffic and people came in version 20. Working weapons came in version 21, and
 each game's sky, light, haze, minimap, voices and engine sounds in version 22. Version 23 brought the detailed map in on time and put GTA IV's traffic on the streets.
-New in version 24, and not seen in s&box yet: the picture is as bright as the games make it, with the last steps of their own timecycles, Cochinay
-has its snow, and people fall over by physics.
+Version 24 made the picture as bright as the games do, gave Cochinay its snow, and has people fall over by physics.
+New in version 25, and not seen in s&box yet: with a game's map open its cutscenes play right where they happen, see "Cutscenes on the map",
+and nobody's forearms come off any more in the cutscenes of GTA IV's episodes.
 "Drawn" means s&box's own renderer drew it here, without the rest of s&box.
 
 | | GTA IV | RDR1 |
@@ -48,6 +49,7 @@ has its snow, and people fall over by physics.
 | What's solid on the map | Checked against what's drawn, in two places | The same in Armadillo and Blackwater, with the ground, rocks and tree trunks |
 | Cutscene cameras | Checked, cuts included | Checked against the scene's own list of cuts, and props against where the map has them, in both places of a scene that moves |
 | Cutscene set | Checked. Interiors and streets, up to 600 models | Buildings and furniture checked on one scene, up to 700 models. The ground's shape and place are checked, its textures aren't |
+| Cutscenes on the map | Checked with The Lost and Damned's scenes: of the 33 parts that happen on ground whose files were here, 25 have people's feet within an inch of the street. Loading, hiding and putting everything back is simulated with eight scenes, played to the end, skipped and stopped short, some with traffic and people on the spot | Checked on two scenes, and the props a third hides are where the map has them. Simulated in Armadillo, with traffic |
 | Textures | Checked, including shared and parent dictionaries | Checked, including shared textures |
 | Characters | Checked: outfits, faces, hats and glasses, and all three leads in the clothes they start in | Checked for John and one other: one outfit at a time, with his hat. Matched to files by naming rules. Some multiplayer and zombie ones aren't. Hair, cloth and glass are drawn by the rules in the game's own shaders. Faces are worked out from each one's own controls, checked on one, with the controls of another |
 | Scene lights | Checked | Checked |
@@ -120,6 +122,27 @@ and the woods around Tall Trees have nights of their own. Cutscenes that happen 
 
 While you play as somebody from either game, the game's own small map is in the bottom left corner. It turns with the camera, shows more the faster you
 go, and north is marked on its edge. The page can switch it off.
+
+### Cutscenes on the map
+
+Start a cutscene while the map of the same game is open, and it plays in the building, street or ranch it happens in, with the real map around it.
+Anywhere else, and for a scene of the other game, it still gets a stage of its own high above everything. The RAGE page has a switch for it,
+"Play on the map". It works much like the games do it:
+
+- **Where it goes.** Each part of a scene has a place on the map and everything in it is relative to that. RDR1's also has a heading that turns the people and the
+  camera, but not the map. GTA IV's has one too that isn't used: its animations are turned to match the map already.
+- **Loading.** The first picture waits until everything that's to be seen from there is loaded in full, whatever `rage.detail` says, and solid. From then on the map
+  is kept ready around wherever the camera is in the next seven seconds, cuts included, and for the next part well before it starts.
+- **What the scene takes away.** Both games list the props a scene does without, mostly because it brings its own to use or break. Those aren't drawn
+  while it plays. GTA IV also lists boxes nobody else can be in, and its missions clear the area before they start a scene. So you, and any
+  people, vehicles and loose things on the spot or between the camera and the actors, aren't drawn either. The rest of the street stays, and so does its traffic if you
+  were near, but it's silent, as a scene has all of its own sound.
+- **What the scene brings.** Some places are only there during missions, such as the ship GTA IV starts on. The episodes changed parts of the city, so their
+  scenes bring those along, like the clubhouse of The Lost, and the old ones go meanwhile.
+- **Afterwards** everything's back, also when you skip it, stop it or something goes wrong. Nothing was ever removed, only not drawn. You're where you were, with
+  the screen dark until your surroundings are loaded again.
+
+To start s&box right in one, on its map: `& ".\Play Cutscene.cmd" intro -Map gtaiv`.
 
 ## Weapons
 
@@ -232,7 +255,7 @@ powershell -ExecutionPolicy Bypass -File .\Install.ps1
 
 It looks for `sbox-public` two folders up from here, then in `Documents\Codex`, or takes `-Sbox "full path"`. It copies one file into the Sandbox addon
 (the RAGE page), builds the mount into `game/mounts/RAGE`, rebuilds the menus and starts s&box. It only says
-`Version 24 is installed.` after finding this version in what was built. What it showed is kept in
+`Version 25 is installed.` after finding this version in what was built. What it showed is kept in
 `game/logs/rage-install.log`.
 
 `-Map rdr1 -As rdr1` starts in Armadillo as John instead, and `-Play` with a cutscene's name starts in that. Add `-Samples` to also copy a few files of each game, up to 150 MB each, into `rage-samples-gtaiv.zip` and
@@ -307,6 +330,7 @@ The console works too. `rage.cutscenes` lists every name, and `rage.cutscenes in
 | `rage.traffic` | `1` fills the map with traffic and people, `0` clears it. Off when you start |
 | `rage.traffic.amount` | How much there is, `0.25` to `2` times the usual |
 | `rage.cutscene` | A cutscene's name, or `gtaiv/name`. Empty stops it, and Jump skips |
+| `rage.cutscene.onmap` | `1` plays it where it happens if that map is open, `0` always on a stage of its own |
 
 ## Not there yet
 
@@ -317,7 +341,8 @@ Vehicles: boats don't float, helicopters and planes don't fly and trains don't r
 traffic lights don't change even though drivers obey them. Wagons can't get out of a tight corner by themselves, so back up.
 
 On the maps: rain and snow themselves, street lamps and lit windows at night, the grass GTA IV grows by itself, doors that open, and the
-changes its two episodes make to the city.
+changes its two episodes make to the city, other than around their cutscenes. Cutscenes don't change the time or the weather, and streets far from
+you are empty in them.
 
 Climbing and vaulting, swimming, GTA IV's subtitles and effects, and wind in the trees.
 
@@ -327,7 +352,7 @@ Climbing and vaulting, swimming, GTA IV's subtitles and effects, and wind in the
 - `Code/GtaIV`, `Code/Rdr1`: archives and what each game calls things.
 - `Code/Mounting`: turns the shared data into s&box models, textures and sounds.
 - `Code/Gameplay`: weapon, vehicle, character, cutscene and map components. `RageWorld.cs` brings the maps in, `WorldGround.cs`
-  what's solid on them and `WorldPlants.cs` what grows there. `WorldAir.cs` is their sky, sun, haze and the way the picture's made, `Snow.cs` where there's snow, and `RageMinimap.cs` the small map. What to show is worked out in `Code/Core/World/WorldMap.cs`. How people move is in `Code/Core/Animation/Locomotion.cs`.
+  what's solid on them and `WorldPlants.cs` what grows there. `WorldAir.cs` is their sky, sun, haze and the way the picture's made, `Snow.cs` where there's snow, and `RageMinimap.cs` the small map. `RageCutscenePlayer.cs` plays cutscenes and `Clearing.cs` keeps everyone else out of them. What to show is worked out in `Code/Core/World/WorldMap.cs`. How people move is in `Code/Core/Animation/Locomotion.cs`.
   What somebody's arms do with a weapon is in `Gunplay.cs` beside it, and `RageArms.cs` turns that into shots.
   `Limbs.cs` is what a body is made of, and `Ragdoll.cs` has physics throw it about.
   `RageVehicle.cs`, `RageAnimal.cs` and `RagePerson.cs` are what you drive, ride and meet, and `RageTraffic.cs` puts them on the roads that

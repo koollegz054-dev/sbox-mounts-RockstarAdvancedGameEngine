@@ -54,7 +54,8 @@ internal sealed class WorldGround
 	public bool Has( RVec3 point ) => squares.TryGetValue( solids.SquareOf( point ), out var square ) && square.Ready;
 	public void Expect( RVec3 point ) => (expected, expectedUntil) = (point, RealTime.Now + 20);
 
-	public void Advance( RVec3 eye, double time )
+	/// <param name="also">Other places that have to be solid.</param>
+	public void Advance( RVec3 eye, double time, RVec3[] also = null )
 	{
 		around.Clear();
 		// Where people are matters more than where they're looking from
@@ -63,7 +64,7 @@ internal sealed class WorldGround
 		foreach ( var pawn in world.Scene.GetAllComponents<RagePawn>() ) around.Add( At( pawn.WorldPosition ) );
 		if ( RealTime.Now > expectedUntil ) expected = null;
 		if ( expected is { } soon ) around.Add( soon );
-		around.Add( eye );
+		if ( also is not null ) around.AddRange( also ); else around.Add( eye );
 
 		if ( !reading && RealTime.Now > nextRead ) ReadNext();
 		Make( time );

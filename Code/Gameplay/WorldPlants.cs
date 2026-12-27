@@ -58,10 +58,11 @@ internal sealed class WorldPlants( RageWorld world )
 	public int Count { get; private set; }
 	public bool IsSettled => reading == 0 && changes.Count == 0;
 
-	public void Advance( RVec3 eye, float detail, float sight, double time )
+	/// <param name="eyes">Where they're seen from.</param>
+	public void Advance( RVec3[] eyes, float detail, float sight, double time )
 	{
 		if ( fields.Length == 0 ) return;
-		if ( changes.Count == 0 && RealTime.Now > next ) { next = RealTime.Now + Every; Look( eye, detail, sight ); }
+		if ( changes.Count == 0 && RealTime.Now > next ) { next = RealTime.Now + Every; Look( eyes, detail, sight ); }
 		if ( changes.Count == 0 ) return;
 		var timer = System.Diagnostics.Stopwatch.StartNew();
 		while ( changes.TryDequeue( out var change ) )
@@ -85,12 +86,26 @@ internal sealed class WorldPlants( RageWorld world )
 		return MathF.Sqrt( x * x + z * z );
 	}
 
-	void Look( RVec3 eye, float detail, float sight )
+	static float Away( RdrField field, RVec3[] eyes )
+	{
+		var least = float.MaxValue;
+		foreach ( var eye in eyes ) least = Math.Min( least, Away( field, eye ) );
+		return least;
+	}
+
+	static float Away( PlantPatch patch, RVec3[] eyes )
+	{
+		var least = float.MaxValue;
+		foreach ( var eye in eyes ) least = Math.Min( least, (patch.Middle - eye).LengthSquared );
+		return Math.Max( 0, MathF.Sqrt( least ) - patch.Radius );
+	}
+
+	void Look( RVec3[] eyes, float detail, float sight )
 	{
 		var now = RealTime.Now;
 		foreach ( var field in fields )
 		{
-			var away = Away( field.Source, eye );
+			var away = Away( field.Source, eyes );
 			if ( away > (field.Source.Grass ? GrassReach * detail + 20 : Math.Min( sight, Furthest * detail )) ) continue;
 			field.LastNear = now;
 			if ( field.Patches is null && !field.Reading && reading < MostReading ) _ = Read( field );
@@ -107,7 +122,7 @@ internal sealed class WorldPlants( RageWorld world )
 			}
 			foreach ( var patch in field.Patches )
 			{
-				var away = Math.Max( 0, MathF.Sqrt( (patch.Source.Middle - eye).LengthSquared ) - patch.Source.Radius );
+				var away = Away( patch.Source, eyes );
 				var count = 0;
 				if ( away < Math.Min( sight, (patch.Source.Grass ? GrassReach : Furthest) * detail ) )
 				{

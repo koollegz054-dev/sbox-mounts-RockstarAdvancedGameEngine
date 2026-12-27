@@ -112,6 +112,8 @@ internal sealed class CutsceneSection
 	public bool OnlyAnimated;
 	/// <summary>World models hidden while this plays, because the scene brings its own version.</summary>
 	public List<(RVec3 Position, string Model, float Radius)> Hidden = [];
+	/// <summary>Boxes that nobody else can be in while this plays, as their lowest and highest corners from <see cref="Offset"/>. Only GTA IV lists them.</summary>
+	public List<(RVec3 Min, RVec3 Max)> Closed = [];
 }
 
 internal sealed class CutsceneDescription

@@ -165,6 +165,7 @@ internal sealed class HorseVoice( RageGameMount source )
 	/// <param name="on">What s&amp;box says it comes down on.</param>
 	public void Step( Vector3 place, int gait, string on )
 	{
+		if ( RageCutscenePlayer.Showing ) return;
 		var ground = on is null ? "DIRT" : on.Contains( "wood" ) ? "WOOD" : on.Contains( "water" ) ? "WATER" : on.Contains( "concrete" ) || on.Contains( "stone" ) || on.Contains( "rock" ) || on.Contains( "brick" ) || on.Contains( "metal" ) ? "STONE" : "DIRT";
 		if ( source.Sounds.Play( (gait > 0 ? Gallops : Walks)[ground], place, gait > 0 ? 0.6f + gait * 0.1f : 1.15f, gait > 0 ? 3200 : 1600 ) is null ) Noises.Step( place, 0.1f + gait * 0.06f );
 	}
@@ -173,7 +174,7 @@ internal sealed class HorseVoice( RageGameMount source )
 	/// <param name="gait">Under 0 standing, 0 at a walk, and up from there.</param>
 	public void Live( Vector3 head, int gait )
 	{
-		if ( (next -= Time.Delta) > 0 ) return;
+		if ( RageCutscenePlayer.Showing || (next -= Time.Delta) > 0 ) return;
 		next = gait > 1 ? Game.Random.Float( 1.2f, 3f ) : Game.Random.Float( 5, 17 );
 		var luck = Game.Random.Float();
 		source.Sounds.Play( gait > 1 ? luck < 0.75f ? Panting : Bridle : luck < 0.4f ? Snort : luck < 0.7f ? Breath : luck < 0.9f ? Nicker : Whinny, head, gait > 1 ? 0.8f : 0.9f, 2200 );

@@ -43,8 +43,9 @@ internal sealed class RageSkeleton
 
 	/// <summary>
 	/// GTA IV's helper bones that hold part of a sleeve. They hang from the bone above the one they go with, and the game
-	/// moves them itself unless an animation does, which only Niko's have. So this says which bone each goes with, and how
-	/// much of its roll it takes. In Niko's animations the lower ones turn exactly as the forearm does.
+	/// moves them itself unless an animation does, which only the players' have. So this says which bone each goes with, and how
+	/// much of its roll it takes. In the players' animations the lower ones turn exactly as the forearm does. Most others' in the
+	/// episodes have something left over for them that points anywhere, and would take half an arm off its elbow.
 	/// </summary>
 	static readonly (string Name, string With, float Roll)[] Helpers =
 	[
@@ -71,6 +72,15 @@ internal sealed class RageSkeleton
 		var turn = (from.Inverse() * to).Normalized();
 		if ( roll < 1 ) turn = (turn * RQuat.Blend( RQuat.Identity, turn.RollAboutX().Inverse(), 1 - roll )).Normalized();
 		return (own * turn).Normalized();
+	}
+
+	/// <summary>Whether a helper bone still lies along the arm it's in. A bone's length is along its X axis.</summary>
+	public static bool PointsAlike( RQuat a, RQuat b )
+	{
+		// The cosine of ten degrees
+		const float nearly = 0.985f;
+		RVec3 x = a.Rotate( new( 1, 0, 0 ) ), y = b.Rotate( new( 1, 0, 0 ) );
+		return x.X * y.X + x.Y * y.Y + x.Z * y.Z > nearly;
 	}
 
 	public int IndexOfId( ushort id ) => Array.FindIndex( Bones, x => x.Id == id );

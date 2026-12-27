@@ -107,7 +107,7 @@ public sealed partial class Gta4Mount : RageGameMount
 
 		int Count( AssetKind kind ) => Models.Values.Count( x => x.Kind == kind );
 		Say( $"{archives} archives, {Count( AssetKind.Weapon )} weapons, {Count( AssetKind.Vehicle )} vehicles, {Count( AssetKind.Character )} characters, {Cutscenes.Count} cutscenes, {audio.Count} sound files. Nothing was copied or changed." );
-		Say( $"v24 mounted in {times}" );
+		Say( $"v25 mounted in {times}" );
 		IsMounted = Models.Count > 0;
 		if ( !IsMounted ) Warn( "no models were found. Run the probe in tests/ to see which archives didn't read." );
 		return Task.CompletedTask;
@@ -378,6 +378,8 @@ public sealed partial class Gta4Mount : RageGameMount
 				foreach ( var path in Storage.Find( layer + "pc/data/maps", "*.wpl" ) ) found.Add( new RageFile( path, System.IO.Path.GetFileName( path ), () => ReadRange( path, 0, -1 ) ) );
 			}
 			found.AddRange( files.WithExtension( ".wpl" ) );
+			// An episode's folders have more parts of the city than it changes, and it says which it does
+			if ( edition != Base && ListedAreas( edition ) is { Count: > 0 } listed ) found.RemoveAll( x => !listed.Contains( PlacementIndex.AreaOf( x.Stem ) ) );
 			var index = new PlacementIndex();
 			var read = found.Select( file => (file.Stem, Data: times.Measure( "placements", () => Try( file.Name, () => { var data = file.Read(); MapDefinitions.CheckWpl( data ); return data; } ) )) );
 			index.Add( read.Where( x => x.Data is not null ) );
@@ -389,15 +391,53 @@ public sealed partial class Gta4Mount : RageGameMount
 	internal override List<SetModel> FindSet( CutsceneDescription scene, CutsceneSection section )
 	{
 		var edition = EditionOf( scene );
+		var chosen = PlacedAround( edition, section.Offset, SetRadius, SetBudget );
+		chosen.RemoveAll( p => IsHidden( section, p ) );
+		return SetOf( edition, scene, section, chosen );
+	}
+
+	/// <summary>The parts of the city an episode has its own version of, by the name of their placement files.</summary>
+	HashSet<string> ListedAreas( Edition edition ) => edition.Layers.Select( x => ReadText( x + "content.dat" ) ).OfType<string>().SelectMany( x => x.Split( '\n' ) ).Select( x => x.Trim() )
+		.Where( x => x.StartsWith( "IPL", StringComparison.OrdinalIgnoreCase ) ).Select( x => System.IO.Path.GetFileNameWithoutExtension( x.Replace( '\\', '/' ) ) ).ToHashSet( StringComparer.OrdinalIgnoreCase );
+
+	static bool IsHidden( CutsceneSection section, Placement p ) => section.Hidden.Any( h => RageHash.Of( h.Model ) == p.Model && (h.Position - p.Position).LengthSquared <= h.Radius * h.Radius );
+
+	/// <summary>
+	/// Everything on an edition's map around a point. An episode has its own version of some parts of the city, which are
+	/// complete, so nothing from the base game's belongs there any more.
+	/// </summary>
+	List<Placement> PlacedAround( Edition edition, RVec3 middle, float radius, int budget )
+	{
 		PrepareMap( edition );
+		// Look a lot wider, as buildings and interiors can be placed by a point outside it
+		var near = edition.Placements.Near( middle, radius + LargestModel );
+		if ( edition != Base ) near.AddRange( Base.Placements.Near( middle, radius + LargestModel, edition.Placements.Areas ) );
+		return edition.Map.Expand( near, middle, radius, budget );
+	}
+
+	internal override MapChanges FindChanges( WorldMap map, CutsceneDescription scene, CutsceneSection section )
+	{
+		var edition = EditionOf( scene );
+		var spot = new WorldSpot( map, section.Offset, SetRadius + 10 );
+		var hidden = new HashSet<int>();
+		// The map is always the base game's, without what only its missions bring in, such as the ship out at sea that Niko
+		// arrives on
+		var here = PlacedAround( edition, section.Offset, SetRadius, int.MaxValue );
+		// An episode only has files for what it changes
+		bool Changed( uint model ) => edition != Base && edition.Map.FindArchetype( model ) is { } type && (edition.MapFiles.Get( type.Dictionary ?? type.Name, type.Dictionary is null ? ".wdr" : ".wdd" ) ?? edition.MapFiles.Get( type.Name, ".wft" )) is not null;
+		var (missing, extra) = spot.Compare( here, Changed, x => MathF.Sqrt( (x.Middle - section.Offset).LengthSquared ) - x.Radius < SetRadius - 0.5f );
+		missing.RemoveAll( p => IsHidden( section, p ) );
+		var lacks = SetOf( edition, scene, section, [.. missing.Take( SetBudget )] );
+		if ( edition != Base ) foreach ( var node in extra ) spot.Add( node, hidden );
+		foreach ( var (place, model, radius) in section.Hidden ) foreach ( var node in spot.At( RageHash.Of( model ), place, radius ) ) spot.Add( node, hidden );
+		return new( lacks, hidden );
+	}
+
+	/// <summary>The files for what stands around a scene.</summary>
+	List<SetModel> SetOf( Edition edition, CutsceneDescription scene, CutsceneSection section, List<Placement> chosen )
+	{
 		var chain = edition == Base ? new[] { Base } : [edition, Base];
 		RageFile Find( string stem, string extension ) => stem is null ? null : chain.Select( x => x.MapFiles.Get( stem, extension ) ?? x.Files.Get( stem, extension ) ).FirstOrDefault( x => x is not null );
-
-		// Look a lot wider than the set, as buildings and interiors can be placed by a point outside it
-		var near = chain.SelectMany( x => x.Placements.Near( section.Offset, SetRadius + LargestModel ) );
-		var chosen = edition.Map.Expand( near, section.Offset, SetRadius, SetBudget );
-		chosen.RemoveAll( p => section.Hidden.Any( h => RageHash.Of( h.Model ) == p.Model && (h.Position - p.Position).LengthSquared <= h.Radius * h.Radius ) );
-
 		var result = new List<SetModel>();
 		var missing = new List<string>();
 		foreach ( var group in chosen.GroupBy( x => x.Model ) )

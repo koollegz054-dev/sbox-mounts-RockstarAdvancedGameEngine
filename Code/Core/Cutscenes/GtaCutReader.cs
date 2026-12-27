@@ -16,6 +16,7 @@ internal static class GtaCutReader
 		var flags = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
 		var clothes = new List<(float Time, int Actor, int Slot, PedPiece Piece)>();
 		var props = new List<(int Actor, int Which, int Where)>();
+		var closed = new List<(RVec3 Min, RVec3 Max)>();
 		CutsceneSection section = null;
 		string tag = null;
 		var time = 0f;
@@ -42,6 +43,7 @@ internal static class GtaCutReader
 			// Clothes are listed before the first section, for the whole scene
 			if ( tag == "VARIATION" ) { if ( v.Length >= 3 ) clothes.Add( (F( v, 4 ) / 1000f, I( v, 0 ), I( v, 1 ), new PedPiece( I( v, 2 ), I( v, 3 ) )) ); continue; }
 			if ( tag == "PROPS" ) { if ( v.Length >= 3 ) props.Add( (I( v, 0 ), I( v, 1 ), I( v, 2 )) ); continue; }
+			if ( tag == "BLOCKING_BOUNDS" ) { if ( v.Length >= 13 ) closed.Add( Box( v ) ); continue; }
 			if ( section is null ) { if ( tag == "FLAGS" ) flags.Add( v[0] ); continue; }
 			Section( section, tag, v );
 		}
@@ -54,6 +56,8 @@ internal static class GtaCutReader
 			actor.Clothes.AddRange( clothes.Where( x => x.Actor == actor.Index ).Select( x => (x.Time, x.Slot, x.Piece) ) );
 			actor.Props.AddRange( props.Where( x => x.Actor == actor.Index ).Select( x => (x.Which, x.Where) ).Distinct() );
 		}
+		// Those are for the whole scene too, but from wherever the part that's playing is
+		foreach ( var part in result.Sections ) part.Closed = closed;
 		// One recording covers the whole scene, so later sections mustn't start their own
 		if ( flags.Contains( "FLAG_USE_ONE_AUDIO" ) ) foreach ( var later in result.Sections.Skip( 1 ) ) later.Audio = null;
 		foreach ( var s in result.Sections.Where( x => x.Duration <= 0 ) ) result.Notes.Add( $"a section using '{s.ClipDictionary}' has no duration" );
@@ -85,6 +89,14 @@ internal static class GtaCutReader
 				s.Hidden.Add( (new( F( v, 0 ), F( v, 1 ), F( v, 2 ) ), v[3].ToLowerInvariant(), v.Length > 4 ? F( v, 4 ) : 1.5f) );
 				break;
 		}
+	}
+
+	/// <summary>The four corners at the bottom of a box, and how high it is.</summary>
+	static (RVec3 Min, RVec3 Max) Box( string[] v )
+	{
+		float Least( int from ) => Enumerable.Range( 0, 4 ).Min( i => F( v, from + i * 3 ) );
+		float Most( int from ) => Enumerable.Range( 0, 4 ).Max( i => F( v, from + i * 3 ) );
+		return (new( Least( 0 ), Least( 1 ), Least( 2 ) ), new( Most( 0 ), Most( 1 ), Least( 2 ) + F( v, 12 ) ));
 	}
 
 	static CutsceneActor Actor( CutsceneSection s, string[] v ) { var index = I( v, 0 ); return s.Actors.FirstOrDefault( x => x.Index == index ); }

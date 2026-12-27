@@ -9,7 +9,7 @@ param(
 	[string] $Rdr1 = "C:\Program Files (x86)\Steam\steamapps\common\Red Dead Redemption"
 )
 $ErrorActionPreference = "Stop"
-$Version = 24
+$Version = 25
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if ( -not $Sbox ) {
 	# Beside the folder this one is in, or where it usually is when this was unzipped somewhere else

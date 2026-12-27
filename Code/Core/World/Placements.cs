@@ -161,9 +161,11 @@ internal sealed class PlacementIndex
 {
 	const float CellSize = 128;
 
-	readonly Dictionary<(int X, int Y), List<Placement>> cells = [];
+	readonly Dictionary<(int X, int Y), List<(Placement Placed, string Area)>> cells = [];
 
 	public int Count { get; private set; }
+	/// <summary>The parts of the city there's anything for, as "bronx_e".</summary>
+	public HashSet<string> Areas { get; } = new( StringComparer.OrdinalIgnoreCase );
 
 	/// <summary>
 	/// Adds every placement file. Each area has a main one, and some that stream in with names like "bronx_e_stream3".
@@ -176,29 +178,34 @@ internal sealed class PlacementIndex
 		var areas = new Dictionary<string, (List<Placement> Main, List<Placement> Streamed)>( StringComparer.OrdinalIgnoreCase );
 		foreach ( var (name, data) in files )
 		{
-			var split = name.IndexOf( "_str", StringComparison.OrdinalIgnoreCase );
-			var area = split > 0 ? name[..split] : name;
+			var area = AreaOf( name );
 			if ( !areas.TryGetValue( area, out var known ) ) areas[area] = known = ([], []);
-			(split > 0 ? known.Streamed : known.Main).AddRange( MapDefinitions.ReadWpl( data, RVec3.Zero, float.MaxValue ) );
+			(area.Length < name.Length ? known.Streamed : known.Main).AddRange( MapDefinitions.ReadWpl( data, RVec3.Zero, float.MaxValue ) );
 		}
-		foreach ( var (main, streamed) in areas.Values )
+		foreach ( var (area, (main, streamed)) in areas )
 		{
+			Areas.Add( area );
 			var standIns = main.Concat( streamed ).Select( x => x.StandIn ).Where( x => x >= 0 ).ToHashSet();
-			for ( var i = 0; i < main.Count; i++ ) if ( !standIns.Contains( i ) ) Add( main[i] );
-			foreach ( var p in streamed ) Add( p );
+			for ( var i = 0; i < main.Count; i++ ) if ( !standIns.Contains( i ) ) Add( main[i], area );
+			foreach ( var p in streamed ) Add( p, area );
 		}
 	}
 
-	void Add( Placement p )
+	/// <summary>The part of the city a placement file is for.</summary>
+	/// <param name="name">Without extension, as "bronx_e_stream3".</param>
+	public static string AreaOf( string name ) => name.IndexOf( "_str", StringComparison.OrdinalIgnoreCase ) is var split and > 0 ? name[..split] : name;
+
+	void Add( Placement p, string area )
 	{
 		if ( !p.Position.IsFinite ) return;
 		var cell = (Cell( p.Position.X ), Cell( p.Position.Y ));
 		if ( !cells.TryGetValue( cell, out var list ) ) cells[cell] = list = [];
-		list.Add( p );
+		list.Add( (p, area) );
 		Count++;
 	}
 
-	public List<Placement> Near( RVec3 center, float radius )
+	/// <param name="except">Areas to leave out, as something else has its own version of them.</param>
+	public List<Placement> Near( RVec3 center, float radius, IReadOnlySet<string> except = null )
 	{
 		var result = new List<Placement>();
 		if ( !center.IsFinite || !(radius > 0) ) return result;
@@ -206,7 +213,7 @@ internal sealed class PlacementIndex
 			for ( var y = Cell( center.Y - radius ); y <= Cell( center.Y + radius ); y++ )
 			{
 				if ( !cells.TryGetValue( (x, y), out var list ) ) continue;
-				foreach ( var p in list ) if ( (p.Position - center).LengthSquared <= radius * radius ) result.Add( p );
+				foreach ( var (p, area) in list ) if ( (p.Position - center).LengthSquared <= radius * radius && except?.Contains( area ) != true ) result.Add( p );
 			}
 		return result;
 	}

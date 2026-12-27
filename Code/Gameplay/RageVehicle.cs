@@ -567,7 +567,7 @@ public sealed class RageVehicle : RageBody, Component.IPressable, Component.ICol
 
 	void Hear()
 	{
-		var near = Scene.Camera is { } view && view.IsValid() && view.WorldPosition.Distance( WorldPosition ) < (aboard is not null ? 4000 : 1900);
+		var near = !RageCutscenePlayer.Showing && Scene.Camera is { } view && view.IsValid() && view.WorldPosition.Distance( WorldPosition ) < (aboard is not null ? 4000 : 1900);
 		if ( !near && !heard ) return;
 		heard = near;
 		var slides = 0f;

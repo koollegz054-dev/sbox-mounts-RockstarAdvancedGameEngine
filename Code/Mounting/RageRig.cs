@@ -34,6 +34,22 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 	}
 
 	/// <summary>
+	/// Where the bottom of somebody's back is in an animation, or the middle of anything else, from where the animation is.
+	/// It doesn't pose them, so it's safe on any thread.
+	/// </summary>
+	public Vector3 Middle( RageClip clip, float time )
+	{
+		var at = RVec3.Zero;
+		for ( var i = Spine.Length > 0 ? Spine[0] : 0; i >= 0; i = skeleton.Bones[i].Parent )
+		{
+			var bone = skeleton.Bones[i];
+			at = (clip?.Position( TrackId.BonePosition, bone.Id, time ) ?? bone.Position) + (bone.Parent < 0 || at != RVec3.Zero ? clip?.Rotation( TrackId.BoneRotation, bone.Id, time ) ?? bone.Rotation : RQuat.Identity).Rotate( at );
+			if ( bone.Parent < 0 && clip?.Position( TrackId.MoverPosition, 0, time ) is { } travel ) at = travel + (clip.Rotation( TrackId.MoverRotation, 0, time ) ?? RQuat.Identity).Rotate( at );
+		}
+		return ModelFactory.ToVector( axes.Position( at ) );
+	}
+
+	/// <summary>
 	/// Works out every bone from several movement clips at once. Where those would carry them is left out, except for the
 	/// height, which crouching needs.
 	/// </summary>
@@ -161,10 +177,10 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 			var animated = clip?.Rotation( TrackId.BoneRotation, bone.Id, time ) ?? face?.Rotation( TrackId.BoneRotation, bone.Id, time );
 			var rotation = animated ?? bone.Rotation;
 			var (with, roll) = skeleton.Followers[i];
-			if ( animated is null && with >= 0 )
+			if ( with >= 0 && skeleton.Bones[with] is var leader && clip?.Rotation( TrackId.BoneRotation, leader.Id, time ) is { } led )
 			{
-				var leader = skeleton.Bones[with];
-				if ( clip?.Rotation( TrackId.BoneRotation, leader.Id, time ) is { } led ) rotation = RageSkeleton.Follow( rotation, leader.Rotation, led, roll );
+				var follows = RageSkeleton.Follow( bone.Rotation, leader.Rotation, led, roll );
+				if ( animated is not { } own || !RageSkeleton.PointsAlike( own, follows ) ) rotation = follows;
 			}
 			if ( expressive )
 			{

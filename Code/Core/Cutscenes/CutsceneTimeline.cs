@@ -113,3 +113,34 @@ internal readonly record struct StageLight( RVec3 Position, RVec3 Direction, RVe
 			direction.LengthSquared > 0.01f ? Math.Clamp( clip.Value( TrackId.LightCone, 0, time ) ?? 0, 0, 175 ) : 0 );
 	}
 }
+
+/// <summary>Where a scene's camera goes, to have those places ready before it gets there.</summary>
+internal static class CameraPath
+{
+	/// <summary>
+	/// The places it's in from some moment on, leaving out those next to another. When it covers a lot of ground they're
+	/// further apart, so there are never more than asked for.
+	/// </summary>
+	/// <param name="path">Where it is at each time, in order.</param>
+	/// <param name="span">Seconds to look ahead.</param>
+	/// <param name="apart">Metres between two of them at least.</param>
+	public static List<RVec3> Ahead( IReadOnlyList<(float Time, RVec3 Place)> path, float from, float span, int most, float apart )
+	{
+		var result = new List<RVec3>();
+		if ( most <= 0 ) return result;
+		for ( ; ; apart *= 1.6f )
+		{
+			result.Clear();
+			var fits = true;
+			foreach ( var (time, place) in path )
+			{
+				if ( time < from ) continue;
+				if ( time > from + span ) break;
+				if ( result.Exists( x => (x - place).LengthSquared < apart * apart ) ) continue;
+				if ( result.Count == most ) { fits = false; break; }
+				result.Add( place );
+			}
+			if ( fits ) return result;
+		}
+	}
+}

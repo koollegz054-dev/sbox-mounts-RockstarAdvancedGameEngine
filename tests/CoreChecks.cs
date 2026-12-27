@@ -83,6 +83,7 @@ static class CoreChecks
 		( "IMA ADPCM and stereo folding", Audio ),
 		.. MovementChecks.All,
 		.. WorldChecks.All,
+		.. StagingChecks.All,
 		.. TrafficChecks.All,
 		.. WeaponChecks.All,
 		.. SceneryChecks.All,

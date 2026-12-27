@@ -127,7 +127,16 @@ public sealed class RageWorld : Component
 	internal int CountShown => shown.Count;
 
 	/// <summary>How far to show things, compared to the game, which was made for consoles of twenty years ago.</summary>
-	float Detail => Math.Clamp( RageSystem.Detail, 0.5f, 2 ) * Generous * fit * swift;
+	float Detail
+	{
+		get
+		{
+			var usual = Math.Clamp( RageSystem.Detail, 0.5f, 2 ) * Generous * fit * swift;
+			// Whatever the settings say, a cutscene has its surroundings in full. Only running out of memory comes before that, and
+			// close-ups only get more than that while the PC keeps up.
+			return film is null ? usual : Math.Max( usual, Generous * fit * Math.Max( 1, film.Detail * swift ) );
+		}
+	}
 	const float Generous = 1.25f;
 
 	/// <summary>Turned down while the PC can't keep up, as long as that helps.</summary>
@@ -213,6 +222,8 @@ public sealed class RageWorld : Component
 	protected override void OnUpdate()
 	{
 		if ( !Ready || loading ) return;
+		// However it ended, nothing of a cutscene's outlives it
+		if ( film is not null && !film.By.IsValid() ) Release( film.By );
 		var camera = Scene.Camera;
 		if ( !camera.IsValid() )
 		{
@@ -225,7 +236,8 @@ public sealed class RageWorld : Component
 		if ( MathF.Abs( camera.ZFar - furthest ) > 1 ) camera.ZFar = furthest;
 		try
 		{
-			Advance( camera.WorldPosition, camera.WorldRotation.Forward, BuildTime );
+			if ( film is null ) Advance( camera.WorldPosition, camera.WorldRotation.Forward, BuildTime );
+			else Advance( ModelFactory.ToVector( Axes.Position( film.From[0] ) ), ModelFactory.ToVector( Axes.Direction( film.Towards ) ), hurried ? HurriedTime : BuildTime );
 			ground.Hold();
 		}
 		catch ( Exception e ) when ( RageGameMount.IsShortage( e ) ) { game.RanShort( "the map" ); }
@@ -239,23 +251,23 @@ public sealed class RageWorld : Component
 		var from = Axes.FromPosition( new( at.x, at.y, at.z ) );
 		var step = MathF.Sqrt( (from - eye).LengthSquared );
 		// Further than anything goes is somebody being put somewhere else
-		var (delta, still) = (Math.Max( 0.002f, RealTime.Delta ), loading || step > 25);
+		var (delta, still) = (Math.Max( 0.002f, RealTime.Delta ), loading || film is not null || step > 25);
 		pace = still ? 0 : pace + (step / delta - pace) * Math.Min( 1, delta * 3 );
 		drift = still ? default : drift + ((from - eye) * (1 / delta) - drift) * Math.Min( 1, delta * 3 );
 		(eye, gaze) = (from, Axes.FromDirection( new( forward.x, forward.y, forward.z ) ));
 		// What's underfoot matters more than what's to be seen, and all of it together may only take so much of a frame
 		var timer = System.Diagnostics.Stopwatch.StartNew();
 		var late = look.Late > 0 || waiting.Count > 20;
-		double Left( double least, double most ) => loading ? 50 : Math.Clamp( (late ? LateFrameTime : FrameTime) - timer.Elapsed.TotalMilliseconds, least, most );
-		ground.Advance( from, loading ? 25 : SolidTime );
+		double Left( double least, double most ) => loading ? 50 : hurried ? HurriedTime : Math.Clamp( (late ? LateFrameTime : FrameTime) - timer.Elapsed.TotalMilliseconds, least, most );
+		ground.Advance( from, loading ? 25 : hurried ? HurriedTime / 2 : SolidTime, film?.From );
 		while ( finished.TryDequeue( out var one ) ) waiting.Add( one );
 		Look( from, gaze );
 		Show( Left( LeastShowTime, late ? ShowTime * 2 : ShowTime ) );
 		Fade();
-		plants.Advance( from, Detail, Sight, Left( 0.25, ShowTime ) );
+		plants.Advance( film?.From ?? [from], Detail, Sight, Left( 0.25, ShowTime ) );
 		ReadMore();
 		Build( loading ? buildTime : Left( LeastBuildTime, late ? buildTime * 2 : buildTime ) );
-		if ( !loading ) { Watch( timer.Elapsed.TotalMilliseconds ); KeepUp(); }
+		if ( !loading && !hurried ) { Watch( timer.Elapsed.TotalMilliseconds ); KeepUp(); }
 		if ( RealTime.Now > nextTidy ) { nextTidy = RealTime.Now + 0.5f; Tidy(); }
 		if ( RealTime.Now > nextStatus ) { nextStatus = RealTime.Now + 0.5f; Report(); }
 	}
@@ -297,16 +309,19 @@ public sealed class RageWorld : Component
 		var spare = Roomy ? RoomyMetres : 0;
 		var moved = detail != lookedDetail || sight != lookedSight || (from - lookedFrom).LengthSquared > 0.25f || (towards - lookedAt).LengthSquared > 0.04f;
 		if ( !moved && !changed ) return;
+		lookingFor = film?.Version ?? 0;
+		var also = film is null ? null : film.From[1..];
 		(lookedFrom, lookedAt, lookedDetail, lookedSight, changed, nextLook) = (from, towards, detail, sight, false, RealTime.Now + LookEvery);
 		// Only one look at a time, so they can share this
 		if ( known.Length != states.Length ) known = new WorldState[states.Length];
 		states.CopyTo( known, 0 );
-		looking = GameTask.RunInThreadAsync( () => look.Look( from, towards, detail, known, sight, going, spare ) );
+		looking = GameTask.RunInThreadAsync( () => look.Look( from, towards, detail, known, sight, going, spare, also ) );
 	}
 
 	void TakeIn()
 	{
 		looks++;
+		(lookedFor, missing) = (lookingFor, look.Gaps + look.Late);
 		var now = RealTime.Now;
 		wanted.Clear();
 		foreach ( var (kind, urgency) in look.Wanted ) wanted[kind] = urgency;
@@ -336,6 +351,7 @@ public sealed class RageWorld : Component
 			var shadows = !kind.IsFar && model.Model.Radius > SmallestShadow;
 			var (solid, clear) = shown[number] = (Place( model.Model.Solid, at, shadows ), Place( model.Model.Clear, at, false ));
 			model.Users++;
+			if ( gone.Contains( number ) ) Veil( number, true );
 			// Whatever comes out from behind a building was there all along, as far as anybody knows
 			if ( RealTime.Now - behind[number] > 1.5f && FadeFor( node, model ) is > 0 and var takes )
 			{
@@ -354,7 +370,7 @@ public sealed class RageWorld : Component
 	/// <summary>Whether anyone would see this appear or disappear, and if so how many seconds that should take.</summary>
 	float FadeFor( in WorldNode node, Loaded model )
 	{
-		if ( loading || !RageSystem.Fades ) return 0;
+		if ( loading || hurried || !RageSystem.Fades ) return 0;
 		var towards = node.Middle - eye;
 		var away = MathF.Sqrt( towards.LengthSquared );
 		var radius = Math.Max( model.Model.Radius, 0.1f );
@@ -452,7 +468,7 @@ public sealed class RageWorld : Component
 		return null;
 	}
 
-	int MostBusy => loading ? LoadingReaders : pace > 9 ? HurryingReaders : Readers;
+	int MostBusy => loading ? LoadingReaders : hurried || pace > 9 ? HurryingReaders : Readers;
 
 	/// <summary>Starts reading what's needed most, along with whatever else is in the same file.</summary>
 	void ReadMore()
@@ -660,10 +676,87 @@ public sealed class RageWorld : Component
 	/// <summary>Makes sure a place is loaded soon, even if nobody's there yet.</summary>
 	internal void Expect( Vector3 position ) => ground?.Expect( Axes.FromPosition( new( position.x, position.y, position.z ) ) );
 
+	// ---- For a cutscene that plays on it
+
+	/// <summary>What one asks for.</summary>
+	sealed class Film
+	{
+		public Component By;
+		/// <summary>Where it's seen from now, followed by where it soon will be.</summary>
+		public RVec3[] From = [];
+		public RVec3 Towards;
+		public float Detail = 1;
+		/// <summary>Goes up when the places after the first change.</summary>
+		public int Version;
+	}
+
+	/// <summary>Milliseconds of each frame to spend while a cutscene waits for its surroundings, as nothing is moving then.</summary>
+	const double HurriedTime = 14;
+	/// <summary>Metres one of those places has to be from where it was to count as another.</summary>
+	const float Elsewhere = 0.5f;
+	Film film;
+	bool hurried;
+	int versions, lookingFor, lookedFor, missing;
+	/// <summary>What's out of the way for it. Those are still in the scene and only aren't drawn, so they're back at once.</summary>
+	readonly HashSet<int> gone = [];
+
+	/// <summary>
+	/// Has the map around somewhere else than the camera. A cutscene's picture is taken from places of its own, and jumps
+	/// between them, so all of the ones that are coming up are taken care of together.
+	/// </summary>
+	/// <param name="by">Who's asking. When it's gone, so is what it asked for.</param>
+	/// <param name="from">Where it's seen from, in the game's metres, and after that where it will be soon.</param>
+	/// <param name="detail">How far to show things in full at least, compared to what's usual.</param>
+	/// <param name="waiting">Whether it can't go on without, so everything else can wait.</param>
+	internal void Attend( Component by, RVec3[] from, RVec3 towards, float detail, bool waiting )
+	{
+		if ( !Ready || from.Length == 0 || film is not null && film.By != by && film.By.IsValid() ) return;
+		film ??= new Film { By = by, Version = ++versions };
+		var same = film.From.Length == from.Length;
+		for ( var i = 1; same && i < from.Length; i++ ) same = (film.From[i] - from[i]).LengthSquared < Elsewhere * Elsewhere;
+		if ( !same || film.Detail != detail ) (film.Version, changed) = (++versions, true);
+		(film.By, film.From, film.Towards, film.Detail, hurried) = (by, same && from.Length > 1 ? [from[0], .. film.From[1..]] : from, towards, detail, waiting);
+	}
+
+	/// <summary>Whether everything that's to be seen from those places is there, in full, and solid.</summary>
+	internal bool IsThere => film is not null && lookedFor == film.Version && missing == 0 && toShow.Count == 0 && plants.IsSettled && film.From.All( ground.Has );
+
+	/// <summary>How many models are still to come.</summary>
+	internal int Coming => wanted.Keys.Count( x => states[x] == WorldState.Missing );
+
+	/// <summary>Takes some of the map out of the picture, and puts back whatever was before.</summary>
+	internal void Hide( Component by, IReadOnlyCollection<int> nodes )
+	{
+		if ( !Ready || film is not null && film.By != by && film.By.IsValid() ) return;
+		var before = gone.ToArray();
+		gone.Clear();
+		gone.UnionWith( nodes );
+		foreach ( var node in before ) if ( !gone.Contains( node ) ) Veil( node, false );
+		foreach ( var node in gone ) Veil( node, true );
+	}
+
+	void Veil( int node, bool hidden )
+	{
+		if ( !shown.TryGetValue( node, out var there ) ) return;
+		if ( there.Solid is { } solid && solid.IsValid() ) solid.RenderingEnabled = !hidden;
+		if ( there.Clear is { } clear && clear.IsValid() ) clear.RenderingEnabled = !hidden;
+	}
+
+	/// <summary>Has the map as it was, around whoever's playing.</summary>
+	internal void Release( Component by )
+	{
+		if ( film is not null && film.By != by ) return;
+		foreach ( var node in gone ) Veil( node, false );
+		gone.Clear();
+		(film, hurried, changed, nextSwift) = (null, false, true, RealTime.Now + 12);
+	}
+
 	void Close()
 	{
 		if ( closed ) return;
 		closed = true;
+		film = null;
+		gone.Clear();
 		foreach ( var (solid, clear) in shown.Values ) { solid?.Delete(); clear?.Delete(); }
 		shown.Clear();
 		arriving.Clear();

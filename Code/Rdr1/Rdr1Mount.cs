@@ -98,7 +98,7 @@ public sealed partial class Rdr1Mount : RageGameMount
 		Register( context );
 		int Count( AssetKind kind ) => Models.Values.Count( x => x.Kind == kind );
 		Say( $"{archives.Count} archives, {names.Known} of {names.Wanted} names recovered, {Count( AssetKind.Weapon )} weapons, {Count( AssetKind.Vehicle )} vehicles, {Count( AssetKind.Character )} characters, {Cutscenes.Count} cutscenes. Nothing was copied or changed." );
-		Say( $"v24 mounted in {times}" );
+		Say( $"v25 mounted in {times}" );
 		IsMounted = archives.Count > 0;
 		return Task.CompletedTask;
 	}
@@ -417,6 +417,16 @@ public sealed partial class Rdr1Mount : RageGameMount
 		result.AddRange( Ground( section ) );
 		result.AddRange( Plants( scene, section ) );
 		return result;
+	}
+
+	/// <summary>There's only the one map, so it has all of it.</summary>
+	internal override MapChanges FindChanges( WorldMap map, CutsceneDescription scene, CutsceneSection section )
+	{
+		var hidden = new HashSet<int>();
+		if ( section.Hidden.Count == 0 ) return new( [], hidden );
+		var spot = new WorldSpot( map, section.Offset, SetRadius );
+		foreach ( var (place, model, radius) in section.Hidden ) foreach ( var node in spot.At( RageHash.Of( model ), section.Offset + place, radius ) ) spot.Add( node, hidden );
+		return new( [], hidden );
 	}
 
 	/// <summary>Trees, bushes and loose rocks around a scene, and grass close to it.</summary>

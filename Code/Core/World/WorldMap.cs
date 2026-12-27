@@ -181,13 +181,18 @@ internal sealed class WorldLook( WorldMap map )
 	public int Blind { get; private set; }
 	/// <summary>How many places are close enough to be shown in detail, but what that takes isn't there yet.</summary>
 	public int Late { get; private set; }
-	readonly WorldShade shade = new();
+	/// <summary>How many should be seen that have nothing at all to show yet.</summary>
+	public int Gaps { get; private set; }
+	/// <summary>One for every place it's seen from.</summary>
+	readonly List<WorldShade> shades = [new()];
 
-	readonly HashSet<uint> hidden = [];
+	readonly HashSet<uint> hidden = [], here = [];
+	readonly HashSet<int> roots = [];
 	/// <summary>Which nodes had given way to the ones inside them last time, and which were seen.</summary>
 	readonly bool[] opened = new bool[map.Nodes.Length], visible = new bool[map.Nodes.Length];
 	WorldState[] states;
 	RVec3 eye, forward;
+	RVec3[] others = [];
 	RVec3 heading;
 	float stretch, ahead, sight, rush, hurry;
 
@@ -198,9 +203,14 @@ internal sealed class WorldLook( WorldMap map )
 	/// <param name="within">Metres past which the haze hides everything, so there's nothing to show there.</param>
 	/// <param name="going">Metres and which way from here someone will be in a moment, which should be loaded by then.</param>
 	/// <param name="spare">Metres more to load all round, if there's room for it.</param>
-	public void Look( RVec3 from, RVec3 towards, float detail, WorldState[] known, float within = float.MaxValue, RVec3 going = default, float spare = 0 )
+	/// <param name="also">
+	/// Where else it's about to be seen from, as a film cuts from one side of a room to the other. Everything is as it should be
+	/// from all of them at once, so nothing has to change when that happens.
+	/// </param>
+	public void Look( RVec3 from, RVec3 towards, float detail, WorldState[] known, float within = float.MaxValue, RVec3 going = default, float spare = 0, RVec3[] also = null )
 	{
-		(sight, rush, hurry, Late) = (within, AheadMetres + spare, MathF.Sqrt( going.LengthSquared ), 0);
+		(sight, rush, hurry, Late, Gaps) = (within, AheadMetres + spare, MathF.Sqrt( going.LengthSquared ), 0, 0);
+		others = also ?? [];
 		heading = hurry > 0.1f ? going * (1 / hurry) : default;
 		var before = Shown.Concat( Hidden ).ToArray();
 		foreach ( var node in before ) visible[node] = true;
@@ -208,13 +218,43 @@ internal sealed class WorldLook( WorldMap map )
 		(eye, forward, stretch, states, Blind) = (from, towards, detail, known, 0);
 		ahead = Ahead * detail;
 		foreach ( var blind in map.Blinds ) if ( blind.Contains( from ) ) foreach ( var model in blind.Hidden ) hidden.Add( model );
-		foreach ( var root in map.Near( from, MathF.Max( ahead, Ahead ) ) ) Visit( root, map.Nodes[root].DistanceTo( from ) );
+		foreach ( var other in others )
+		{
+			if ( hidden.Count == 0 ) break;
+			here.Clear();
+			foreach ( var blind in map.Blinds ) if ( blind.Contains( other ) ) foreach ( var model in blind.Hidden ) here.Add( model );
+			hidden.IntersectWith( here );
+		}
+		if ( others.Length == 0 ) foreach ( var root in map.Near( from, MathF.Max( ahead, Ahead ) ) ) Visit( root, map.Nodes[root].DistanceTo( from ) );
+		else
+		{
+			roots.Clear();
+			foreach ( var point in others.Prepend( from ) )
+				foreach ( var root in map.Near( point, MathF.Max( ahead, Ahead ) ) )
+					if ( roots.Add( root ) ) Visit( root, Away( map.Nodes[root] ) );
+		}
 		foreach ( var node in before ) visible[node] = false;
-		shade.Cast( map.Walls, from, Swing + hurry * 0.2f );
+		while ( shades.Count <= others.Length ) shades.Add( new() );
+		for ( var i = 0; i <= others.Length; i++ ) shades[i].Cast( map.Walls, i == 0 ? from : others[i - 1], Swing + hurry * 0.2f );
 		var left = 0;
 		for ( var i = 0; i < Shown.Count; i++ )
-			if ( map.Nodes[Shown[i]] is var node && shade.Covers( node.Middle, node.Radius ) ) Hidden.Add( Shown[i] ); else Shown[left++] = Shown[i];
+			if ( IsCovered( map.Nodes[Shown[i]] ) ) Hidden.Add( Shown[i] ); else Shown[left++] = Shown[i];
 		Shown.RemoveRange( left, Shown.Count - left );
+	}
+
+	/// <summary>Whether there's something in front of it from wherever it's seen.</summary>
+	bool IsCovered( in WorldNode node )
+	{
+		for ( var i = 0; i <= others.Length; i++ ) if ( !shades[i].Covers( node.Middle, node.Radius ) ) return false;
+		return true;
+	}
+
+	/// <summary>How far it is from the nearest of the places it's seen from.</summary>
+	float Away( in WorldNode node )
+	{
+		var least = node.DistanceTo( eye );
+		foreach ( var other in others ) least = MathF.Min( least, node.DistanceTo( other ) );
+		return least;
 	}
 
 	/// <param name="seen">The distance that says whether it's seen at all.</param>
@@ -225,7 +265,7 @@ internal sealed class WorldLook( WorldMap map )
 		var rush = Rush( node );
 		if ( seen > reach * Stretch( node, ahead ) + rush ) return;
 
-		var own = node.Half == RVec3.Zero && node.Apart ? seen : node.DistanceTo( eye );
+		var own = node.Half == RVec3.Zero && node.Apart ? seen : Away( node );
 		var end = SightOf( node );
 		if ( own > end + rush ) return;
 		// If the game hasn't got the simpler one, what it's made of has to do from further away
@@ -252,6 +292,7 @@ internal sealed class WorldLook( WorldMap map )
 			if ( open ) Prepare( node, own, Pressing );
 		}
 		else if ( open ) Inside( node, own );
+		else if ( state == WorldState.Missing && own < end && seen < reach * Stretch( node, stretch ) ) Gaps++;
 	}
 
 	/// <summary>Whether it's one of the simpler models that the city says can't be seen from here.</summary>
@@ -281,7 +322,7 @@ internal sealed class WorldLook( WorldMap map )
 
 	void Inside( in WorldNode node, float own )
 	{
-		for ( var i = node.First; i < node.First + node.Count; i++ ) Visit( i, map.Nodes[i].Apart ? map.Nodes[i].DistanceTo( eye ) : own );
+		for ( var i = node.First; i < node.First + node.Count; i++ ) Visit( i, map.Nodes[i].Apart ? Away( map.Nodes[i] ) : own );
 	}
 
 	/// <summary>Whether everything in it that should be seen from here can be.</summary>
@@ -291,7 +332,7 @@ internal sealed class WorldLook( WorldMap map )
 		{
 			ref readonly var child = ref map.Nodes[i];
 			if ( child.Minor || child.Kind < 0 || states[child.Kind] != WorldState.Missing ) continue;
-			var away = child.DistanceTo( eye );
+			var away = Away( child );
 			// Nothing past any of this is ever loaded, so waiting for it would be forever
 			if ( (child.Apart ? away : own) >= ReachOf( child ) * Stretch( child, stretch ) || away >= SightOf( child ) || child.Radius < away * Slight ) continue;
 			// The ones inside it will do if they're all there already
@@ -308,7 +349,7 @@ internal sealed class WorldLook( WorldMap map )
 		for ( var i = node.First; i < node.First + node.Count; i++ )
 		{
 			ref readonly var child = ref map.Nodes[i];
-			var away = child.DistanceTo( eye );
+			var away = Away( child );
 			var distance = child.Apart ? away : own;
 			var rush = Rush( child );
 			if ( distance > ReachOf( child ) * Stretch( child, ahead ) + rush || away > SightOf( child ) + rush ) continue;
@@ -321,7 +362,7 @@ internal sealed class WorldLook( WorldMap map )
 	{
 		// Big and near first, and what's in front of the camera before what's behind it
 		var towards = node.Middle - eye;
-		var behind = towards.X * forward.X + towards.Y * forward.Y + towards.Z * forward.Z < -node.Radius;
+		var behind = others.Length == 0 && towards.X * forward.X + towards.Y * forward.Y + towards.Z * forward.Z < -node.Radius;
 		var urgency = (2 + MathF.Max( 0, distance - node.Radius )) * (behind ? 2.5f : 1) * soon / MathF.Sqrt( MathF.Max( 1, node.Radius ) );
 		if ( !Wanted.TryGetValue( node.Kind, out var known ) || urgency < known ) Wanted[node.Kind] = urgency;
 	}
