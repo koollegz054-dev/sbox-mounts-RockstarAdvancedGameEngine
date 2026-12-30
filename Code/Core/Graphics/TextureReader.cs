@@ -10,7 +10,7 @@ internal static class TextureReader
 {
 	const int MaxTextures = 4096, MaxDimension = 8192;
 
-	public static Dictionary<string, RageTexture> ReadDictionary( RageResource r, RageGame game, Action<string> report = null, bool copy = true ) => ReadDictionary( r, r.Root, game, report, copy );
+	public static Dictionary<string, RageTexture> ReadDictionary( RageResource r, RageGame game, Action<string> report = null, bool copy = true ) => game == RageGame.GtaV ? Texture7Reader.ReadDictionary( r, report, copy ) : ReadDictionary( r, r.Root, game, report, copy );
 
 	/// <param name="copy">Whether to take the pixels too, rather than only say where they are.</param>
 	public static Dictionary<string, RageTexture> ReadDictionary( RageResource r, uint pointer, RageGame game, Action<string> report = null, bool copy = true )
@@ -25,6 +25,41 @@ internal static class TextureReader
 				if ( texture is not null ) result[texture.Name] = texture;
 			}
 			catch ( RageFormatException e ) { report?.Invoke( e.Message ); }
+		}
+		return result;
+	}
+
+	/// <summary>One texture out of a dictionary with many, or null if it hasn't got it.</summary>
+	public static RageTexture ReadOne( RageResource r, RageGame game, string name )
+	{
+		foreach ( var item in r.Array32( r.Root + 24, "texture list", MaxTextures ) )
+			if ( item != 0 && ReadName( r, item, game ) == name ) return ReadTexture( r, item, game, true );
+		return null;
+	}
+
+	/// <summary>
+	/// Every texture in a file that isn't a dictionary, such as RDR1's interface, which has them among everything else it's
+	/// made of. They're found by what one looks like.
+	/// </summary>
+	/// <param name="wanted">Which to read, by name, width and height.</param>
+	public static List<RageTexture> Search( RageResource r, RageGame game, Func<string, int, int, bool> wanted )
+	{
+		var result = new List<RageTexture>();
+		var size = r.Available( RageResource.VirtualBase );
+		var all = r.Slice( RageResource.VirtualBase, size, "file" );
+		var head = game == RageGame.GtaIv ? 28 : 32;
+		uint At( ReadOnlySpan<byte> from, int at ) => System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian( from[at..] );
+		for ( var at = 0; at + head + 48 <= size; at += 4 )
+		{
+			if ( At( all, at + head + 4 ) is not (0x31545844 or 0x33545844 or 0x35545844) ) continue;
+			int width = r.U16( RageResource.VirtualBase + (uint)(at + head) ), height = r.U16( RageResource.VirtualBase + (uint)(at + head + 2) );
+			if ( width is < 4 or > 4096 || height is < 4 or > 4096 || !RageResource.IsPointer( At( all, at + head - 8 ) ) || !RageResource.IsPointer( At( all, at + head + 44 ) ) ) continue;
+			try
+			{
+				var place = RageResource.VirtualBase + (uint)at;
+				if ( ReadName( r, place, game ) is { } name && wanted( name, width, height ) && ReadTexture( r, place, game, true ) is { } texture ) result.Add( texture );
+			}
+			catch ( RageFormatException ) { }
 		}
 		return result;
 	}
@@ -73,6 +108,6 @@ internal static class TextureReader
 			if ( w == 1 && h == 1 ) { kept++; break; }
 		}
 		if ( kept == 0 ) throw new RageFormatException( $"texture '{name}' has no complete mip" );
-		return new RageTexture { Name = name, Width = width, Height = height, Mips = kept, Format = format.Value, Pointer = data, Size = total, Data = copy ? r.Slice( data, total, "texture data" ).ToArray() : null };
+		return new RageTexture { Name = name, Width = width, Height = height, Mips = kept, Format = format.Value, Pointer = data, Size = total }.Limited() is var made && copy ? made.Lend( r.Slice( made.Pointer, made.Size, "texture data" ) ) : made;
 	}
 }

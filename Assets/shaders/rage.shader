@@ -79,8 +79,21 @@ TextureAttribute( RepresentativeTexture, g_tColor );
 // How strongly lamps and screens light themselves up
 float g_flGlow < Default( 0 ); >;
 
+// One for what only glows once it's dark
+float g_flAtNight < Default( 0 ); >;
+// How much of that there is to see at this hour, and of what always glows
+float4 g_vLamps < Attribute( "RageLamps" ); Default4( 1.0, 1.0, 0.0, 0.0 ); >;
+// One if the fourth number at its corners is how much light from all around gets there, and not how solid it is
+float g_flShaded < Default( 0 ); >;
+
+// One for plants that each have a colour of their own to go with the ground
+float g_flTinted < Default( 0 ); >;
+
 // How many times more solid something see-through is than its texture says
 float g_flSolid < Default( 1.0 ); >;
+
+// One for hair. It's thousands of strands that each hide the others from most of the sky, so it mustn't shine like one smooth thing
+float g_flHair < Default( 0 ); >;
 
 // The colour a car's body is painted, and at the end which of its colours that is, from one, or nothing if it isn't painted
 float4 g_vPaint < Default4( 1.0, 1.0, 1.0, 0.0 ); >;
@@ -234,8 +247,10 @@ void Snow( inout Material m, float3 world, float3 level )
 	float4 color = g_tColor.Sample( RageSampler, uv );
 	// White except on overlays, which take their colour from the model, and where something see-through fades out
 	m.Albedo = color.rgb * SrgbGammaToLinear( i.vColor.rgb ) * SrgbGammaToLinear( Painted() );
-	m.Opacity = saturate( color.a * g_flSolid ) * i.vColor.a;
-	m.Emission = m.Albedo * g_flGlow;
+	if ( g_flTinted > 0.5 ) m.Albedo *= SrgbGammaToLinear( i.vVertexColor.rgb );
+	bool shaded = g_flShaded > 0.5;
+	m.Opacity = saturate( color.a * g_flSolid ) * ( shaded ? 1.0 : i.vColor.a );
+	m.Emission = m.Albedo * ( g_flGlow * ( g_flAtNight > 0.5 ? g_vLamps.y : g_vLamps.x ) );
 
 	// DXT5 normals keep X in alpha, everything else keeps it in red
 	float4 n = g_tNormal.Sample( RageSampler, uv );
@@ -247,6 +262,15 @@ void Snow( inout Material m, float3 world, float3 level )
 	m.Roughness = lerp( 0.85, 0.35, g_tSpecular.Sample( RageSampler, uv ).r );
 	if ( g_vPaint.a > 0.0 ) m.Roughness = 0.3;
 	m.Metalness = 0.0;
+	m.AmbientOcclusion = shaded ? i.vColor.a : 1.0;
+	if ( g_flHair > 0.0 )
+	{
+		// A metal shines in its own colour. Everything else shines in that of the sky, which would leave dark hair grey.
+		m.Roughness = 0.95;
+		m.Metalness = 0.6;
+		m.Albedo *= 1.6;
+		m.AmbientOcclusion = 0.65;
+	}
 	if ( g_flWater > 0.0 )
 	{
 		m.Normal = Ripples( i.vPositionWithOffsetWs + g_vCameraPositionWs );
@@ -266,7 +290,6 @@ void Snow( inout Material m, float3 world, float3 level )
 		m.Emission = 0;
 		m.Roughness = 0.9;
 	}
-	m.AmbientOcclusion = 1.0;
 	m.TextureCoords = uv;
 	Snow( m, i.vPositionWithOffsetWs + g_vCameraPositionWs, normalize( i.vNormalWs ) );
 	return ShadingModelStandard::Shade( i, m );

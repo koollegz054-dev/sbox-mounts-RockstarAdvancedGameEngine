@@ -5,7 +5,7 @@ using RageMounts.Core.Graphics;
 namespace RageMounts.Core.Audio;
 
 /// <summary>What somebody could have a reason to say.</summary>
-internal enum Topic { Greet, Goodbye, Bumped, Surprised, Frightened, Threatened, Robbed, Blocked, Crashed, Dodging, Talking, Angry, Pain, Agony, Death }
+internal enum Topic { Greet, Goodbye, Bumped, Surprised, Frightened, Threatened, Robbed, Blocked, Crashed, Dodging, Talking, Angry, Arrest, Chase, Fight, Lost, Help, Pain, Agony, Death }
 
 /// <summary>One line, and which of the game's sound files it's in.</summary>
 internal readonly record struct SpokenLine( string Bank, uint Wave );
@@ -102,6 +102,11 @@ internal sealed class SpeechIndex
 		Topic.Dodging => ["DODGE", "SURPRISED"],
 		Topic.Talking => ["MOBILE_CHAT", "CONV_SMOKE_STATE", "TWO_WAY_PHONE_CHAT"],
 		Topic.Angry => ["GENERIC_FUCK_OFF", "FIGHT"],
+		Topic.Arrest => ["ARREST_PLAYER", "ARREST_PED", "SPOT_WEAPON", "DRAW_GUN"],
+		Topic.Chase => ["CHASE_SOLO", "CHASE_IN_GROUP", "GANG_CHASE"],
+		Topic.Fight => ["DRAW_GUN", "FIGHT", "GANG_ATTACK_WARNING", "COVER_ME", "SHOOT"],
+		Topic.Lost => ["LOST_HIM", "SCARE_HIDING_SUSPECT", "SUSPECT_IS_ON_FOOT"],
+		Topic.Help => ["SHOCKED", "GUN_RUN"],
 		_ => Cries( topic )
 	} : topic switch
 	{
@@ -117,6 +122,11 @@ internal sealed class SpeechIndex
 		Topic.Dodging => ["MINOR_SHOCK"],
 		Topic.Talking => ["GOSSIP_CAMPFIRE_1", "GOSSIP_REPLY_GENERIC", "PHONE", "GREET"],
 		Topic.Angry => ["FIGHT", "VICTIMIZED", "WARN"],
+		Topic.Arrest => ["LAW_SUBMIT", "ARREST", "WARN"],
+		Topic.Chase => ["LAW_LETHAL", "TAUNT_FIGHT"],
+		Topic.Fight => ["TAUNT_FIGHT_SINGLE_ENEMY", "TAUNT_FIGHT", "FIGHT", "LAW_LETHAL"],
+		Topic.Lost => ["ESCAPED_LOST_TRACK", "SEARCH_PROBABLY_NOTHING"],
+		Topic.Help => ["ATTACK_HELP", "PANIC", "MAJOR_SHOCK"],
 		_ => Cries( topic )
 	};
 

@@ -22,8 +22,33 @@ internal sealed class DrawableReader
 	DrawableReader( RageResource resource, RageGame game ) { r = resource; this.game = game; }
 
 	/// <summary>A single drawable (.wdr).</summary>
-	public static RageModel ReadDrawable( RageResource resource, RageGame game, string name ) =>
-		new DrawableReader( resource, game ).Drawable( resource.Root, name );
+	public static RageModel ReadDrawable( RageResource resource, RageGame game, string name )
+	{
+		if ( game == RageGame.GtaV ) return Drawable7Reader.ReadDrawable( resource, name );
+		var reader = new DrawableReader( resource, game );
+		var model = reader.Drawable( resource.Root, name );
+		if ( game == RageGame.GtaIv ) reader.Lights( resource.Root + 0x80, model );
+		return model;
+	}
+
+	/// <summary>The lights of one of GTA IV's models. It's as good without, so whatever's wrong with them doesn't matter.</summary>
+	/// <param name="list">Where it says where they are and how many.</param>
+	void Lights( uint list, RageModel model )
+	{
+		const int most = 64;
+		if ( r.Available( list ) < 8 ) return;
+		var (first, count) = (r.U32( list, "lights" ), (int)r.U16( list + 4, "light count" ));
+		if ( first == 0 || count is 0 or > most || !RageResource.IsPointer( first ) || r.Available( first ) < count * RageLight.Size ) return;
+		(RVec3 Position, RQuat Rotation)[] pose = null;
+		for ( var i = 0; i < count; i++ )
+		{
+			if ( RageLight.Read( r, first + (uint)(i * RageLight.Size) ) is not { } light ) continue;
+			// The heads of street lamps can fall off, and take the light with them
+			var bone = light.Bone == 0 || model.Skeleton is null ? -1 : Array.FindIndex( model.Skeleton.Bones, x => x.Id == light.Bone );
+			if ( bone >= 0 ) { var (position, rotation) = (pose ??= model.Skeleton.BindPose())[bone]; light = light with { Position = position + rotation.Rotate( light.Position ), Direction = rotation.Rotate( light.Direction ) }; }
+			model.Lights.Add( light );
+		}
+	}
 
 	/// <summary>One detail level of an RDR1 character (.wfd): a drawable and the textures that go with it.</summary>
 	public static RageModel ReadFragmentDrawable( RageResource resource, string name )
@@ -43,7 +68,10 @@ internal sealed class DrawableReader
 	public static List<(uint Hash, RageModel Model)> ReadDictionary( RageResource resource, RageGame game, string name, Action<string> report = null, IReadOnlySet<uint> only = null ) => [.. ReadEach( resource, game, name, report, only )];
 
 	/// <summary>The same, but each is only read once whoever's asking gets to it.</summary>
-	public static IEnumerable<(uint Hash, RageModel Model)> ReadEach( RageResource resource, RageGame game, string name, Action<string> report = null, IReadOnlySet<uint> only = null )
+	public static IEnumerable<(uint Hash, RageModel Model)> ReadEach( RageResource resource, RageGame game, string name, Action<string> report = null, IReadOnlySet<uint> only = null ) =>
+		game == RageGame.GtaV ? Drawable7Reader.ReadEach( resource, name, report, only ) : Each( resource, game, name, report, only );
+
+	static IEnumerable<(uint Hash, RageModel Model)> Each( RageResource resource, RageGame game, string name, Action<string> report, IReadOnlySet<uint> only )
 	{
 		var reader = new DrawableReader( resource, game );
 		// RDR1's visual dictionary header has two more fields before the arrays
@@ -60,7 +88,11 @@ internal sealed class DrawableReader
 		{
 			if ( drawables[i] == 0 || only?.Contains( hashes[i] ) == false ) continue;
 			RageModel model;
-			try { model = reader.Drawable( drawables[i], $"{name}_{hashes[i]:x8}" ); }
+			try
+			{
+				model = reader.Drawable( drawables[i], $"{name}_{hashes[i]:x8}" );
+				if ( game == RageGame.GtaIv ) reader.Lights( drawables[i] + 0x80, model );
+			}
 			catch ( RageFormatException e ) { report?.Invoke( $"{name} drawable {i}: {e.Message}" ); continue; }
 			if ( shared is not null ) foreach ( var (key, texture) in shared ) model.Textures.TryAdd( key, texture );
 			yield return (hashes[i], model);
@@ -100,6 +132,7 @@ internal sealed class DrawableReader
 	/// </summary>
 	public static RageModel ReadFragment( RageResource resource, RageGame game, string name )
 	{
+		if ( game == RageGame.GtaV ) return Drawable7Reader.ReadFragment( resource, name );
 		var reader = new DrawableReader( resource, game );
 		var root = resource.Root;
 		var drawable = resource.U32( root + 0xB4, "fragment drawable" );
@@ -117,6 +150,7 @@ internal sealed class DrawableReader
 			model.Extras = reader.Extras( resource.U32( root + 0x160, "extras" ) );
 		}
 		if ( game == RageGame.Rdr1 ) reader.Marks( resource.U32( drawable + 0xD4, "places" ), model.Marks );
+		else reader.Lights( root + 0x210, model );
 
 		var children = resource.U32( root + 0xD4, "fragment children" );
 		int count = resource.U8( root + (game == RageGame.GtaIv ? 0x1F3u : 0x133u), "fragment child count" );
@@ -156,7 +190,7 @@ internal sealed class DrawableReader
 				var right = char.ToLowerInvariant( name[6] ) == 'r';
 				var same = On( Bone( $"wheel_l{name[7..]}" ) );
 				foreach ( var wheel in same.Count > 0 ? same : front )
-					lod.Add( new RageMesh { Material = wheel.Material, Indices = wheel.Indices, Bone = i, Part = wheel.Part, Vertices = right ? [.. wheel.Vertices.Select( Turned )] : wheel.Vertices } );
+					lod.Add( new RageMesh { Material = wheel.Material, Indices = wheel.Indices, Bone = i, Part = wheel.Part, Vertices = right ? wheel.Vertices.Select( Turned ).ToArray() : wheel.Vertices } );
 			}
 		}
 
@@ -184,6 +218,9 @@ internal sealed class DrawableReader
 		return result;
 	}
 
+	/// <summary>Whether the model that's being read has nothing to show of its own, only what its parts have.</summary>
+	bool partsOnly;
+
 	void MergePart( RageModel model, uint pointer, int bone )
 	{
 		// Parts reuse the main drawable's shader group, so only their geometry is read
@@ -194,6 +231,12 @@ internal sealed class DrawableReader
 		{
 			offset = model.Materials.Length;
 			model.Materials = [.. model.Materials, .. Materials( group, model.Textures )];
+		}
+		// Lamp posts, machines and much else that can be broken have nothing but parts
+		if ( model.Lods.Count == 0 || partsOnly )
+		{
+			partsOnly = true;
+			for ( var i = model.Lods.Count; i < lods.Count; i++ ) { model.Lods.Add( [] ); model.LodDistances.Add( lods[i].Distance ); }
 		}
 		for ( var i = 0; i < lods.Count && i < model.Lods.Count; i++ )
 			foreach ( var mesh in lods[i].Meshes )
@@ -328,13 +371,13 @@ internal sealed class DrawableReader
 		return new RageMesh { Vertices = vertices, Skinned = skinned, Indices = Indices( ib, indexCount, faceCount, vertices.Length ) };
 	}
 
-	int[] Indices( uint p, int count, int faces, int vertices )
+	Run<int> Indices( uint p, int count, int faces, int vertices )
 	{
 		count = (int)Math.Min( (uint)count, r.U32( p + 4, "index count" ) );
 		if ( count > MaxIndices ) throw new RageFormatException( $"geometry has {count} indices" );
 		var data = r.Slice( r.U32( p + 8, "index data" ), count * 2, "index data" );
 		var strip = faces > 0 && count != faces * 3 && count == faces + 2;
-		var result = new int[strip ? Math.Max( 0, count - 2 ) * 3 : count];
+		var result = Run<int>.Rent( strip ? Math.Max( 0, count - 2 ) * 3 : count );
 		var used = 0;
 		int Get( ReadOnlySpan<byte> d, int i )
 		{
@@ -349,10 +392,10 @@ internal sealed class DrawableReader
 			(result[used], result[used + 1], result[used + 2]) = (a, b, c);
 			used += 3;
 		}
-		return used == result.Length ? result : result[..used];
+		return result.Cut( used );
 	}
 
-	RageVertex[] Vertices( uint p, bool skinned, ushort[] palette )
+	Run<RageVertex> Vertices( uint p, bool skinned, ushort[] palette )
 	{
 		int count = r.U16( p + 4, "vertex count" );
 		var stride = (int)r.U32( p + 12, "vertex stride" );
@@ -377,7 +420,7 @@ internal sealed class DrawableReader
 		if ( offsets[0] < 0 || size > stride ) throw new RageFormatException( $"vertex layout needs {size} of {stride} bytes" );
 
 		var bytes = r.Slice( data, checked( count * stride ), "vertex data" );
-		var result = new RageVertex[count];
+		var result = Run<RageVertex>.Rent( count );
 		for ( var i = 0; i < count; i++ )
 		{
 			var v = bytes.Slice( i * stride, stride );

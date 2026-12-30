@@ -75,6 +75,6 @@ internal static class PlantThinner
 				indices.Add( number );
 			}
 		}
-		return new RageMesh { Vertices = [.. corners], Indices = [.. indices], Material = mesh.Material, Skinned = mesh.Skinned, Bone = mesh.Bone, Part = mesh.Part };
+		return new RageMesh { Vertices = corners.ToArray(), Indices = indices.ToArray(), Material = mesh.Material, Skinned = mesh.Skinned, Bone = mesh.Bone, Part = mesh.Part };
 	}
 }

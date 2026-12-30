@@ -29,7 +29,7 @@ internal enum Outline { None, Whole, Vehicle }
 /// <summary>Turns neutral RAGE models into s&amp;box models.</summary>
 internal static class ModelFactory
 {
-	static readonly Dictionary<(bool Alpha, bool Blend, bool Ground, bool TwoSided), Material> Templates = [];
+	static readonly Dictionary<(bool Alpha, bool Blend, bool Ground, bool TwoSided, bool Layers), Material> Templates = [];
 	static readonly object TemplateLock = new();
 
 	/// <summary>
@@ -63,8 +63,9 @@ internal static class ModelFactory
 	/// <param name="forScene">Only looked at, and up close: leaves out collision and the simpler versions for a distance.</param>
 	/// <param name="colours">For a car, the combinations of colours it comes in.</param>
 	/// <param name="find">Finds a texture by name, if that isn't to be left to the mount.</param>
+	/// <param name="tint">For GTA V, which of the ways it can be coloured this one is.</param>
 	/// <param name="take">Gets each mesh as it is in the game, with the number of its material and its level of detail, if the result shouldn't have them.</param>
-	public static PreparedModel Prepare( RageGameMount mount, string path, IReadOnlyList<RageModel> parts, RageSkeleton skeleton, IReadOnlyList<RageFile> dictionaries, Outline collision, bool forScene = false, IReadOnlyList<int[]> colours = null, Func<string, RageModel, RVec3?, PreparedTexture> find = null, Action<RageMesh, RageMaterial, int, int, PreparedModel> take = null )
+	public static PreparedModel Prepare( RageGameMount mount, string path, IReadOnlyList<RageModel> parts, RageSkeleton skeleton, IReadOnlyList<RageFile> dictionaries, Outline collision, bool forScene = false, IReadOnlyList<int[]> colours = null, Func<string, RageModel, RVec3?, PreparedTexture> find = null, Action<RageMesh, RageMaterial, int, int, PreparedModel> take = null, int tint = 0 )
 	{
 		find ??= ( name, part, mask ) => mount.FindTexture( name, part, dictionaries, mask );
 		var axes = mount.Axes;
@@ -83,6 +84,14 @@ internal static class ModelFactory
 			foreach ( var x in part.Materials )
 			{
 				var color = find( x.Diffuse, part, x.Mask );
+				if ( x.Palette is not null && mount.Dyed( x, part, dictionaries ) is { } dyed ) color = dyed;
+				if ( x.Tints is not null && !x.Tinted )
+					x.Tinted = mount.Look( x.Tints, part, dictionaries, ( tints, pixels ) =>
+					{
+						var number = Array.IndexOf( part.Materials, x );
+						foreach ( var mesh in part.Lods.SelectMany( l => l ) ) if ( mesh.Material == number ) Palettes7.Tint( mesh, tints, pixels, tint, x.ShadedByFourth );
+						return true;
+					} );
 				// Straps are cut out of their texture, and would be boards without it
 				if ( color is null && x.AlphaTest && part.Tack is not null ) x.Unseen = true;
 				// Glowing text and signs, like the cards in GTA IV's opening, are see-through without their shader saying so
@@ -95,7 +104,11 @@ internal static class ModelFactory
 					Leather = color is null && part.Tack is not null,
 					Paint = x.Paint,
 					TwoSided = x.TwoSided,
+					Hair = x.Hair,
 					CutAt = x.CutAt,
+					Shaded = x.Shaded && x.Layers is null && !(x.Transparent && x.CornersFade),
+					Glow = x.Glow, AtNight = x.AtNight,
+					Layers = x.Layers is not { } layers ? null : new( Needed( part, x ), [.. layers.Colours.Select( name => find( name, part, null ) )], [.. layers.Bumps.Select( name => find( name, part, null ) )], find( layers.Picture, part, null ) ),
 					Ground = x.Ground is not { } ground ? null : new( ground, [.. ground.Layers.Select( name => find( name, part, null ) )], [.. ground.Masks.Select( name => find( name, part, null ) )] )
 				} );
 				if ( x.Soft > 0 && color is not null ) soft[result.Materials.Count - 1] = result.Materials[^1] with { AlphaTest = false, Transparent = true, Solid = x.Soft };
@@ -129,6 +142,31 @@ internal static class ModelFactory
 		if ( collision == Outline.Whole && result.TraceVertices.Count >= 4 ) result.Hulls.Add( Outermost( result.TraceVertices ) );
 		else if ( collision == Outline.Vehicle ) result.Hulls.AddRange( VehicleOutline( result ) );
 		return result;
+	}
+
+	/// <summary>Leaves out those of a piece of ground's textures that none of its corners have any of.</summary>
+	static RageLayers Needed( RageModel part, RageMaterial material )
+	{
+		var layers = material.Layers;
+		if ( layers.ByPicture ) return layers;
+		var number = Array.IndexOf( part.Materials, material );
+		// How much of two, and with one less of each the other two, so it only takes knowing whether each is ever nothing or everything
+		bool green = false, blue = false, notGreen = false, notBlue = false, any = false;
+		foreach ( var mesh in part.Lods.SelectMany( x => x ) )
+		{
+			if ( mesh.Material != number ) continue;
+			foreach ( var v in mesh.Vertices )
+			{
+				if ( v.A < 250 && layers.Picture is not null ) return layers;
+				any = true;
+				green |= v.Green2 > 3; blue |= v.Blue2 > 3; notGreen |= v.Green2 < 252; notBlue |= v.Blue2 < 252;
+			}
+		}
+		if ( !any ) return layers;
+		layers.Picture = null;
+		foreach ( var (layer, used) in new[] { (0, notGreen && notBlue), (1, notGreen && blue), (2, green && notBlue), (3, green && blue) } )
+			if ( !used ) (layers.Colours[layer], layers.Bumps[layer]) = (null, null);
+		return layers;
 	}
 
 	/// <summary>
@@ -193,12 +231,20 @@ internal static class ModelFactory
 		return result;
 	}
 
-	internal static Material Template( bool alpha, bool blend, bool ground = false, bool twoSided = false )
+	/// <param name="layers">GTA V's ground, which isn't painted the way RDR1's is.</param>
+	internal static Material Template( bool alpha, bool blend, bool ground = false, bool twoSided = false, bool layers = false )
 	{
 		lock ( TemplateLock )
 		{
-			if ( Templates.TryGetValue( (alpha, blend, ground, twoSided), out var known ) && known.IsValid() ) return known;
-			var material = Sandbox.Material.Create( $"rage_{(ground ? "ground_" : "")}{(alpha ? "cutout" : blend ? "blend" : "opaque")}{(twoSided ? "_twosided" : "")}", ground ? "shaders/rage_ground.shader" : "shaders/rage.shader" );
+			if ( Templates.TryGetValue( (alpha, blend, ground, twoSided, layers), out var known ) && known.IsValid() ) return known;
+			var material = Sandbox.Material.Create( $"rage_{(layers ? "layers_" : ground ? "ground_" : "")}{(alpha ? "cutout" : blend ? "blend" : "opaque")}{(twoSided ? "_twosided" : "")}", layers ? "shaders/rage_layers.shader" : ground ? "shaders/rage_ground.shader" : "shaders/rage.shader" );
+			if ( layers )
+			{
+				for ( var i = 1; i <= 4; i++ ) { material.Set( $"g_tLayer{i}", Plain ); material.Set( $"g_tBump{i}", FlatNormal ); }
+				material.Set( "g_tPicture", Texture.Black );
+				if ( twoSided ) material.SetFeature( "F_RENDER_BACKFACES", 1 );
+				return Templates[(alpha, blend, ground, twoSided, layers)] = material;
+			}
 			material.Set( "g_tColor", Texture.White );
 			material.Set( "g_tNormal", FlatNormal );
 			if ( !ground )
@@ -207,6 +253,9 @@ internal static class ModelFactory
 				material.Set( "g_flGlow", 0f );
 				material.Set( "g_flSolid", 1f );
 				material.Set( "g_flWater", 0f );
+				material.Set( "g_flHair", 0f );
+				material.Set( "g_flShaded", 0f );
+				material.Set( "g_flAtNight", 0f );
 				material.Set( "g_vPaint", new Vector4( 1, 1, 1, 0 ) );
 			}
 			for ( var i = 1; ground && i <= 6; i++ ) material.Set( $"g_tLayer{i}", Texture.White );
@@ -214,14 +263,18 @@ internal static class ModelFactory
 			if ( alpha ) material.SetFeature( "F_ALPHA_TEST", 1 );
 			if ( blend ) material.SetFeature( "F_TRANSLUCENT", 1 );
 			if ( twoSided ) material.SetFeature( "F_RENDER_BACKFACES", 1 );
-			return Templates[(alpha, blend, ground, twoSided)] = material;
+			return Templates[(alpha, blend, ground, twoSided, layers)] = material;
 		}
 	}
 
 	// Made on first use rather than with the class, which may first be touched by a thread that's only reading
-	static Texture flatNormal, plain, deep, leather;
+	static Texture flatNormal, plain, leather;
 	/// <summary>For water the game gives no colour of its own, which is most of it in the distance.</summary>
-	public static Texture Deep => deep ??= Texture.Create( 1, 1 ).WithStaticUsage().WithData( new byte[] { 52, 62, 60, 255 } ).Finish();
+	public static Texture Deep( RageGameMount mount )
+	{
+		lock ( seas ) return seas.TryGetValue( mount.Sea, out var known ) ? known : seas[mount.Sea] = Texture.Create( 1, 1 ).WithStaticUsage().WithData( new byte[] { mount.Sea.Red, mount.Sea.Green, mount.Sea.Blue, 255 } ).Finish();
+	}
+	static readonly Dictionary<(byte Red, byte Green, byte Blue), Texture> seas = [];
 	/// <summary>For saddles and harness whose own texture is missing.</summary>
 	public static Texture Leather => leather ??= Texture.Create( 1, 1 ).WithStaticUsage().WithData( new byte[] { 74, 47, 30, 255 } ).Finish();
 	/// <summary>For the few surfaces the games name no texture for. White would stand out.</summary>
@@ -236,6 +289,8 @@ internal struct CornerReader
 	readonly RageMesh mesh;
 	readonly RageGround ground;
 	readonly bool coloured, fades;
+	readonly RageMaterial shaded;
+	readonly RageLayers layers;
 	readonly byte? over;
 	readonly Transform place;
 	Vector3 min, max;
@@ -246,9 +301,10 @@ internal struct CornerReader
 		(this.axes, this.mesh) = (axes, mesh);
 		// Overlays are coloured by their vertices, and anything see-through can fade out with them. On other models these
 		// hold lighting for the game's own renderer.
-		coloured = material?.Mask is not null;
+		coloured = material?.Mask is not null || material is { Tinted: true };
 		fades = material is { Transparent: true, CornersFade: true };
 		ground = material?.Ground;
+		(shaded, layers) = (material is { Shaded: true } ? material : null, material?.Layers);
 		// Plain ground has nothing over it, a cliff is nothing but, and the rest say how much at each corner
 		over = ground is null ? null : material.Diffuse is null ? (byte)0 : !fades && ground.Layers.All( x => x is null ) ? (byte)255 : null;
 		// Rigid meshes are authored around their bone, skinned ones in model space
@@ -280,8 +336,20 @@ internal struct CornerReader
 			Tangent = new Vector4( tangent.x, tangent.y, tangent.z, v.Tangent.W < 0 ? -1 : 1 ),
 			TexCoord = new Vector2( v.U, v.V ),
 			TexCoord2 = new Vector2( v.U2, v.V2 ),
-			Color = ground is not null ? new Color32( v.R, v.G, v.B, over ?? v.Over ) : coloured ? new Color32( v.R, v.G, v.B, v.A ) : new Color32( 255, 255, 255, fades ? v.A : (byte)255 )
+			Color = shaded is not null ? Shade( v ) : ground is not null ? new Color32( v.R, v.G, v.B, over ?? v.Over ) : coloured ? new Color32( v.R, v.G, v.B, v.A ) : new Color32( 255, 255, 255, fades ? v.A : (byte)255 )
 		};
+	}
+
+	/// <summary>GTA V's corners say how much light from all around gets there, which is passed on in whatever isn't needed for something else.</summary>
+	readonly Color32 Shade( in RageVertex v )
+	{
+		var open = shaded.ShadedByFourth ? v.A : v.Over;
+		if ( layers is { ByPicture: false } ) return new Color32( open, v.Green2, v.Blue2, v.A );
+		var (r, g, b) = coloured ? (v.R, v.G, v.B) : ((byte)255, (byte)255, (byte)255);
+		if ( !fades ) return new Color32( r, g, b, open );
+		// See-through ones need that to fade out with, so they're only darker
+		var much = 0.5f + open / 510f;
+		return new Color32( (byte)(r * much), (byte)(g * much), (byte)(b * much), v.A );
 	}
 }
 
@@ -294,6 +362,7 @@ internal sealed record PreparedMaterial( bool AlphaTest, bool Transparent, bool 
 	/// <summary>A horse's saddle or harness that has lost its texture.</summary>
 	public bool Leather { get; init; }
 	public bool TwoSided { get; init; }
+	public bool Hair { get; init; }
 	/// <summary>How solid its texture has to be somewhere for it not to be a hole, if it has holes.</summary>
 	public float CutAt { get; init; } = 0.5f;
 	/// <summary>How many times more solid it is than its texture says, if it's see-through.</summary>
@@ -302,7 +371,16 @@ internal sealed record PreparedMaterial( bool AlphaTest, bool Transparent, bool 
 	public int Paint { get; init; }
 	/// <summary>RDR1's ground, or null.</summary>
 	public PreparedGround Ground { get; init; }
+	/// <summary>GTA V's.</summary>
+	public PreparedLayers Layers { get; init; }
+	/// <summary>For GTA V, whether the fourth number at its corners is how much light from all around gets there.</summary>
+	public bool Shaded { get; init; }
+	/// <summary>How much brighter than its texture it glows, if the game says, and whether only at night.</summary>
+	public float Glow { get; init; }
+	public bool AtNight { get; init; }
 }
+
+internal sealed record PreparedLayers( RageLayers Source, PreparedTexture[] Colours, PreparedTexture[] Bumps, PreparedTexture Picture );
 
 internal sealed record PreparedGround( RageGround Source, PreparedTexture[] Layers, PreparedTexture[] Masks );
 
@@ -322,6 +400,8 @@ internal sealed class PreparedModel( RageGameMount mount, string path )
 	public List<List<Vector3>> Hulls { get; } = [];
 	/// <summary>What moves their face, for the characters of RDR1's cutscenes.</summary>
 	public FaceControls Face { get; set; }
+	/// <summary>The same for GTA V's, and what keeps their sleeves straight.</summary>
+	public Expressions7 Expressions { get; set; }
 	public bool IsGun { get; set; }
 	/// <summary>Places on a gun by what they're for. See <see cref="RageRig.Marks"/>.</summary>
 	public Dictionary<string, Transform> Marks { get; } = [];
@@ -329,8 +409,8 @@ internal sealed class PreparedModel( RageGameMount mount, string path )
 	/// <summary>What each game calls them, best first. GTA IV has bones for them, and RDR1 a list of its own.</summary>
 	static readonly (string Mark, string[] Names)[] MarkNames =
 	[
-		("grip", ["gun_grip", "playergunplay_r_loc"]), ("hold", ["gun_grip2", "playergunplay_r_onfoot_aim_loc"]), ("muzzle", ["gun_muzzle", "muzzle_locator"]),
-		("eject", ["gun_ejac", "gun_ejac01"]), ("holster", ["holster"])
+		("grip", ["gun_grip", "playergunplay_r_loc", "gun_gripr"]), ("hold", ["gun_grip2", "playergunplay_r_onfoot_aim_loc", "gun_gripl"]), ("muzzle", ["gun_muzzle", "muzzle_locator"]),
+		("eject", ["gun_ejac", "gun_ejac01", "gun_vfx_eject"]), ("holster", ["holster"])
 	];
 
 	/// <summary>Finds those on what it was made of.</summary>
@@ -485,7 +565,7 @@ internal sealed class PreparedModel( RageGameMount mount, string path )
 	}
 
 	/// <summary>A rig for posing it, before it's been made.</summary>
-	public RageRig Rig() => Skeleton is null ? null : new RageRig( mount.Axes, Skeleton, Names, Face )
+	public RageRig Rig() => Skeleton is null ? null : new RageRig( mount.Axes, Skeleton, Names, Face, Expressions )
 	{
 		Front = IsGun ? Front : default, Sole = Sole, Marks = Marks, Wheels = IsVehicle ? Wheels() : null,
 		Shell = IsVehicle && Hulls.Count > 0 ? BBox.FromPoints( Hulls.SelectMany( x => x ) ) : default
@@ -505,6 +585,7 @@ internal sealed class PreparedModel( RageGameMount mount, string path )
 	/// <summary>Main thread only, s&amp;box refuses to make materials anywhere else.</summary>
 	public Model Build()
 	{
+		var timer = System.Diagnostics.Stopwatch.StartNew();
 		var used = Meshes.Select( x => x.Material ).ToHashSet();
 		var materials = Materials.Select( ( x, i ) => used.Contains( i ) ? Create( x, Colours.FirstOrDefault() ) : null ).ToList();
 		var builder = Model.Builder.WithName( path );
@@ -519,13 +600,14 @@ internal sealed class PreparedModel( RageGameMount mount, string path )
 		// Zero turns a level off
 		var levels = Meshes.Max( x => x.Lod ) + 1;
 		for ( var i = 1; i < 8; i++ ) builder.WithLodDistance( i, i < levels ? ModelFactory.LodDistance( i ) : 0 );
-		for ( var i = 0; Skeleton is not null && i < Bind.Length; i++ )
+		for ( var i = 0; Skeleton is not null && i < Math.Min( Bind.Length, RageModelLoader.MostBones ); i++ )
 			builder.AddBone( Names[i], Bind[i].Position, Bind[i].Rotation, Skeleton.Bones[i].Parent < 0 ? null : Names[Skeleton.Bones[i].Parent] );
 		if ( TraceIndices.Count >= 3 ) builder.AddTraceMesh( TraceVertices, TraceIndices );
 		foreach ( var hull in Hulls ) builder.AddCollisionHull( hull );
 		if ( Skeleton is not null ) RageRig.Remember( path, Rig() );
 		var made = builder.Create();
 		ModelFactory.Hold( made, [.. materials.Where( x => x is not null )] );
+		Gameplay.Hitches.Built( path[(path.LastIndexOf( '/' ) + 1)..], timer.Elapsed.TotalMilliseconds );
 		return made;
 	}
 
@@ -535,14 +617,25 @@ internal sealed class PreparedModel( RageGameMount mount, string path )
 	/// <param name="settles">Whether snow stays on it, as it does on everything that never moves.</param>
 	internal static Material Create( RageGameMount mount, PreparedMaterial source, int[] colours, bool settles = false )
 	{
-		var material = ModelFactory.Template( source.AlphaTest, source.Transparent, source.Ground is not null, source.TwoSided ).CreateCopy();
+		var material = ModelFactory.Template( source.AlphaTest, source.Transparent, source.Ground is not null, source.TwoSided, source.Layers is not null ).CreateCopy();
+		if ( source.Layers is { } layers )
+		{
+			for ( var i = 0; i < 4; i++ )
+			{
+				if ( mount.Upload( layers.Colours[i] ) is { } layer ) material.Set( $"g_tLayer{i + 1}", layer );
+				if ( mount.Upload( layers.Bumps[i] ) is { } bumps ) material.Set( $"g_tBump{i + 1}", bumps );
+			}
+			if ( mount.Upload( layers.Picture ) is { } picture ) material.Set( "g_tPicture", picture );
+			material.Set( "g_flByPicture", layers.Source.ByPicture ? 1f : 0f );
+			return material;
+		}
 		if ( settles && !source.Water && mount.Snow is var (map, bump) && mount.Upload( map ) is { } where && mount.Upload( bump ) is { } looks )
 		{
 			material.Set( "g_tSnowMap", where );
 			material.Set( "g_tSnowBump", looks );
 			material.Set( "g_flSnow", 1f );
 		}
-		material.Set( "g_tColor", mount.Upload( source.Color ) ?? (source.Water ? ModelFactory.Deep : source.Leather ? ModelFactory.Leather : ModelFactory.Plain) );
+		material.Set( "g_tColor", mount.Upload( source.Color ) ?? (source.Water ? ModelFactory.Deep( mount ) : source.Leather ? ModelFactory.Leather : ModelFactory.Plain) );
 		if ( mount.Upload( source.Normal ) is { } normal ) material.Set( "g_tNormal", normal );
 		if ( source.Ground is { } ground )
 		{
@@ -559,16 +652,22 @@ internal sealed class PreparedModel( RageGameMount mount, string path )
 		if ( mount.Upload( source.Specular ) is { } specular ) material.Set( "g_tSpecular", specular );
 		if ( source.AlphaTest ) material.Set( "g_flAlphaTestReference", source.CutAt );
 		if ( source.Solid != 1 ) material.Set( "g_flSolid", source.Solid );
-		if ( source.Glows ) material.Set( "g_flGlow", 1.5f );
+		if ( source.Glows ) material.Set( "g_flGlow", source.Glow > 0 ? source.Glow : 1.5f );
+		if ( source.AtNight ) material.Set( "g_flAtNight", 1f );
+		if ( source.Shaded ) material.Set( "g_flShaded", 1f );
 		if ( source.Water ) material.Set( "g_flWater", 1f );
+		if ( source.Hair ) material.Set( "g_flHair", 1f );
 		if ( source.Paint > 0 && mount.Paint.Pick( colours, source.Paint ) is var paint ) material.Set( "g_vPaint", new Vector4( paint.X, paint.Y, paint.Z, Math.Min( source.Paint, 4 ) ) );
 		return material;
 	}
 }
 
 /// <summary>Loads one weapon, vehicle or character model.</summary>
-internal sealed class RageModelLoader( ModelAsset asset ) : ResourceLoader<RageGameMount>
+internal sealed class RageModelLoader( ModelAsset asset ) : LoaderRung1
 {
+	/// <summary>How many bones something can be on, as each corner has a byte for the number of one.</summary>
+	public const int MostBones = 256;
+
 	protected override object Load()
 	{
 		var made = Host.Try( asset.Name, () => Prepare( Host, asset, Path, null )?.Build() );
@@ -584,21 +683,133 @@ internal sealed class RageModelLoader( ModelAsset asset ) : ResourceLoader<RageG
 	{
 		var made = Read( mount, asset, path, outfit, actor );
 		if ( made is null ) return null;
-		made.IsGun = GunSounds.Files( asset.Name ).Any();
+		made.IsGun = GunSounds.Files( asset.Name ).Any() || mount.Game == RageGame.GtaV && asset.Kind == AssetKind.Weapon;
 		if ( made.Skeleton?.IndexOfName( "jaw_c" ) >= 0 ) made.Face = mount.ReadFace( asset, scene: outfit is not null );
 		return made;
 	}
 
+	/// <summary>
+	/// The same for GTA V. Its people are put together out of a dozen pieces, which are either all in one file or each in one
+	/// of their own, and its guns come without their magazines.
+	/// </summary>
+	static PreparedModel ReadFive( RageGameMount mount, ModelAsset asset, string path, IReadOnlyDictionary<int, PedPiece> outfit, CutsceneActor actor )
+	{
+		List<RageFile> dictionaries = [.. asset.Shared.Prepend( asset.Textures ).OfType<RageFile>()];
+		var forScene = outfit is not null;
+		// Even a crate has four times as many pixels here as anything in the other two games
+		using var limit = Gameplay.Room.IsSmall && !(asset.Kind == AssetKind.Character && asset.Name.StartsWith( "player_", StringComparison.OrdinalIgnoreCase )) ? new RageTexture.Limit( RageGameMount.ForThings ) : default( RageTexture.Limit? );
+		if ( asset.Kind != AssetKind.Character || asset.Prop )
+		{
+			if ( Single( asset ) is not { } thing ) return null;
+			foreach ( var (bone, piece) in asset.Attached )
+			{
+				if ( mount.Try( piece.Name, () => Single( piece ) ) is not { } part || !Attach( thing, part, bone ) ) continue;
+				if ( piece.Textures is not null ) dictionaries.Add( piece.Textures );
+			}
+			if ( asset.Kind == AssetKind.Weapon ) thing.Skeleton = thing.Skeleton?.AtOrigin();
+			List<int[]> colours = asset.Kind != AssetKind.Vehicle ? [] : actor?.Paint is { } paint ? [paint] : mount.Paint.Some( asset.Name, 1 );
+			var made = ModelFactory.Prepare( mount, path, [thing], thing.Skeleton, dictionaries, forScene ? Outline.None : asset.Kind == AssetKind.Vehicle ? Outline.Vehicle : Outline.Whole, forScene, colours );
+			if ( asset.Kind == AssetKind.Weapon ) made?.Mark( thing );
+			return made;
+		}
+
+		var skeleton = asset.Skeleton is null ? null : mount.Try( asset.Skeleton.Name, () => asset.Skeleton.Take( r => DrawableReader.ReadFragment( r, mount.Game, asset.Name ) ) )?.Skeleton;
+		List<RageModel> parts;
+		if ( asset.Wardrobe?.Invoke() is { Count: > 0 } pieces )
+		{
+			parts = PedParts7.Dress( x => One( pieces.Get( x, ".ydd" ), x ), start => pieces.All.Where( x => x.Extension == ".ytd" && x.Stem.StartsWith( start ) ).Select( x => x.Stem ).Order().FirstOrDefault(), outfit );
+			foreach ( var name in parts.SelectMany( x => x.Materials ).Select( x => x.Diffuse ).Distinct() )
+				if ( name is not null && pieces.Get( name, ".ytd" ) is { } file ) dictionaries.Add( file );
+		}
+		else
+		{
+			var drawables = asset.File.Take( r => DrawableReader.ReadDictionary( r, mount.Game, asset.Name, mount.Warn ) );
+			var byHash = drawables.GroupBy( x => x.Hash ).ToDictionary( x => x.Key, x => x.First().Model );
+			parts = PedParts7.Dress( x => byHash.GetValueOrDefault( RageHash.Of( x ) ), start => mount.TextureNames( asset.Textures ).Where( x => x.StartsWith( start, StringComparison.OrdinalIgnoreCase ) ).Order().FirstOrDefault(), outfit );
+			if ( parts.Count == 0 ) parts = [.. drawables.Select( x => x.Model )];
+		}
+		skeleton ??= parts.Select( x => x.Skeleton ).Where( x => x is not null ).MaxBy( x => x.Bones.Length );
+		if ( skeleton is null ) return null;
+		var names = parts.Select( x => x.Name ).ToArray();
+		Hang( asset, parts, mount );
+		if ( skeleton.Bones.Length > MostBones )
+		{
+			var worn = PedParts7.Worn( parts );
+			// Whatever they wear goes on, and hats go on their head
+			skeleton = skeleton.WornFirst( worn.Contains );
+		}
+		PedParts7.Fit( parts, skeleton );
+		if ( actor is { Props.Count: > 0 } && asset.Trinkets?.Invoke() is { Count: > 0 } trinkets )
+		{
+			var worn = PedParts7.Props( x => One( trinkets.Get( x, ".ydd" ), x ), actor.Props, skeleton );
+			foreach ( var name in worn.SelectMany( x => x.Materials ).Select( x => x.Diffuse ).Distinct() ) if ( name is not null && trinkets.Get( name, ".ytd" ) is { } file ) dictionaries.Add( file );
+			parts.AddRange( worn );
+		}
+		var ready = ModelFactory.Prepare( mount, path, parts, skeleton, dictionaries, Outline.None, forScene );
+		if ( ready is not null && asset.Face is not null ) ready.Expressions = mount.Try( asset.Face.Name, () => asset.Face.Take( r => Expressions7.Read( r, names ) ) );
+		return ready;
+
+		RageModel One( RageFile file, string name ) => file is null ? null : mount.Try( file.Name, () => file.Take( r => DrawableReader.ReadEach( r, mount.Game, name, mount.Warn ).Select( x => x.Model ).FirstOrDefault() ) );
+		RageModel Single( ModelAsset of ) => of.File.Extension switch
+		{
+			".yft" => of.File.Take( r => DrawableReader.ReadFragment( r, mount.Game, of.Name ) ),
+			".ydd" => of.File.Take( r => DrawableReader.ReadDictionary( r, mount.Game, of.Name, mount.Warn, new HashSet<uint> { RageHash.Of( of.Name ) } ) ).Select( x => x.Model ).FirstOrDefault(),
+			_ => of.File.Take( r => DrawableReader.ReadDrawable( r, mount.Game, of.Name ) )
+		};
+	}
+
+	/// <summary>Has the loose parts of their clothes follow the bones that the game would have them swing from.</summary>
+	static void Hang( ModelAsset asset, List<RageModel> parts, RageGameMount mount )
+	{
+		var whole = asset.Cloth;
+		foreach ( var part in parts.Where( Cloth7.Hangs ) )
+		{
+			// Those in a folder each have a file for it, and are called by its name and then a hash
+			var cut = part.Name.LastIndexOf( '_' );
+			if ( cut < 0 || !uint.TryParse( part.Name.AsSpan( cut + 1 ), System.Globalization.NumberStyles.HexNumber, null, out var hash ) ) continue;
+			var name = part.Name[..cut];
+			if ( (whole ?? asset.Wardrobe?.Invoke()?.Get( name, ".yld" )) is { } file ) mount.Try( file.Name, () => file.Take( r => Cloth7.Hang( part, r, hash ) ) );
+		}
+	}
+
+	/// <summary>Puts a magazine or the like on a gun. Each says where it's held by, if that isn't its middle.</summary>
+	static bool Attach( RageModel to, RageModel piece, string bone )
+	{
+		if ( to.Skeleton?.IndexOfName( bone ) is not (>= 0 and var place) ) return false;
+		var bind = piece.Skeleton?.BindPose();
+		var held = piece.Skeleton?.Bones.ToList().FindIndex( x => x.Name.StartsWith( "AAP", StringComparison.OrdinalIgnoreCase ) ) ?? -1;
+		var (by, turned) = held < 0 ? (RVec3.Zero, RQuat.Identity) : (bind[held].Position, bind[held].Rotation.Inverse());
+		var first = to.Materials.Length;
+		to.Materials = [.. to.Materials, .. piece.Materials];
+		foreach ( var (name, texture) in piece.Textures ) to.Textures.TryAdd( name, texture );
+		for ( var lod = 0; lod < to.Lods.Count && piece.Lods.Count > 0; lod++ )
+			foreach ( var mesh in piece.Lods[Math.Min( lod, piece.Lods.Count - 1 )] )
+			{
+				var (from, turn) = !mesh.Skinned && bind is not null && mesh.Bone < bind.Length ? bind[mesh.Bone] : (RVec3.Zero, RQuat.Identity);
+				var corners = mesh.Vertices.ToArray();
+				for ( var i = 0; i < corners.Length; i++ )
+				{
+					ref var v = ref corners[i];
+					v.Position = turned.Rotate( from + turn.Rotate( v.Position ) - by );
+					v.Normal = turned.Rotate( turn.Rotate( v.Normal ) );
+					v.Tangent = turned.Rotate( turn.Rotate( v.Tangent.Xyz ) ) is var t ? new( t.X, t.Y, t.Z, v.Tangent.W ) : default;
+				}
+				to.Lods[lod].Add( new RageMesh { Vertices = corners, Indices = mesh.Indices, Material = mesh.Material + first, Bone = place } );
+			}
+		return true;
+	}
+
 	static PreparedModel Read( RageGameMount mount, ModelAsset asset, string path, IReadOnlyDictionary<int, PedPiece> outfit, CutsceneActor actor )
 	{
+		if ( mount.Game == RageGame.GtaV ) return ReadFive( mount, asset, path, outfit, actor );
 		List<RageFile> dictionaries = [.. asset.Shared.Prepend( asset.Textures ).OfType<RageFile>()];
 		// Only cutscenes say what's worn
 		var forScene = outfit is not null;
-		var whole = asset.Skeleton is null ? null : mount.Try( asset.Skeleton.Name, () => DrawableReader.ReadFragment( asset.Skeleton.ReadResource(), mount.Game, asset.Name ) );
+		var whole = asset.Skeleton is null ? null : mount.Try( asset.Skeleton.Name, () => asset.Skeleton.Take( r => DrawableReader.ReadFragment( r, mount.Game, asset.Name ) ) );
 		var skeleton = whole?.Skeleton;
 		if ( asset.Pieces is not null ) return ModelFactory.Prepare( mount, path, Assemble( mount, asset, outfit, dictionaries ), skeleton, dictionaries, Outline.None, forScene );
 
-		var resource = asset.File.ReadResource();
+		using var resource = asset.File.OpenResource();
 		if ( asset.File.Extension is ".wft" )
 		{
 			var fragment = DrawableReader.ReadFragment( resource, mount.Game, asset.Name );
@@ -633,7 +844,7 @@ internal sealed class RageModelLoader( ModelAsset asset ) : ResourceLoader<RageG
 		skeleton ??= parts.Select( x => x.Skeleton ).FirstOrDefault( x => x is not null );
 		if ( asset.Props is not null && skeleton is not null )
 		{
-			var props = mount.Try( asset.Props.Name, () => DrawableReader.ReadDictionary( asset.Props.ReadResource(), mount.Game, asset.Props.Stem, mount.Warn ), [] ).GroupBy( x => x.Hash ).ToDictionary( x => x.Key, x => x.First().Model );
+			var props = mount.Try( asset.Props.Name, () => asset.Props.Take( r => DrawableReader.ReadDictionary( r, mount.Game, asset.Props.Stem, mount.Warn ) ), [] ).GroupBy( x => x.Hash ).ToDictionary( x => x.Key, x => x.First().Model );
 			parts.AddRange( PedParts.Props( x => props.GetValueOrDefault( RageHash.Of( x ) ), actor?.Props ?? PedParts.FirstHat, skeleton.IndexOfName( "Char_Head" ) ) );
 			if ( asset.PropTextures is not null ) dictionaries.Add( asset.PropTextures );
 		}
@@ -663,7 +874,7 @@ internal sealed class RageModelLoader( ModelAsset asset ) : ResourceLoader<RageG
 		foreach ( var (file, kind) in wearer.Extras )
 		{
 			if ( kind != "hat" || mount.FindExtra( file ) is not { } asset ) continue;
-			var hat = mount.Try( file, () => asset.File.Extension == ".wfd" ? DrawableReader.ReadFragmentDrawable( asset.File.ReadResource(), file ) : DrawableReader.ReadFragment( asset.File.ReadResource(), mount.Game, file ) );
+			var hat = mount.Try( file, () => asset.File.Extension == ".wfd" ? asset.File.Take( r => DrawableReader.ReadFragmentDrawable( r, file ) ) : asset.File.Take( r => DrawableReader.ReadFragment( r, mount.Game, file ) ) );
 			if ( hat is null || hat.Lods.Count == 0 ) continue;
 			foreach ( var mesh in hat.Lods.SelectMany( x => x ) ) (mesh.Skinned, mesh.Bone) = (false, head);
 			while ( hat.Lods.Count < lods ) hat.Lods.Add( hat.Lods[^1] );
@@ -685,7 +896,7 @@ internal sealed class RageModelLoader( ModelAsset asset ) : ResourceLoader<RageG
 	static List<RageModel> Assemble( RageGameMount mount, ModelAsset asset, IReadOnlyDictionary<int, PedPiece> outfit, List<RageFile> dictionaries )
 	{
 		var parts = PedParts.Dress(
-			x => asset.Pieces.Get( x, ".wdr" ) is { } file ? mount.Try( file.Name, () => DrawableReader.ReadDrawable( file.ReadResource(), mount.Game, x ) ) : null,
+			x => asset.Pieces.Get( x, ".wdr" ) is { } file ? mount.Try( file.Name, () => file.Take( r => DrawableReader.ReadDrawable( r, mount.Game, x ) ) ) : null,
 			start => asset.Pieces.All.FirstOrDefault( x => x.Extension == ".wtd" && x.Stem.StartsWith( start ) )?.Stem, outfit );
 		foreach ( var name in parts.SelectMany( x => x.Materials ).Select( x => x.Diffuse ).Distinct() )
 			if ( asset.Pieces.Get( name, ".wtd" ) is { } file ) dictionaries.Add( file );
@@ -697,10 +908,12 @@ internal sealed class RageModelLoader( ModelAsset asset ) : ResourceLoader<RageG
 /// A small copy of a vehicle or character for its picture in the menu and for placing it, as the menu shows hundreds. People
 /// stand as they do in their game.
 /// </summary>
-internal sealed class RagePreviewLoader( ModelAsset asset ) : ResourceLoader<RageGameMount>
+internal sealed class RagePreviewLoader( ModelAsset asset ) : LoaderRung2
 {
 	protected override object Load()
 	{
+		// It's a few dozen pixels on the screen, and reading hundreds of these in full takes gigabytes
+		using var small = new RageTexture.Limit( RageGameMount.ForPicture );
 		var made = Host.Try( asset.Name, () => Prepare()?.Build() );
 		Host.Forget( asset );
 		return made;
@@ -720,7 +933,7 @@ internal sealed class RagePreviewLoader( ModelAsset asset ) : ResourceLoader<Rag
 }
 
 /// <summary>A sound bank or streamed recording. Banks resolve their other sounds by index, as "name/3.vsnd".</summary>
-internal sealed class RageSoundLoader( RageFile file, int index = 0 ) : ResourceLoader<RageGameMount>
+internal sealed class RageSoundLoader( RageFile file, int index = 0 ) : LoaderRung2
 {
 	protected override object Load() => Host.Try( file.Name, () => Create( Read( file, index ), Path ) );
 
@@ -752,7 +965,7 @@ internal sealed class RageSoundLoader( RageFile file, int index = 0 ) : Resource
 		var called = model.Split( ':' )[0];
 		if ( (mount.Weapons.GetValueOrDefault( called ) ?? mount.Weapons.Values.FirstOrDefault( x => called.StartsWith( x.Type, StringComparison.OrdinalIgnoreCase ) )) is { Gun: true } spec )
 		{
-			var shot = await GameTask.RunInThreadAsync( () => mount.Sounds.Lists is var (script, things) ? Core.Weapons.WeaponVoice.Of( spec, things, script.Has ).Shot : 0 );
+			var shot = await GameTask.RunInThreadAsync( () => mount.Sounds.Lists is var (script, things) ? Core.Weapons.WeaponVoice.Of( spec, things, script ).Shot : 0 );
 			if ( shot != 0 && await mount.Sounds.Files( shot ) is { Length: > 0 } listed ) return listed;
 		}
 		var name = $"{mount.Ident}/guns/{model.Split( ':' )[0]}";
@@ -775,28 +988,59 @@ internal sealed class RageSoundLoader( RageFile file, int index = 0 ) : Resource
 		return [.. made.Select( ( x, i ) => Create( x, $"{name}/shot_{i}.vsnd" ) ).Where( x => x is not null )];
 	}
 
+	/// <summary>The same for one of GTA V's, which s&amp;box can unpack, but only all at once while everything waits. So it gets a few seconds at a time.</summary>
+	static async Task<SoundFile> Create( Mp3Recording recording, string path, float skip )
+	{
+		const int framesAtOnce = 160, runUp = 2;
+		var frames = recording.Channels.Select( x => Awc7.Frames( x ) ).ToArray();
+		// What's before where it starts isn't needed, but what's left out has to be the same for each
+		var start = (int)(skip * recording.Rate);
+		var (first, count) = (start / Awc7.FrameSamples, frames.Min( x => x.Count ));
+		if ( first >= count ) return null;
+		// A whole scene takes up a lot of room when it's unpacked, so each few seconds go right where they belong
+		var mix = new ChannelMix.Mixer( recording.Rate, recording.Volumes, (count - first) * Awc7.FrameSamples - start % Awc7.FrameSamples );
+		for ( var at = first; at < count; at += framesAtOnce )
+		{
+			var from = Math.Max( 0, at - runUp );
+			var last = Math.Min( count, at + framesAtOnce );
+			var parts = new short[recording.Channels.Count][];
+			for ( var c = 0; c < parts.Length; c++ )
+			{
+				var (channel, places) = (recording.Channels[c], frames[c]);
+				var part = SoundFile.FromMp3( $"{path}/{c}_{at}", channel.AsSpan( places[from], (last < places.Count ? places[last] : channel.Length) - places[from] ) );
+				if ( part is null || await part.GetSamplesAsync() is not { } decoded ) return null;
+				parts[c] = decoded;
+			}
+			var (early, to) = ((at - from) * Awc7.FrameSamples, (at - first) * Awc7.FrameSamples - start % Awc7.FrameSamples);
+			await GameTask.RunInThreadAsync( () => mix.Add( parts, early, to ) );
+		}
+		return Create( mix.Done(), path );
+	}
+
 	/// <summary>
 	/// Turns a cutscene's recording into a sound. RDR1's are decoded here, a channel at a time and then joined, as
 	/// s&amp;box takes one Opus stream and each channel is its own.
 	/// </summary>
 	/// <param name="skip">Seconds to leave off the start.</param>
 	/// <param name="find">Works that out from the voices and how many of them there are a second instead. On another thread.</param>
-	internal static async Task<SoundFile> Create( Recording recording, string path, float skip = 0, Func<short[], int, float> find = null )
+	/// <param name="rate">Samples a second. Speech loses nothing at the usual rate, but music does.</param>
+	internal static async Task<SoundFile> Create( Recording recording, string path, float skip = 0, Func<short[], int, float> find = null, int rate = 24000 )
 	{
+		if ( recording?.Mp3 is { } packed ) return await Create( packed, path, skip );
 		if ( recording?.Opus is not { } opus ) return Create( recording?.Pcm, path );
-		// Under half of what s&box allows in one sound, and speech loses nothing at this rate
-		const int rate = 24000, packetsAtOnce = 8000;
-		// The decoder needs a few packets before it sounds right
-		var first = find is null ? Math.Clamp( (int)(skip / RdrAudio.PacketSeconds) - 4, 0, opus.Packets.Min( x => x.Count ) - 1 ) : 0;
+		// s&box unpacks each lot in one go, so they're small enough not to be noticed. The decoder needs a few before it sounds right.
+		const int packetsAtOnce = 2000, runUp = 4;
+		var first = find is null ? Math.Clamp( (int)(skip / RdrAudio.PacketSeconds) - runUp, 0, opus.Packets.Min( x => x.Count ) - 1 ) : 0;
 		var channels = new List<short[]>();
 		for ( var c = 0; c < opus.Channels; c++ )
 		{
-			var samples = new List<short>();
+			var samples = new List<short>( (int)((opus.Packets[c].Count - first + 1) * RdrAudio.PacketSeconds * rate) );
 			for ( var at = first; at < opus.Packets[c].Count; at += packetsAtOnce )
 			{
-				var part = SoundFile.FromOpusPackets( $"{path}/{c}_{at}", 1, [.. opus.Packets[c].Skip( at ).Take( packetsAtOnce )], rate );
+				var early = at > first ? runUp : 0;
+				var part = SoundFile.FromOpusPackets( $"{path}/{c}_{at}", 1, [.. opus.Packets[c].Skip( at - early ).Take( packetsAtOnce + early )], rate );
 				if ( part is null || await part.GetSamplesAsync() is not { } decoded ) return null;
-				samples.AddRange( decoded );
+				samples.AddRange( decoded.AsSpan( Math.Min( decoded.Length, (int)MathF.Round( early * RdrAudio.PacketSeconds * rate ) ) ) );
 			}
 			channels.Add( [.. samples] );
 		}

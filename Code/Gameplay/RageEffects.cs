@@ -38,7 +38,7 @@ public sealed class RageEffects : Component
 		foreach ( var name in new[] { spec is null ? "smoke" : Muzzle( spec ), "blood_shot", "blood_headshot", "exp_grenade", "fire", "impact", "smoke" } ) Particles.Read( source, EffectLooks.For( name ) );
 	}
 
-	static string Muzzle( WeaponSpec spec ) => spec.Kind is WeaponKind.Pistol or WeaponKind.Smg ? "muzzle_pistol" : spec.Kind == WeaponKind.Shotgun ? "muzzle_shotgun" : "muzzle_rifle";
+	static string Muzzle( WeaponSpec spec ) => $"{(spec.Game == RageGame.Rdr1 ? "muzzle_" : EffectLooks.Modern)}{(spec.Kind is WeaponKind.Pistol or WeaponKind.Smg ? "pistol" : spec.Kind == WeaponKind.Shotgun ? "shotgun" : "rifle")}";
 
 	protected override void OnUpdate() => particles?.Update();
 
@@ -73,7 +73,7 @@ public sealed class RageEffects : Component
 
 /// <summary>A patch of ground that's on fire for a while, as a bottle of petrol leaves behind.</summary>
 [Hide]
-public sealed class RageFire : Component
+public sealed class RageFire : Rung6
 {
 	const float Lasts = 11, Metres = 2.3f;
 
@@ -126,7 +126,7 @@ public sealed class RageFire : Component
 
 /// <summary>Something that's been thrown or launched: a grenade, a bottle, a knife or a rocket.</summary>
 [Hide]
-public sealed class RageMissile : Component
+public sealed class RageMissile : Rung4
 {
 	const float Gravity = 386;
 

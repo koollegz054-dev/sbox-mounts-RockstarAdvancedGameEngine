@@ -37,6 +37,8 @@ internal sealed record EffectLook( float Lasts, params EffectLayer[] Layers )
 internal static class EffectLooks
 {
 	const float Forever = float.PositiveInfinity;
+	/// <summary>What the flash of a gun from this century or the one before is called.</summary>
+	public const string Modern = "muzzle_modern_";
 	static readonly RVec3 Blood = new( 0.27f, 0.01f, 0.01f ), Orange = new( 1, 0.62f, 0.28f ), Earth = new( 0.56f, 0.46f, 0.34f ), Grey = new( 0.72f, 0.7f, 0.67f ), Water = new( 0.8f, 0.86f, 0.9f ), Snow = new( 0.86f, 0.9f, 0.96f );
 
 	static EffectLayer Mist( float amount ) => new( "blood_mist_01", 1, [0], 6 * amount, (0.35f, 0.8f), (0.16f, 0.62f * amount), (0.3f, 1.3f), 0.35f, 0.15f, 3, Blood, 0.8f );
@@ -57,6 +59,13 @@ internal static class EffectLooks
 		(["blood", "gore"], Bleeding),
 		(["snow"], name => name.Contains( "whisp" ) ? new( Forever, Smoke( 5, 1.5f, 0.13f, Snow ) with { Life = (1.4f, 3), Speed = (0.4f, 1.6f), Falls = 0.004f } )
 			: new( 1.6f, Dust( 16, 1.3f ) with { Colour = Snow, Falls = 0.25f, Life = (0.9f, 2.2f), Opacity = 0.5f } )),
+		// What's loaded with black powder goes off in a cloud of its own. Anything newer only flickers.
+		([Modern], name =>
+		{
+			var big = name.Contains( "pistol" ) ? 1 : 1.35f;
+			return new( 0, Blast( 3, 0.07f * big ) with { Life = (0.025f, 0.045f), Speed = (1, 6) }, Flame( 2 * big, 0.05f * big, 5 ) with { Life = (0.025f, 0.05f), Spread = 0.1f }, Flare( 0.2f * big ) with { Life = (0.025f, 0.04f) },
+				Plumes( 1.4f * big, 0.26f * big, 0.1f ) with { Life = (0.35f, 0.8f), Speed = (0.4f, 1.8f) }, Sparks( 1.5f * big ) with { Spread = 0.2f } ) { Flash = 3 * big };
+		}),
 		(["muzzle", "gunshot"], name =>
 		{
 			var big = new[] { "shotgun", "rifle", "cannon", "gatling", "blunderbuss" }.Any( name.Contains ) ? 1.6f : 1;

@@ -129,6 +129,10 @@ internal sealed class Ragdoll
 	/// <returns>Where to show them.</returns>
 	public Transform Pose()
 	{
+		// Somebody squeezed in between two solid things can be shot out of there. Nothing in either game throws anybody any faster than this.
+		const float fastest = 1500;
+		foreach ( var body in bodies )
+			if ( body.IsValid() && body.Velocity.Length > fastest ) body.Velocity = body.Velocity.Normal * fastest;
 		var root = new Transform( Hips - Vector3.Up * raised, Rotation.Identity );
 		for ( var i = 0; i < bodies.Length; i++ ) if ( bodies[i].IsValid() ) parts[i] = root.ToLocal( bodies[i].WorldTransform );
 		rig.Limp( held, parts );

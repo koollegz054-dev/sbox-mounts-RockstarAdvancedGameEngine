@@ -75,11 +75,12 @@ internal sealed class ArmSet
 
 	/// <param name="read">Gives the animations of a file whose names pass, or null if there's no such file.</param>
 	/// <param name="spec">The weapon, or null for bare hands.</param>
-	public static ArmSet Build( RageGame game, RageAxes axes, RageSkeleton skeleton, WeaponSpec spec, Func<string, Func<string, bool>, List<RageClip>> read )
+	/// <param name="sets">Gives the files with the animations of one of GTA V's sets, best first.</param>
+	public static ArmSet Build( RageGame game, RageAxes axes, RageSkeleton skeleton, WeaponSpec spec, Func<string, Func<string, bool>, List<RageClip>> read, Func<string, List<string>> sets = null )
 	{
 		var made = new ArmSet();
 		// Nobody in Red Dead Redemption has held one of these before, so they do what they'd do with the nearest thing they know
-		if ( game == RageGame.Rdr1 && spec is { Game: RageGame.GtaIv } )
+		if ( game == RageGame.Rdr1 && spec is { Game: not RageGame.Rdr1 } )
 			spec = spec with
 			{
 				Parts = null,
@@ -89,7 +90,9 @@ internal sealed class ArmSet
 					WeaponKind.Grenade or WeaponKind.Fire => "dyn", _ => "knf_base"
 				}
 			};
-		if ( game == RageGame.GtaIv ) made.Gta( spec, read ); else made.Rdr( spec, read, new Reach( skeleton, axes ) );
+		if ( game == RageGame.GtaV ) made.Five( spec, read, sets );
+		else if ( game == RageGame.GtaIv ) made.Gta( spec, read );
+		else made.Rdr( spec, read, new Reach( skeleton, axes ) );
 		return made;
 	}
 
@@ -185,6 +188,83 @@ internal sealed class ArmSet
 	static Stroke Blow( RageClip clip ) => Stroke.Of( clip ) is not { } made ? null : made with { Moment = Stroke.When( clip, CueFlags.Hit ) ?? made.Duration * 0.4f };
 	static Stroke Thrown( RageClip clip ) => Stroke.Of( clip ) is not { } made ? null : made with { Moment = clip.Cues().Where( x => (x.Flags & CueFlags.Thrown) == CueFlags.Thrown ).Select( x => (float?)x.Time ).FirstOrDefault() ?? made.Duration * 0.5f };
 	static Stroke Swap( RageClip clip ) => Stroke.Of( clip ) is not { } made ? null : made with { Shown = Stroke.When( clip, CueFlags.Shown | CueFlags.Hidden ) ?? made.Duration * 0.4f };
+
+	// ---- GTA V, which has an animation for everything, and marks what happens in each
+
+	/// <summary>The set of the best known gun of a kind, for the other games' and any that doesn't say.</summary>
+	static string Usual( WeaponSpec spec ) => spec.Kind switch
+	{
+		WeaponKind.Pistol => "weapons@pistol@pistol", WeaponKind.Smg => "weapons@rifle@lo@smg", WeaponKind.Shotgun => spec.Interval < 0.6f ? "weapons@rifle@lo@shotgun_assault" : "weapons@rifle@lo@pump",
+		WeaponKind.Sniper => "weapons@rifle@hi@sniper_rifle", WeaponKind.Launcher => spec.Speed > 40 ? "weapons@heavy@rpg" : "weapons@heavy@grenade_launcher", WeaponKind.Rifle when spec.Endless => "weapons@heavy@minigun",
+		WeaponKind.Rifle => "weapons@rifle@lo@carbine", WeaponKind.Knife or WeaponKind.Club => null, _ => "weapons@projectile@"
+	};
+
+	/// <summary>The file with how they walk about with a weapon, or null if there's none.</summary>
+	/// <param name="files">Gives the files with a set's animations, best first.</param>
+	internal static string Carried( WeaponSpec spec, Func<string, List<string>> files, Func<string, List<RageClip>> read ) =>
+		(spec.Game == RageGame.GtaV ? new[] { spec.Carrying, spec.Group, Usual( spec ) } : [Usual( spec )]).SelectMany( files ).Distinct().FirstOrDefault( x => read( x )?.Any( c => c.Name == "idle" ) == true );
+
+	void Five( WeaponSpec spec, Func<string, Func<string, bool>, List<RageClip>> read, Func<string, List<string>> sets )
+	{
+		if ( spec is null )
+		{
+			var fists = read( "melee@unarmed@streamed_core", x => x is "short_0_punch" or "heavy_punch_a" or "heavy_punch_b" or "heavy_punch_c" ) ?? [];
+			Strikes = [.. new[] { "short_0_punch", "heavy_punch_a", "heavy_punch_c", "heavy_punch_b" }.Select( x => Quick( Named( fists, x ) ) ).OfType<Stroke>()];
+			return;
+		}
+		static bool Useful( string x ) => x is "idle_2_aim_fwd_med" or "aim_med_loop" or "aim_med_static" or "fire_med" or "reload_aim" or "w_reload_aim" or "w_fire" or "grip_idle" or "grip" or "idle" or "aim_m" or "throw_m_fb_stand" or "drop_underhand" or "holster" or "unholster" or "unholster_2h"
+			or "knife_short_range_0" or "knife_long_range_0" or "short_0_attack" or "long_0_attack" or "pistol_aim_whip" or "rifle_aim_whip" or "holster_2_aim";
+		if ( spec.Melee )
+		{
+			var small = spec.Type?.Contains( "HAMMER" ) == true || spec.Type?.Contains( "CROWBAR" ) == true || spec.Type?.Contains( "NIGHTSTICK" ) == true;
+			var clips = (read( spec.Kind == WeaponKind.Knife ? "melee@knife@streamed_core" : small ? "melee@small_wpn@streamed_core" : "melee@large_wpn@streamed_core", Useful ) ?? []).ToList();
+			clips.AddRange( read( "melee@large_wpn@streamed_core", Useful ) ?? [] );
+			Strikes = [.. (spec.Kind == WeaponKind.Knife ? new[] { "knife_short_range_0", "knife_long_range_0" } : ["short_0_attack", "long_0_attack"]).Select( x => Quick( Named( clips, x ) ) ).OfType<Stroke>()];
+			var sheath = read( "melee@holster", Useful );
+			(Draw, Holster) = (Swap( Named( sheath, small || spec.Kind == WeaponKind.Knife ? "unholster" : "unholster_2h" ) ), Swap( Named( sheath, "holster" ) ));
+			Grip = Stroke.Of( Named( read( small || spec.Kind == WeaponKind.Knife ? "weapons@melee_1h" : "weapons@melee_2h", Useful ), "grip_idle" ), 0, 0.04f );
+			return;
+		}
+		if ( spec.Thrown )
+		{
+			var clips = (spec.Kind == WeaponKind.Fire ? read( "weapons@projectile@molotov", Useful ) ?? [] : []).Concat( read( "weapons@projectile@", Useful ) ?? [] ).ToList();
+			Hold = Stroke.Of( Named( clips, "aim_m" ) );
+			(Throw, Toss) = (Quick( Thrown( Named( clips, "throw_m_fb_stand" ) ) ), Quick( Thrown( Named( clips, "drop_underhand" ) ) ));
+			Toss ??= Throw;
+			var pocket = read( "weapons@holster_1h", Useful );
+			(Draw, Holster) = (Swap( Named( pocket, "unholster" ) ), Swap( Named( pocket, "holster" ) ));
+			Grip = Stroke.Of( Named( clips, "grip_idle" ), 0, 0.04f );
+			return;
+		}
+
+		// How it's reloaded is in a set of its own, which also has them leaning over to walk sideways. That's not for anything else.
+		var own = spec.Game == RageGame.GtaV;
+		List<List<RageClip>> In( params string[] of ) => [.. of.SelectMany( sets ).Distinct().Select( x => read( x, Useful ) ?? [] )];
+		var usual = Usual( spec );
+		var (files, loading) = (In( own ? spec.Group : null, usual ), In( own ? spec.Loading is { Length: > 0 } loads ? loads : $"{spec.Group}_str" : null, $"{usual}_str" ));
+		static RageClip Look( List<List<RageClip>> files, string name ) => files.Select( x => Named( x, name ) ).FirstOrDefault( x => x is not null );
+		RageClip Find( string name ) => Look( files, name );
+		Raise = Stroke.Of( Find( "idle_2_aim_fwd_med" ) );
+		Hold = Stroke.Of( Find( "aim_med_loop" ) ?? Find( "aim_med_static" ) );
+		if ( Find( "fire_med" ) is { } fire )
+		{
+			// It goes on firing for a while, and this only wants one
+			var again = Stroke.When( fire, CueFlags.Shot, 0.04f );
+			Fire = Stroke.Of( fire, 0, again ?? float.MaxValue, Find( "w_fire" ) );
+		}
+		if ( (Look( loading, "reload_aim" ) ?? Find( "reload_aim" )) is { } reload )
+		{
+			Load = Stroke.Of( reload, parts: Look( loading, "w_reload_aim" ) ?? Find( "w_reload_aim" ) );
+			Load = Load with { Moment = Stroke.When( reload, CueFlags.LoopStart ) ?? Load.Duration * 0.6f };
+		}
+		(Draw, Holster) = (Swap( Find( "unholster" ) ), Swap( Find( "holster" ) ));
+		if ( Quick( Named( read( spec.Carry == Carry.Pistol ? "melee@pistol@streamed_core" : "melee@rifle@streamed_core", Useful ), spec.Carry == Carry.Pistol ? "pistol_aim_whip" : "rifle_aim_whip" ) ) is { } whip ) Strikes = [whip];
+		Grip = Stroke.Of( Find( "grip_idle" ) ?? Find( "grip" ) ?? Find( "idle" ), 0, 0.04f );
+	}
+
+	/// <summary>A blow, or a throw, without the long while they take to stand easy again after it.</summary>
+	static Stroke Quick( RageClip clip ) => Quick( Blow( clip ) );
+	static Stroke Quick( Stroke made ) => made is null ? null : made with { To = Math.Min( made.To, made.From + made.Moment + 0.55f ) };
 
 	// ---- RDR1, where every moment is an animation of its own
 

@@ -48,6 +48,9 @@ public sealed class RageAnimal : RageBody, Component.IPressable, Component.IDama
 	bool sprint;
 	Transform shown;
 
+	internal bool Dead => dead;
+	/// <summary>Has it stay where its rider leaves it, whatever goes on around it.</summary>
+	internal bool Stays { get; set; }
 	internal bool Ridden => aboard.IsValid() || Rider.IsValid();
 	internal bool Rideable => Saddle.IsValid();
 	internal float Speed => Motion?.Speed ?? 0;
@@ -157,7 +160,7 @@ public sealed class RageAnimal : RageBody, Component.IPressable, Component.IDama
 
 	bool IPressable.Press( IPressable.Event e )
 	{
-		if ( Rider.IsValid() ) Unseat( thrown: true );
+		if ( Rider.IsValid() ) { RageLaw.Tell( Deed.StealHorse, WorldPosition, this ); Unseat( thrown: true ); }
 		Told = null;
 		Upset?.Invoke( this );
 		return Saddle.Press( e );
@@ -204,7 +207,7 @@ public sealed class RageAnimal : RageBody, Component.IPressable, Component.IDama
 
 	internal void Scare( Vector3 from )
 	{
-		if ( dead || aboard.IsValid() ) return;
+		if ( dead || Stays || aboard.IsValid() ) return;
 		if ( fled <= 0 ) { Upset?.Invoke( this ); voice?.Frightened( Head ); }
 		(scare, fled) = (from, 6 + Game.Random.Float( 0, 5 ));
 	}
@@ -213,6 +216,8 @@ public sealed class RageAnimal : RageBody, Component.IPressable, Component.IDama
 	{
 		if ( dead || IsProxy ) return;
 		Health -= damage.Damage;
+		if ( Health <= 0 && Foe.IsPlayer( damage.Attacker ) ) LeadVoice.Current?.Hunted( Saddle.IsValid() );
+		if ( Foe.IsPlayer( damage.Attacker ) ) RageLaw.Tell( Health <= 0 ? Deed.KillAnimal : Deed.HurtAnimal, WorldPosition, this );
 		cries?.Say( Health <= 0 ? Core.Audio.Topic.Death : damage.Damage > 25 ? Core.Audio.Topic.Agony : Core.Audio.Topic.Pain, Head, 1, 3500 );
 		if ( Health > 0 ) { Scare( damage.Attacker.IsValid() ? damage.Attacker.WorldPosition : damage.Origin ); return; }
 		Die();
@@ -275,7 +280,7 @@ public sealed class RageAnimal : RageBody, Component.IPressable, Component.IDama
 
 	bool Floor( Vector3 at, out float height )
 	{
-		var tr = Scene.Trace.Ray( at + Vector3.Up * 34, at - Vector3.Up * (placed ? 30 : 120) ).Radius( 2 ).IgnoreGameObjectHierarchy( GameObject ).WithoutTags( "player", "trigger", "ragefolk", "vehicle" ).Run();
+		var tr = Scene.Trace.Ray( at + Vector3.Up * 34, at - Vector3.Up * (placed ? 30 : 120) ).Radius( 2 ).IgnoreGameObjectHierarchy( GameObject ).WithoutTags( "player", "trigger", "ragefolk", "vehicle", WorldDoors.Tag ).Run();
 		height = tr.Hit ? tr.HitPosition.z : at.z;
 		if ( tr.Hit ) underfoot = tr.Surface?.ResourceName;
 		return tr.Hit && !tr.StartedSolid && !(jumping && up > 0);
@@ -366,7 +371,7 @@ public sealed class RageAnimal : RageBody, Component.IPressable, Component.IDama
 			return;
 		}
 		if ( Told is { } told ) { (heading, wanted) = told; return; }
-		if ( Rider.IsValid() ) { wanted = 0; return; }
+		if ( Rider.IsValid() || Stays ) { wanted = 0; return; }
 		waits -= Time.Delta;
 		if ( waits > 0 )
 		{
@@ -387,7 +392,7 @@ public sealed class RageAnimal : RageBody, Component.IPressable, Component.IDama
 		foreach ( var off in new[] { 0f, 25, -25, 55, -55, 90, -90, 180 } )
 		{
 			var ahead = Rotation.FromYaw( yaw + off ).Forward;
-			var tr = Scene.Trace.Ray( from, from + ahead * reach ).Radius( 12 ).IgnoreGameObjectHierarchy( GameObject ).WithoutTags( "trigger" ).Run();
+			var tr = Scene.Trace.Ray( from, from + ahead * reach ).Radius( 12 ).IgnoreGameObjectHierarchy( GameObject ).WithoutTags( "trigger", WorldDoors.Tag ).Run();
 			if ( !tr.Hit ) return yaw + off;
 			if ( tr.Distance > furthest ) (best, furthest) = (yaw + off, tr.Distance);
 		}

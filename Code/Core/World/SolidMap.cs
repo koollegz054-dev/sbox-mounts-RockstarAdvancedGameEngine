@@ -110,16 +110,20 @@ internal sealed class SolidMap( WorldMap map, Func<(int X, int Y), IEnumerable<S
 		return result;
 	}
 
+	// What splitting needs, which is the same every time. Only one square is put together at a time
+	(float A, float B)[] middles = [];
+	int[] all = [];
+	readonly Dictionary<RVec3, int> number = [];
+
 	/// <summary>Halves a shape along its longer side until every part is small enough.</summary>
 	List<RageSolid> Split( RageSolid solid )
 	{
 		var result = new List<RageSolid>();
 		if ( solid.Count == 0 ) return result;
-		var middles = new (float A, float B)[solid.Count];
+		if ( middles.Length < solid.Count ) (middles, all) = (new (float, float)[solid.Count + solid.Count / 2], new int[solid.Count + solid.Count / 2]);
 		for ( var i = 0; i < solid.Count; i++ ) middles[i] = map.Flat( (solid.Corners[solid.Triangles[i * 3]] + solid.Corners[solid.Triangles[i * 3 + 1]] + solid.Corners[solid.Triangles[i * 3 + 2]]) * (1 / 3f) );
-		var all = new int[solid.Count];
-		for ( var i = 0; i < all.Length; i++ ) all[i] = i;
-		Halve( 0, all.Length );
+		for ( var i = 0; i < solid.Count; i++ ) all[i] = i;
+		Halve( 0, solid.Count );
 		return result;
 
 		void Halve( int from, int to )
@@ -141,7 +145,7 @@ internal sealed class SolidMap( WorldMap map, Func<(int X, int Y), IEnumerable<S
 		RageSolid Take( int from, int to )
 		{
 			var part = new RageSolid();
-			var number = new Dictionary<RVec3, int>();
+			number.Clear();
 			int Number( int corner )
 			{
 				var at = solid.Corners[corner];

@@ -16,25 +16,29 @@ internal sealed partial class RageArms
 		var size = Screen.Size;
 		var (centre, scale) = (size / 2, size.y / 1080);
 		var spec = held?.Spec;
-		if ( focused ) Block( painter, new Rect( 0, 0, size.x, size.y ), new Color( 0.62f, 0.3f, 0.1f, 0.16f ) );
+		// On the games' own maps the whole picture changes, and elsewhere this has to do
+		if ( focused && WorldAir.Current is null ) Block( painter, new Rect( 0, 0, size.x, size.y ), new Color( 0.62f, 0.3f, 0.1f, 0.2f ) );
+		if ( focused ) eye.Draw( painter, camera, scale );
 		if ( Scoped ) Scope( painter, size, scale );
 		else if ( Pointing && spec is { Melee: false } ) Reticle( painter, spec, centre, scale );
 		if ( hitMark > 0 )
 			foreach ( var way in Corners ) Line( painter, centre + way * 8 * scale, centre + way * 14 * scale, 2 * scale, Color.White.WithAlpha( Math.Min( 1, hitMark * 6 ) ) );
 
-		var right = new Vector2( size.x - 60 * scale, size.y - 74 * scale );
-		if ( spec is { Melee: false } && (play.InHand || spec.Thrown) )
-			Say( painter, spec.Thrown ? $"{play.Loaded + play.Spare}" : $"{play.Loaded} / {play.Spare}", 34 * scale, right, play.Loaded > 0 ? Color.White : new Color( 0.95f, 0.3f, 0.25f ) );
-		if ( named > 0 || swapping )
+		if ( body.Game != RageGame.Rdr1 )
 		{
-			var name = swapping ? wanted is null ? "Unarmed" : wanted.Spec?.Title ?? wanted.Name : spec?.Title ?? "Unarmed";
-			Say( painter, swapping && wanted is { Kit: null } ? $"{name}, loading" : name, 22 * scale, right - new Vector2( 0, 40 * scale ), Color.White );
+			if ( Five ) Upper( painter, size ); else Corner( painter, size, scale );
+			if ( dialing ) Ring( painter, size );
+			return;
 		}
-		if ( body.Game != RageGame.Rdr1 || !focused && focus > 0.99f ) return;
+		Counter( painter, size, scale );
+		if ( dialing ) { Wheel( painter, size ); return; }
+		if ( !focused && eye.Left > 0.99f ) return;
+		// Until they've found out
+		if ( focused && !DeadEye.Known ) Say( painter, $"{Input.GetButtonOrigin( "use" ).ToUpperInvariant()} puts a mark on whoever you point at. Fire to shoot them all", 18 * scale, new Vector2( centre.x + 262 * scale, size.y - 66 * scale ), Color.White.WithAlpha( 0.9f ) );
 		// How much more of Dead Eye there is
 		var bar = new Rect( centre.x - 90 * scale, size.y - 46 * scale, 180 * scale, 7 * scale );
 		Block( painter, bar, Color.Black.WithAlpha( 0.5f ) );
-		Block( painter, new Rect( bar.Left, bar.Top, bar.Width * focus, bar.Height ), new Color( 0.85f, 0.16f, 0.1f ) );
+		Block( painter, new Rect( bar.Left, bar.Top, bar.Width * eye.Left, bar.Height ), new Color( 0.85f, 0.16f, 0.1f ) );
 	}
 
 	void Reticle( Painter painter, WeaponSpec spec, Vector2 centre, float scale )

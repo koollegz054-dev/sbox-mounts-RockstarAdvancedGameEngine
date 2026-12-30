@@ -36,6 +36,13 @@ internal sealed class RageChannel
 
 	public int Components => Kind switch { ChannelKind.StaticVector => 3, ChannelKind.StaticQuaternion or ChannelKind.SmallestThree => 4, _ => 1 };
 
+	/// <summary>One whose numbers are there already, as many as there are frames unless they never change.</summary>
+	public static RageChannel Of( ChannelKind kind, float[] values ) => new() { Kind = kind, values = values };
+
+	/// <summary>A rotation from three of its numbers. The other is worked out from those.</summary>
+	/// <param name="missing">Which one that is.</param>
+	public static RageChannel Rest( RageChannel a, RageChannel b, RageChannel c, int missing ) => new() { Kind = ChannelKind.SmallestThree, quaternion = [a.values, b.values, c.values], missing = missing };
+
 	public static RageChannel Read( RageResource r, uint p )
 	{
 		var channel = new RageChannel { Kind = (ChannelKind)r.U8( p + 5, "channel type" ) };
@@ -146,17 +153,74 @@ internal sealed class RageClip
 	public int Frames;
 	public float Duration;
 	public bool Looped;
+	/// <summary>
+	/// Set for GTA V's, which begin turned any way at all and a metre off the ground, where the middle of whoever is in it
+	/// is. Neither is meant to show.
+	/// </summary>
+	public bool Loose;
 	/// <summary>Other names this goes by. RDR1's clips point to animations that can be called something else.</summary>
 	public List<(uint Hash, string Name)> Aliases = [];
 	/// <summary>What RDR1 lists with it.</summary>
 	List<Cue> listed = [];
 	int framesPerBlock = 1;
 	Dictionary<(byte Track, ushort Bone), RageChannel[]>[] blocks = [];
+	/// <summary>
+	/// For a clip of GTA V's that plays several animations at once, the others. Each moves what the ones before it don't, has
+	/// frames of its own, and runs as fast as it takes to end together with this one.
+	/// </summary>
+	RageClip[] others = [];
+
+	public RageClip() { }
+
+	/// <summary>One of GTA V's.</summary>
+	/// <param name="blocks">What each stretch of it has, by track and bone.</param>
+	/// <param name="perBlock">Frames in each of them.</param>
+	public RageClip( Dictionary<(byte Track, ushort Bone), RageChannel[]>[] blocks, int perBlock ) => (this.blocks, framesPerBlock) = (blocks, perBlock);
+
+	/// <summary>All or part of this under another name.</summary>
+	public RageClip Named( string name, uint hash, float start, float end )
+	{
+		var made = Part( name, hash, start, end );
+		made.Loose = Loose;
+		return made;
+	}
+
+	RageClip Part( string name, uint hash, float start, float end )
+	{
+		var whole = !float.IsFinite( start ) || !float.IsFinite( end ) || start <= 0.001f && end >= Duration - 0.001f || end <= start;
+		return whole ? new RageClip { Name = name, Hash = hash, Looped = Looped, first = first, Frames = Frames, Duration = Duration, framesPerBlock = framesPerBlock, blocks = blocks, others = others } : Cut( name, hash, Math.Max( 0, start ), Math.Min( end, Duration ) );
+	}
+
+	/// <summary>Several that play at once, as one. The one with the most frames goes first.</summary>
+	/// <param name="length">Seconds all of it takes.</param>
+	public static RageClip Together( List<RageClip> parts, float length )
+	{
+		var main = parts.MaxBy( x => x.FrameRate );
+		main.others = [.. parts.Where( x => x != main )];
+		// How fast each goes only makes up for the frames it's stored with
+		if ( length > 0 ) main.Duration = length;
+		return main;
+	}
 
 	public float FrameRate => Duration > 0 && Frames > 1 ? (Frames - 1) / Duration : 30f;
-	public IEnumerable<(byte Track, ushort Bone)> Tracks => blocks.SelectMany( x => x.Keys ).Distinct();
-	public bool Has( byte track, ushort bone = 0 ) => blocks.Length > 0 && blocks[0].ContainsKey( (track, bone) );
-	public bool HasTrack( byte track ) => blocks.Length > 0 && blocks[0].Keys.Any( x => x.Track == track );
+	public IEnumerable<(byte Track, ushort Bone)> Tracks => blocks.SelectMany( x => x.Keys ).Concat( others.SelectMany( x => x.Tracks ) ).Distinct();
+	/// <remarks>Asked for every bone of everybody in every frame, so nothing may be made for it, which a lambda would.</remarks>
+	public bool Has( byte track, ushort bone = 0 )
+	{
+		if ( blocks.Length > 0 && blocks[0].ContainsKey( (track, bone) ) ) return true;
+		foreach ( var other in others )
+			if ( other.Has( track, bone ) ) return true;
+		return false;
+	}
+	public bool HasTrack( byte track )
+	{
+		if ( blocks.Length > 0 )
+			foreach ( var key in blocks[0].Keys )
+				if ( key.Track == track ) return true;
+		foreach ( var other in others )
+			if ( other.HasTrack( track ) ) return true;
+		return false;
+	}
 
 	/// <summary>
 	/// Finds what a cutscene calls an animation. RDR1 names people with the node they hang from, as
@@ -197,6 +261,7 @@ internal sealed class RageClip
 	/// <summary>How long the longest animation runs, without decoding any.</summary>
 	public static float ReadLength( RageResource r, RageGame game )
 	{
+		if ( game == RageGame.GtaV ) return Clip7Reader.ReadLength( r );
 		var longest = 0f;
 		foreach ( var (_, pointer) in Pointers( r, game ) )
 			if ( pointer != 0 && r.F32( pointer + 12, "duration" ) is var length && float.IsFinite( length ) ) longest = Math.Max( longest, length );
@@ -207,6 +272,7 @@ internal sealed class RageClip
 	/// <param name="wanted">Which to read, by name. The rest are skipped, as decoding hundreds takes a while.</param>
 	public static List<RageClip> ReadDictionary( RageResource r, RageGame game, Action<string> report = null, Func<string, bool> wanted = null )
 	{
+		if ( game == RageGame.GtaV ) return Clip7Reader.ReadDictionary( r, report, wanted );
 		var result = new List<RageClip>();
 		var byPointer = new Dictionary<uint, RageClip>();
 		RageClip Get( uint pointer, uint hash )
@@ -281,7 +347,7 @@ internal sealed class RageClip
 	/// How far off the ground it was made, in inches. Some of RDR1's were, by a couple of metres either way, and that isn't
 	/// meant to show. A crouch or a step up is less.
 	/// </summary>
-	public float Above( RageAxes axes ) => above ??= axes.Position( Position( TrackId.MoverPosition, 0, 0 ) ?? default ).Z is var height && MathF.Abs( height ) > 40 ? height : 0;
+	public float Above( RageAxes axes ) => Loose ? RageAxes.InchesPerMetre : above ??= axes.Position( Position( TrackId.MoverPosition, 0, 0 ) ?? default ).Z is var height && MathF.Abs( height ) > 40 ? height : 0;
 	float? above;
 
 	/// <summary>
@@ -291,11 +357,14 @@ internal sealed class RageClip
 	public float Facing( RageAxes axes )
 	{
 		if ( facing is { } known ) return known;
-		var q = axes == RageAxes.ZUp ? RQuat.Identity : axes.Rotation( Rotation( TrackId.MoverRotation, 0, 0 ) ?? RQuat.Identity );
+		var q = axes == RageAxes.ZUp && !Loose ? RQuat.Identity : axes.Rotation( Rotation( TrackId.MoverRotation, 0, 0 ) ?? RQuat.Identity );
 		facing = known = MathF.Atan2( 2 * (q.W * q.Z + q.X * q.Y), 1 - 2 * (q.Y * q.Y + q.Z * q.Z) ) * 180 / MathF.PI;
 		return known;
 	}
 	float? facing;
+
+	/// <summary>Notes what happens in it, in order.</summary>
+	public RageClip Saying( List<Cue> cues ) { listed = cues; return this; }
 
 	/// <summary>Everything that happens in it, in order.</summary>
 	public List<Cue> Cues()
@@ -318,7 +387,7 @@ internal sealed class RageClip
 	{
 		var rate = FrameRate;
 		var from = (int)MathF.Round( start * rate );
-		return new RageClip { Name = name, Hash = hash, Looped = Looped, first = first + from, Frames = Math.Clamp( (int)MathF.Round( end * rate ) - from + 1, 1, Math.Max( 1, Frames - from ) ), Duration = end - start, framesPerBlock = framesPerBlock, blocks = blocks };
+		return new RageClip { Name = name, Hash = hash, Looped = Looped, first = first + from, Frames = Math.Clamp( (int)MathF.Round( end * rate ) - from + 1, 1, Math.Max( 1, Frames - from ) ), Duration = end - start, framesPerBlock = framesPerBlock, blocks = blocks, others = [.. others.Select( x => x.Cut( name, hash, start, end ) )] };
 	}
 	/// <summary>How many frames of its data come before it.</summary>
 	int first;
@@ -410,7 +479,10 @@ internal sealed class RageClip
 		if ( blocks.Length == 0 ) return null;
 		frame += first;
 		var block = Math.Min( frame / framesPerBlock, blocks.Length - 1 );
-		if ( !blocks[block].TryGetValue( (track, bone), out var channels ) ) return null;
+		if ( !blocks[block].TryGetValue( (track, bone), out var channels ) )
+		{
+			return null;
+		}
 		Span<float> v = stackalloc float[8];
 		v.Clear();
 		var at = 0;
@@ -431,8 +503,43 @@ internal sealed class RageClip
 		return (a, Math.Min( a + 1, last ), f - a);
 	}
 
+	/// <summary>Another animation that has some of the bones instead of this one, and how many times it plays meanwhile.</summary>
+	(RageClip Clip, HashSet<ushort> Bones, int Times)? over;
+
+	/// <summary>
+	/// The same with some bones doing something else, as when somebody walks with a rifle in their hands: GTA V only has the
+	/// arms for that, and puts them on however they walk.
+	/// </summary>
+	public RageClip With( RageClip clip, HashSet<ushort> bones )
+	{
+		if ( clip is not { Duration: > 0 } ) return this;
+		var made = Named( Name, Hash, 0, Duration );
+		(made.Aliases, made.listed) = (Aliases, listed);
+		made.over = (clip, bones, Math.Max( 1, (int)MathF.Round( Duration / clip.Duration ) ));
+		return made;
+	}
+
+	/// <summary>Which of the animations at once has something in it, and what time that is there.</summary>
+	RageClip Holder( byte track, ushort bone, ref float time )
+	{
+		if ( over is { } own && track <= TrackId.BoneRotation && own.Bones.Contains( bone ) && own.Clip.Has( track, bone ) )
+		{
+			if ( Duration > 0 ) time = Math.Clamp( time / Duration, 0, 1 ) * own.Times % 1.0001f * own.Clip.Duration;
+			return own.Clip;
+		}
+		if ( others.Length == 0 || blocks.Length > 0 && blocks[0].ContainsKey( (track, bone) ) ) return this;
+		foreach ( var other in others )
+		{
+			if ( !other.Has( track, bone ) ) continue;
+			if ( Duration > 0 ) time *= other.Duration / Duration;
+			return other;
+		}
+		return this;
+	}
+
 	public RVec3? Position( byte track, ushort bone, float time )
 	{
+		if ( Holder( track, bone, ref time ) is var holder && holder != this ) return holder.Position( track, bone, time );
 		var (a, b, t) = Frame( time );
 		if ( Raw( track, bone, a )?.Xyz is not { } from ) return null;
 		return Raw( track, bone, b )?.Xyz is { } to ? from + (to - from) * t : from;
@@ -440,6 +547,7 @@ internal sealed class RageClip
 
 	public RQuat? Rotation( byte track, ushort bone, float time )
 	{
+		if ( Holder( track, bone, ref time ) is var holder && holder != this ) return holder.Rotation( track, bone, time );
 		var (a, b, t) = Frame( time );
 		if ( Raw( track, bone, a ) is not { } from ) return null;
 		var first = new RQuat( from.X, from.Y, from.Z, from.W ).Normalized();
@@ -450,5 +558,9 @@ internal sealed class RageClip
 	public RQuat? RotationAtFrame( byte track, ushort bone, int frame ) => Raw( track, bone, frame ) is { } q ? new RQuat( q.X, q.Y, q.Z, q.W ).Normalized() : null;
 
 	/// <summary>A single number, not blended, since these can be switches.</summary>
-	public float? Value( byte track, ushort bone, float time ) => Raw( track, bone, Frame( time ).A )?.X;
+	public float? Value( byte track, ushort bone, float time )
+	{
+		var holder = Holder( track, bone, ref time );
+		return holder.Raw( track, bone, holder.Frame( time ).A )?.X;
+	}
 }

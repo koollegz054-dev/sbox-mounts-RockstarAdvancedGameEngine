@@ -12,7 +12,7 @@ namespace RageMounts.Gameplay;
 /// takes care of what's solid.
 /// </summary>
 [Title( "RAGE World" ), Category( "RAGE" ), Icon( "public" )]
-public sealed class RageWorld : Component
+public sealed class RageWorld : Rung4
 {
 	/// <summary>Files to read at once, and more while there's a loading screen up or somebody goes fast.</summary>
 	const int Readers = 4, LoadingReaders = 6, HurryingReaders = 6;
@@ -31,6 +31,8 @@ public sealed class RageWorld : Component
 	const float RoomyMetres = 25;
 	/// <summary>Seconds to load nothing once the PC has run out of memory, and to show less for after that.</summary>
 	const float RestFor = 5, CarefulFor = 90;
+	/// <summary>Metres somebody has to be put away for the place they were in to go before the next one comes, and seconds that has to itself.</summary>
+	const float Elsewhither = 400, Clearing = 1.2f;
 	/// <summary>The longest to hold up the loading screen, in seconds.</summary>
 	const float LongestWait = 60;
 	/// <summary>Things smaller than this many metres don't throw a shadow anyone would notice.</summary>
@@ -54,6 +56,8 @@ public sealed class RageWorld : Component
 	WorldStore store;
 	WorldGround ground;
 	WorldPlants plants;
+	WorldLamps lamps;
+	WorldDoors doors;
 	SceneObject water;
 	Material surface;
 
@@ -65,7 +69,7 @@ public sealed class RageWorld : Component
 		public int Users;
 		public float LastNeeded;
 		/// <summary>For a plant, metres off which it's gone.</summary>
-		public float Reach;
+		public float Reach, Thinning;
 	}
 
 	/// <summary>How far along each model is. The map's own come first, then a place for each plant that turns up.</summary>
@@ -89,6 +93,18 @@ public sealed class RageWorld : Component
 	int looks;
 	readonly Queue<int> toShow = new();
 	readonly List<int> toHide = [];
+	/// <summary>
+	/// What's new. s&amp;box has the graphics card go through everything that stays put by itself, which costs next to nothing however
+	/// much it is, but it makes that list again from the start for each thing that comes or goes. So what's new is drawn by itself at
+	/// first, and joins the others together with everything else that's new.
+	/// </summary>
+	readonly Queue<int> fresh = new();
+	/// <summary>Seconds between the times that happens, and the milliseconds it may take.</summary>
+	const float TurnEvery = 0.5f;
+	const double TurnTime = 5;
+	/// <summary>Whether it's this frame, for whatever else can wait for it.</summary>
+	bool turn;
+	float nextTurn;
 	/// <summary>What's appearing, and when that's done.</summary>
 	readonly Queue<(int Node, SceneObject Solid, SceneObject Clear, float Done)> arriving = new();
 	/// <summary>What's been replaced: when it can go, and whether it's disappearing already.</summary>
@@ -102,6 +118,9 @@ public sealed class RageWorld : Component
 	RVec3 lookedFrom;
 	RVec3 lookedAt;
 	float lookedDetail, lookedSight;
+	int lookedHour = -1;
+	/// <summary>Some things are only there at some hours, such as lit windows.</summary>
+	static int HourNow => WorldAir.Current is { Hour: >= 0 } air ? (int)air.Hour % 24 : 12;
 	/// <summary>Where the camera is, which way it looks, and how many metres it goes in a second.</summary>
 	RVec3 eye, gaze, drift;
 	float pace;
@@ -117,7 +136,7 @@ public sealed class RageWorld : Component
 	/// <summary>How far to show things, turned down if there's more than fits on the graphics card.</summary>
 	float fit = 1;
 	int shortages;
-	float restUntil, carefulUntil;
+	float restUntil, carefulUntil, movedUntil;
 	bool opening, closed, loading;
 
 	RageAxes Axes => game.Axes;
@@ -125,6 +144,7 @@ public sealed class RageWorld : Component
 	internal bool Ready => map is not null && !closed;
 	internal WorldMap Map => map;
 	internal int CountShown => shown.Count;
+	internal WorldDoors Doors => doors;
 
 	/// <summary>How far to show things, compared to the game, which was made for consoles of twenty years ago.</summary>
 	float Detail
@@ -137,7 +157,7 @@ public sealed class RageWorld : Component
 			return film is null ? usual : Math.Max( usual, Generous * fit * Math.Max( 1, film.Detail * swift ) );
 		}
 	}
-	const float Generous = 1.25f;
+	float Generous => game.Generous;
 
 	/// <summary>Turned down while the PC can't keep up, as long as that helps.</summary>
 	float swift = 1;
@@ -165,7 +185,8 @@ public sealed class RageWorld : Component
 	}
 	/// <summary>Metres past which the haze hides everything.</summary>
 	float Sight => WorldAir.Sight( game );
-	static long Budget => (long)Math.Clamp( RageSystem.Memory, 200, 6000 ) << 20;
+	/// <summary>How full what a map may use is.</summary>
+	float Filled => Room.Filled( store.TextureBytes, store.ModelBytes, pages.Wasted );
 
 	protected override void OnEnabled() => Current = this;
 
@@ -185,15 +206,21 @@ public sealed class RageWorld : Component
 		store = new WorldStore( mount );
 		var count = map.Kinds.Length + MostPlants;
 		(states, loaded, files, reading, reach) = (new WorldState[count], new Loaded[count], new WorldFile[count], new bool[count], new float[count]);
-		foreach ( var node in map.Nodes ) if ( node.Kind >= 0 ) reach[node.Kind] = Math.Max( reach[node.Kind], node.Reach );
+		for ( var i = 0; i < map.Nodes.Length; i++ ) if ( map.Nodes[i] is { Kind: >= 0 } node ) reach[node.Kind] = Math.Max( reach[node.Kind], node.Reach );
 		(seen, inView, behind) = (new int[map.Nodes.Length], new float[map.Nodes.Length], new float[map.Nodes.Length]);
 		Array.Fill( behind, -100 );
 		plants = new WorldPlants( this );
+		lamps = new WorldLamps( this );
+		doors = new WorldDoors( this );
 		ground = await WorldGround.Open( this );
 		if ( !this.IsValid() ) { Close(); return; }
 		MakeWater();
 		await Settle( context );
 	}
+
+	/// <summary>Its roads, and where people can walk on it.</summary>
+	internal Streets Streets => streets ??= new( Host );
+	Streets streets;
 
 	/// <summary>Holds up the loading screen until everything near the start is there.</summary>
 	async Task Settle( LoadingContext context )
@@ -236,7 +263,8 @@ public sealed class RageWorld : Component
 		if ( MathF.Abs( camera.ZFar - furthest ) > 1 ) camera.ZFar = furthest;
 		try
 		{
-			if ( film is null ) Advance( camera.WorldPosition, camera.WorldRotation.Forward, BuildTime );
+			// A mission can have it seen from somewhere else than where the player is
+			if ( film is null ) Advance( RageMission.Current?.Eye ?? camera.WorldPosition, RageMission.Current?.Gaze ?? camera.WorldRotation.Forward, BuildTime );
 			else Advance( ModelFactory.ToVector( Axes.Position( film.From[0] ) ), ModelFactory.ToVector( Axes.Direction( film.Towards ) ), hurried ? HurriedTime : BuildTime );
 			ground.Hold();
 		}
@@ -252,6 +280,7 @@ public sealed class RageWorld : Component
 		var step = MathF.Sqrt( (from - eye).LengthSquared );
 		// Further than anything goes is somebody being put somewhere else
 		var (delta, still) = (Math.Max( 0.002f, RealTime.Delta ), loading || film is not null || step > 25);
+		if ( step > Elsewhither && !loading ) Leave();
 		pace = still ? 0 : pace + (step / delta - pace) * Math.Min( 1, delta * 3 );
 		drift = still ? default : drift + ((from - eye) * (1 / delta) - drift) * Math.Min( 1, delta * 3 );
 		(eye, gaze) = (from, Axes.FromDirection( new( forward.x, forward.y, forward.z ) ));
@@ -262,14 +291,32 @@ public sealed class RageWorld : Component
 		ground.Advance( from, loading ? 25 : hurried ? HurriedTime / 2 : SolidTime, film?.From );
 		while ( finished.TryDequeue( out var one ) ) waiting.Add( one );
 		Look( from, gaze );
+		Turn();
 		Show( Left( LeastShowTime, late ? ShowTime * 2 : ShowTime ) );
 		Fade();
-		plants.Advance( film?.From ?? [from], Detail, Sight, Left( 0.25, ShowTime ) );
+		lamps.Update( at, forward );
+		doors.Update( at );
+		plants.Advance( film?.From ?? [from], Detail, Sight, turn, loading || hurried ? 50 : TurnTime, pace );
 		ReadMore();
+		Move();
 		Build( loading ? buildTime : Left( LeastBuildTime, late ? buildTime * 2 : buildTime ) );
 		if ( !loading && !hurried ) { Watch( timer.Elapsed.TotalMilliseconds ); KeepUp(); }
 		if ( RealTime.Now > nextTidy ) { nextTidy = RealTime.Now + 0.5f; Tidy(); }
 		if ( RealTime.Now > nextStatus ) { nextStatus = RealTime.Now + 0.5f; Report(); }
+	}
+
+	/// <summary>
+	/// Somebody's put somewhere else altogether. What was around them goes first, as both places together can be more than there's room for.
+	/// </summary>
+	void Leave()
+	{
+		var now = RealTime.Now;
+		(restUntil, movedUntil, changed) = (Math.Max( restUntil, now + Clearing ), now + 15, true);
+		while ( finished.TryDequeue( out var one ) ) waiting.Add( one );
+		foreach ( var model in waiting ) { reading[model.Order.Number] = false; renewed.Remove( model.Order.Number ); store.Abandon( model ); }
+		waiting.Clear();
+		store.Forget();
+		game.Shelf.Tidy();
 	}
 
 	/// <summary>
@@ -281,10 +328,10 @@ public sealed class RageWorld : Component
 		shortages = game.Shortages;
 		var now = RealTime.Now;
 		// It comes in bursts, and one of those counts once
-		if ( now > restUntil ) fit = Math.Max( 0.45f, fit * 0.8f );
+		if ( now > restUntil ) { fit = Math.Max( 0.45f, fit * 0.8f ); Room.RanOut(); }
 		(restUntil, carefulUntil, changed) = (now + RestFor, now + RestFor + CarefulFor, true);
 		while ( finished.TryDequeue( out var one ) ) waiting.Add( one );
-		foreach ( var model in waiting ) { reading[model.Order.Number] = false; store.Abandon( model ); }
+		foreach ( var model in waiting ) { reading[model.Order.Number] = false; renewed.Remove( model.Order.Number ); store.Abandon( model ); }
 		waiting.Clear();
 		store.Forget();
 		game.Shelf.Tidy();
@@ -308,14 +355,15 @@ public sealed class RageWorld : Component
 		var going = quick < 0.5f ? default : drift * (Math.Min( MostAhead, quick * LookAhead ) / quick);
 		var spare = Roomy ? RoomyMetres : 0;
 		var moved = detail != lookedDetail || sight != lookedSight || (from - lookedFrom).LengthSquared > 0.25f || (towards - lookedAt).LengthSquared > 0.04f;
-		if ( !moved && !changed ) return;
+		if ( !moved && !changed && lookedHour == HourNow ) return;
 		lookingFor = film?.Version ?? 0;
 		var also = film is null ? null : film.From[1..];
 		(lookedFrom, lookedAt, lookedDetail, lookedSight, changed, nextLook) = (from, towards, detail, sight, false, RealTime.Now + LookEvery);
 		// Only one look at a time, so they can share this
 		if ( known.Length != states.Length ) known = new WorldState[states.Length];
 		states.CopyTo( known, 0 );
-		looking = GameTask.RunInThreadAsync( () => look.Look( from, towards, detail, known, sight, going, spare, also ) );
+		var hour = lookedHour = HourNow;
+		looking = GameTask.RunInThreadAsync( () => look.Look( from, towards, detail, known, sight, going, spare, also, hour ) );
 	}
 
 	void TakeIn()
@@ -329,7 +377,8 @@ public sealed class RageWorld : Component
 		{
 			(seen[node], inView[node]) = (looks, now);
 			if ( !shown.TryGetValue( node, out var there ) ) toShow.Enqueue( node );
-			else if ( leaving.Remove( node, out var state ) && state.Fading ) { Settle( there.Solid ); Settle( there.Clear ); }
+			// It's one of those that are drawn by themselves by then
+			else if ( leaving.Remove( node, out var state ) && state.Fading ) { Settle( there.Solid ); Settle( there.Clear ); fresh.Enqueue( node ); }
 		}
 		// Walking down a street, things go behind others and come out again all the time. Those stay for a bit.
 		foreach ( var node in look.Hidden ) { behind[node] = now; if ( now - inView[node] < BehindFor ) seen[node] = looks; }
@@ -344,13 +393,20 @@ public sealed class RageWorld : Component
 		var timer = System.Diagnostics.Stopwatch.StartNew();
 		while ( toShow.TryDequeue( out var number ) )
 		{
-			ref readonly var node = ref map.Nodes[number];
+			var node = map.Nodes[number];
 			if ( loaded[node.Kind] is not { } model ) { changed = true; continue; }
 			var kind = map.Kinds[node.Kind];
 			var at = ModelFactory.ToTransform( Axes, node.Position, node.Rotation );
+			// Both of the ways across are the same, so it doesn't matter which is which
+			if ( node.Up > 0 && (node.Scale != 1 || node.Up != 1) ) at = at.WithScale( new Vector3( node.Scale, node.Scale, node.Up ) );
 			var shadows = !kind.IsFar && model.Model.Radius > SmallestShadow;
-			var (solid, clear) = shown[number] = (Place( model.Model.Solid, at, shadows ), Place( model.Model.Clear, at, false ));
+			// While nothing moves, or there's nothing to be seen yet, there's no hurry with anything else
+			var apart = !loading && !hurried || kind.Door;
+			var (solid, clear) = shown[number] = (Place( model.Model.Solid, at, shadows, apart ), Place( model.Model.Clear, at, false, apart ));
+			if ( apart && !kind.Door ) fresh.Enqueue( number );
 			model.Users++;
+			lamps.Add( number, at, model.Model.Lights );
+			if ( kind.Door ) doors.Add( number, kind.Name, at, model.Model.Box, solid, clear );
 			if ( gone.Contains( number ) ) Veil( number, true );
 			// Whatever comes out from behind a building was there all along, as far as anybody knows
 			if ( RealTime.Now - behind[number] > 1.5f && FadeFor( node, model ) is > 0 and var takes )
@@ -358,6 +414,7 @@ public sealed class RageWorld : Component
 				Appear( solid, takes, false );
 				Appear( clear, takes, false );
 				arriving.Enqueue( (number, solid, clear, RealTime.Now + takes + 0.05f) );
+				appears[number] = RealTime.Now + takes;
 				arrived = Math.Max( arrived, RealTime.Now + takes );
 			}
 			if ( timer.Elapsed.TotalMilliseconds > time ) return;
@@ -365,6 +422,128 @@ public sealed class RageWorld : Component
 		// They wait until what comes instead has appeared
 		foreach ( var number in toHide ) leaving[number] = (arrived, false);
 		toHide.Clear();
+	}
+
+	/// <summary>
+	/// Now and then has everything that's new join what the graphics card goes through by itself, and takes out all that's gone, in
+	/// one go. Doing that for each of them as it comes was most of what a frame took.
+	/// </summary>
+	void Turn()
+	{
+		var now = RealTime.Now;
+		// What has only just appeared can't yet, and what it replaces waits for it, so it's best right after that
+		turn = loading || hurried || now > nextTurn && (now > arrived || now > nextTurn + TurnEvery);
+		if ( !turn ) return;
+		nextTurn = now + TurnEvery;
+		var timer = System.Diagnostics.Stopwatch.StartNew();
+		for ( var i = fresh.Count; i > 0; i-- )
+		{
+			if ( timer.Elapsed.TotalMilliseconds > TurnTime && !loading ) break;
+			var number = fresh.Dequeue();
+			if ( map.Kinds[map.Nodes[number].Kind].Door || !shown.TryGetValue( number, out var there ) || leaving.TryGetValue( number, out var state ) && state.Fading ) continue;
+			if ( !joins.Add( number ) ) continue;
+			// Still on its way in
+			if ( appears.TryGetValue( number, out var done ) && done > now ) { fresh.Enqueue( number ); continue; }
+			appears.Remove( number );
+			var solid = Join( there.Solid );
+			var clear = Join( there.Clear );
+			shown[number] = (solid, clear);
+			if ( gone.Contains( number ) ) Veil( number, true );
+		}
+		joins.Clear();
+		Exchange();
+	}
+	readonly HashSet<int> joins = [];
+
+	/// <summary>Which models share a page on the graphics card, those that are being read again to be moved off one, and those that have been and wait for everything made of them to change over.</summary>
+	readonly PageBook pages = new();
+	readonly Queue<int> moving = new();
+	readonly HashSet<int> renewed = [];
+	readonly Dictionary<int, WorldModel> outdated = [];
+	/// <summary>Seconds between looking for a page that's worth emptying.</summary>
+	const float MoveEvery = 0.5f;
+	float nextMove;
+
+	/// <summary>Whether a model can be exchanged for another one just like it.</summary>
+	bool CanMove( int number ) => loaded[number] is not null && !outdated.ContainsKey( number );
+
+	/// <summary>Reads a few models again that are nearly all that's left on their page. See <see cref="PageBook"/>.</summary>
+	void Move()
+	{
+		var now = RealTime.Now;
+		if ( loading || film is not null || hurried || now < restUntil || now < carefulUntil ) return;
+		if ( moving.Count == 0 )
+		{
+			if ( now < nextMove || outdated.Count > 0 || renewed.Count > 0 ) return;
+			nextMove = now + MoveEvery;
+			foreach ( var number in pages.Worst( CanMove ) ) moving.Enqueue( number );
+		}
+		// What's needed comes first, unless there's soon no room for that
+		if ( busy >= (pages.Wasted > pages.Held * 0.4f ? MostBusy : 1) || waiting.Count > 4 ) return;
+		while ( moving.TryDequeue( out var number ) )
+		{
+			if ( !CanMove( number ) || reading[number] || FileOf( number ) is not { } file ) continue;
+			// If nothing's made of it, it's just as well gone
+			if ( loaded[number].Users == 0 && !wanted.ContainsKey( number ) ) { Drop( number ); continue; }
+			reading[number] = true;
+			renewed.Add( number );
+			_ = Read( file.File, [new( number, NameOf( number ), file, number < map.Kinds.Length ? reach[number] : float.MaxValue, number >= map.Kinds.Length )] );
+			return;
+		}
+	}
+
+	/// <summary>Has everything that's made of the old one of a model made of the new one, all in one frame so nobody can tell.</summary>
+	void Exchange()
+	{
+		if ( outdated.Count == 0 ) return;
+		var later = new HashSet<int>();
+		var those = new List<int>();
+		foreach ( var number in shown.Keys )
+		{
+			var kind = map.Nodes[number].Kind;
+			if ( !outdated.ContainsKey( kind ) ) continue;
+			// On its way in or out it's best left alone
+			if ( appears.ContainsKey( number ) || leaving.TryGetValue( number, out var state ) && state.Fading ) later.Add( kind );
+			else those.Add( number );
+		}
+		foreach ( var number in those )
+		{
+			var kind = map.Nodes[number].Kind;
+			if ( later.Contains( kind ) ) continue;
+			var (from, now) = (shown[number], loaded[kind].Model);
+			var door = kind < map.Kinds.Length && map.Kinds[kind].Door;
+			SceneObject Again( SceneObject old, Model model )
+			{
+				if ( old is null || !old.IsValid() || old.Model == model ) return old;
+				var made = Place( model, old.Transform, old.Flags.CastShadows, door );
+				old.Delete();
+				return made;
+			}
+			var (solid, clear) = shown[number] = (Again( from.Solid, now.Solid ), Again( from.Clear, now.Clear ));
+			if ( door ) doors.Renew( number, solid, clear );
+			if ( gone.Contains( number ) ) Veil( number, true );
+		}
+		foreach ( var kind in outdated.Keys.Where( x => !later.Contains( x ) ).ToList() )
+		{
+			if ( kind >= map.Kinds.Length ) plants.Renew( kind, loaded[kind].Model.Solid );
+			outdated.Remove( kind, out var old );
+			store.Release( old );
+		}
+	}
+
+	/// <summary>Until when something's still appearing.</summary>
+	readonly Dictionary<int, float> appears = [];
+
+	/// <summary>
+	/// The same thing again, but as one of those that stay put. s&amp;box doesn't take one in that ever had anything set on it, so it
+	/// has to be another one.
+	/// </summary>
+	SceneObject Join( SceneObject from )
+	{
+		if ( from is null || !from.IsValid() || from.Flags.IsStatic ) return from;
+		var made = Place( from.Model, from.Transform, from.Flags.CastShadows, false );
+		from.Delete();
+		return made;
 	}
 
 	/// <summary>Whether anyone would see this appear or disappear, and if so how many seconds that should take.</summary>
@@ -405,7 +584,8 @@ public sealed class RageWorld : Component
 			Settle( next.Solid );
 			Settle( next.Clear );
 		}
-		if ( leaving.Count == 0 ) return;
+		// They go together too. That's right after what comes instead is all there.
+		if ( leaving.Count == 0 || !turn ) return;
 		left.Clear();
 		foreach ( var (number, (due, fading)) in leaving ) if ( due <= now ) left.Add( number );
 		foreach ( var number in left )
@@ -414,6 +594,7 @@ public sealed class RageWorld : Component
 			var model = loaded[map.Nodes[number].Kind];
 			if ( !leaving[number].Fading && model is not null && FadeFor( map.Nodes[number], model ) is > 0 and var takes )
 			{
+				gone = shown[number] = (Part( gone.Solid ), Part( gone.Clear ));
 				Appear( gone.Solid, takes, true );
 				Appear( gone.Clear, takes, true );
 				leaving[number] = (now + takes, true);
@@ -421,19 +602,34 @@ public sealed class RageWorld : Component
 			}
 			leaving.Remove( number );
 			shown.Remove( number );
+			appears.Remove( number );
+			lamps.Remove( number );
+			doors.Remove( number );
 			gone.Solid?.Delete();
 			gone.Clear?.Delete();
 			if ( model is not null ) model.Users--;
 		}
 	}
 
-	SceneObject Place( Model model, Transform at, bool shadows )
+	/// <summary>The same thing again, but drawn by itself, as it's about to disappear.</summary>
+	SceneObject Part( SceneObject from )
+	{
+		if ( from is null || !from.IsValid() || !from.Flags.IsStatic ) return from;
+		var made = Place( from.Model, from.Transform, from.Flags.CastShadows, true );
+		from.Delete();
+		return made;
+	}
+
+	/// <param name="apart">Whether it's drawn by itself, as it's new, or a door that moves.</param>
+	SceneObject Place( Model model, Transform at, bool shadows, bool apart )
 	{
 		if ( model is null ) return null;
 		var made = new SceneObject( Scene.SceneWorld, model, at );
 		// What never moves is left to the graphics card, which works out by itself what's off screen or behind something
-		made.Flags.IsStatic = true;
+		made.Flags.IsStatic = !apart;
 		made.Flags.CastShadows = shadows;
+		// Only having these keeps it out of that, even with nothing in them
+		if ( apart ) _ = made.Attributes;
 		return made;
 	}
 
@@ -454,9 +650,10 @@ public sealed class RageWorld : Component
 	internal void SetReach( Loaded plant, float reach, float thinning )
 	{
 		if ( plant.Reach == reach ) return;
-		plant.Reach = reach;
+		(plant.Reach, plant.Thinning) = (reach, thinning);
 		store.Set( plant.Model, "g_flReach", reach * RageAxes.InchesPerMetre );
 		store.Set( plant.Model, "g_flThinning", thinning );
+		store.Set( plant.Model, "g_flTinted", 1f );
 	}
 
 	/// <summary>A model if it's there, and if not asks for it.</summary>
@@ -468,12 +665,16 @@ public sealed class RageWorld : Component
 		return null;
 	}
 
+	/// <summary>Seconds between looking for what to read next.</summary>
+	const float ReadEvery = 0.03f;
+	float nextRead;
 	int MostBusy => loading ? LoadingReaders : hurried || pace > 9 ? HurryingReaders : Readers;
 
 	/// <summary>Starts reading what's needed most, along with whatever else is in the same file.</summary>
 	void ReadMore()
 	{
-		if ( RealTime.Now < restUntil || busy >= MostBusy || wanted.Count == 0 ) return;
+		if ( RealTime.Now < restUntil || busy >= MostBusy || wanted.Count == 0 || RealTime.Now < nextRead && !loading && !hurried ) return;
+		nextRead = RealTime.Now + ReadEvery;
 		var next = wanted.Where( x => states[x.Key] == WorldState.Missing && !reading[x.Key] ).OrderBy( x => x.Value ).Select( x => x.Key ).Take( 400 ).ToList();
 		foreach ( var number in next )
 		{
@@ -504,6 +705,8 @@ public sealed class RageWorld : Component
 			// Until it's built there's no need to read it again
 			if ( made.Contains( order.Number ) ) continue;
 			reading[order.Number] = false;
+			// There still is the one it was to replace
+			if ( renewed.Remove( order.Number ) ) continue;
 			// It isn't hopeless if there just wasn't any room for it
 			if ( game.Shortages == before ) states[order.Number] = WorldState.Hopeless;
 			changed = true;
@@ -515,7 +718,7 @@ public sealed class RageWorld : Component
 	double spent, mostSpent;
 
 	/// <summary>Whether there's lots of room left on the graphics card.</summary>
-	bool Roomy => fit >= 1 && RealTime.Now > carefulUntil && store.TextureBytes + store.ModelBytes < Budget * 0.55f;
+	bool Roomy => fit >= 1 && RealTime.Now > carefulUntil && Filled < 0.55f;
 
 	/// <summary>Says in the log now and then how loading keeps up, if it doesn't quite.</summary>
 	void Watch( double took )
@@ -545,7 +748,7 @@ public sealed class RageWorld : Component
 					if ( wanted.GetValueOrDefault( waiting[i].Order.Number, float.MaxValue ) is var urgency && urgency < soonest ) (best, soonest) = (i, urgency);
 				building = waiting[best];
 				waiting.RemoveAt( best );
-				if ( soonest == float.MaxValue && !loading )
+				if ( soonest == float.MaxValue && !loading && !renewed.Contains( building.Order.Number ) )
 				{
 					// Already far behind
 					reading[building.Order.Number] = false;
@@ -557,9 +760,21 @@ public sealed class RageWorld : Component
 			}
 			if ( Step() ) continue;
 			var number = building.Order.Number;
-			loaded[number] = new Loaded { Model = building, LastNeeded = RealTime.Now };
-			states[number] = building.Solid is null && building.Clear is null ? WorldState.Hopeless : WorldState.Ready;
 			reading[number] = false;
+			var fresh = new Loaded { Model = building, LastNeeded = RealTime.Now };
+			if ( renewed.Remove( number ) && loaded[number] is { } old )
+			{
+				// The same again, so nothing changes but where it is
+				(fresh.LastNeeded, fresh.Users) = (old.LastNeeded, old.Users);
+				(loaded[number], outdated[number]) = (fresh, old.Model);
+				pages.Add( number, building.Bytes );
+				if ( old.Reach > 0 ) SetReach( fresh, old.Reach, old.Thinning );
+				(steps, building) = (null, null);
+				continue;
+			}
+			loaded[number] = fresh;
+			pages.Add( number, building.Bytes );
+			states[number] = building.Solid is null && building.Clear is null ? WorldState.Hopeless : WorldState.Ready;
 			resident.Add( number );
 			// RDR1's map doesn't say how far its props can be seen
 			if ( number < map.Kinds.Length && map.Kinds[number].Radius == 1 ) map.Kinds[number].Limit = Math.Clamp( building.Radius * 45, 14, 220 );
@@ -577,6 +792,7 @@ public sealed class RageWorld : Component
 		{
 			game.RanShort( building.Order.Name );
 			store.Release( building );
+			renewed.Remove( building.Order.Number );
 			reading[building.Order.Number] = false;
 			(steps, building, changed) = (null, null, true);
 			return true;
@@ -586,7 +802,10 @@ public sealed class RageWorld : Component
 			// It's better missing than holding up everything behind it
 			game.Warn( $"'{building.Order.Name}' couldn't be built: {e.Message}" );
 			store.Release( building );
-			return false;
+			if ( !renewed.Remove( building.Order.Number ) ) return false;
+			reading[building.Order.Number] = false;
+			(steps, building) = (null, null);
+			return true;
 		}
 	}
 
@@ -605,30 +824,35 @@ public sealed class RageWorld : Component
 	/// <summary>Lets go of what hasn't been needed for a while, or straight away if there's no room for it.</summary>
 	void Tidy()
 	{
-		var used = store.TextureBytes + store.ModelBytes;
+		var used = Filled;
 		var now = RealTime.Now;
+		Room.Tick();
 		// The PC ran out of memory a moment ago, so nothing is kept just in case
 		var careful = now < carefulUntil;
 		if ( !careful && game.LowMemory ) game.LowMemory = false;
-		var (full, roomy) = (used > Budget, Roomy);
-		var spare = resident.Where( x => loaded[x].Users == 0 && !wanted.ContainsKey( x ) && now - loaded[x].LastNeeded > (full || careful ? 1 : roomy ? KeepWithRoom : KeepFor) ).OrderBy( x => loaded[x].LastNeeded ).ToList();
-		foreach ( var number in spare )
-		{
-			store.Release( loaded[number].Model );
-			loaded[number] = null;
-			resident.Remove( number );
-			if ( states[number] == WorldState.Ready ) states[number] = WorldState.Missing;
-		}
+		var (full, roomy) = (used > 1, Roomy);
+		var spare = resident.Where( x => loaded[x].Users == 0 && !outdated.ContainsKey( x ) && !wanted.ContainsKey( x ) && now - loaded[x].LastNeeded > (full || careful || now < movedUntil ? 1 : roomy ? KeepWithRoom : KeepFor) ).OrderBy( x => loaded[x].LastNeeded ).ToList();
+		foreach ( var number in spare ) Drop( number );
 		// Too much even without those, so see a little less far
 		if ( full && spare.Count == 0 && fit > 0.45f ) { fit = Math.Max( 0.45f, fit - 0.05f ); changed = true; }
-		else if ( !careful && used < Budget * 0.75f && fit < 1 ) { fit = Math.Min( 1, fit + 0.02f ); changed = true; }
+		else if ( !careful && used < 0.75f && fit < 1 ) { fit = Math.Min( 1, fit + 0.02f ); changed = true; }
+	}
+
+	/// <summary>Lets go of a model that nothing's made of.</summary>
+	void Drop( int number )
+	{
+		store.Release( loaded[number].Model );
+		loaded[number] = null;
+		pages.Remove( number );
+		resident.Remove( number );
+		if ( states[number] == WorldState.Ready ) states[number] = WorldState.Missing;
 	}
 
 	void Report()
 	{
 		if ( loading ) return;
 		var left = wanted.Keys.Count( x => states[x] == WorldState.Missing );
-		RageSystem.WorldStatus = $"{shown.Count + plants.Count:N0} things shown, {store.TextureBytes + store.ModelBytes >> 20} of {Budget >> 20} MB{(fit < 1 ? $", seeing {fit:P0} as far to fit" : swift < 1 ? $", seeing {swift:P0} as far to keep up" : "")}{(left > 0 ? $", {left} loading" : "")}";
+		RageSystem.WorldStatus = $"{shown.Count + plants.Count:N0} things shown, {store.TextureBytes + store.ModelBytes >> 20} of {Room.Card >> 20} MB{(lamps.Count > 0 ? $", {lamps.Count} lights on" : "")}{(fit < 1 ? $", seeing {fit:P0} as far to fit" : swift < 1 ? $", seeing {swift:P0} as far to keep up" : "")}{(left > 0 ? $", {left} loading" : "")}";
 	}
 
 	/// <summary>All the seas, rivers and lakes that aren't part of another model, as one thing.</summary>
@@ -636,10 +860,11 @@ public sealed class RageWorld : Component
 	{
 		var corners = new List<WorldVertex>();
 		var indices = new List<int>();
+		var level = CornerFrame.Pack( Vector3.Up, new Vector4( 1, 0, 0, 1 ) );
 		void Corner( RVec3 at )
 		{
 			var p = Axes.Position( at );
-			corners.Add( new WorldVertex { Position = new( p.X, p.Y, p.Z ), Normal = Vector3.Up, Tangent = new Vector4( 1, 0, 0, 1 ), TexCoord = new Vector2( p.X / 512, p.Y / 512 ), Color = new Color32( 255, 255, 255, 255 ) } );
+			corners.Add( new WorldVertex { Position = new( p.X, p.Y, p.Z ), Frame = level, TexCoord = new Vector2( p.X / 512, p.Y / 512 ), Color = new Color32( 255, 255, 255, 255 ) } );
 		}
 		void Triangle( int a, int b, int c )
 		{
@@ -667,7 +892,7 @@ public sealed class RageWorld : Component
 		mesh.CreateIndexBuffer( indices.Count, indices );
 		var model = Model.Builder.WithName( $"{game.Ident}/world/water.vmdl" ).AddMesh( mesh ).Create();
 		ModelFactory.Hold( model, [surface] );
-		water = Place( model, global::Transform.Zero, false );
+		water = Place( model, global::Transform.Zero, false, false );
 	}
 
 	/// <summary>Whether what's solid around a point is there yet. Without it anyone there would fall through the world.</summary>
@@ -737,6 +962,7 @@ public sealed class RageWorld : Component
 
 	void Veil( int node, bool hidden )
 	{
+		lamps.Hide( node, hidden );
 		if ( !shown.TryGetValue( node, out var there ) ) return;
 		if ( there.Solid is { } solid && solid.IsValid() ) solid.RenderingEnabled = !hidden;
 		if ( there.Clear is { } clear && clear.IsValid() ) clear.RenderingEnabled = !hidden;
@@ -761,12 +987,18 @@ public sealed class RageWorld : Component
 		shown.Clear();
 		arriving.Clear();
 		leaving.Clear();
+		fresh.Clear();
+		appears.Clear();
 		water?.Delete();
 		surface?.ReleaseCopy();
 		plants?.Close();
+		lamps?.Close();
+		doors?.Close();
 		ground?.Close();
 		if ( store is null ) return;
 		foreach ( var number in resident ) store.Release( loaded[number].Model );
+		foreach ( var old in outdated.Values ) store.Release( old );
+		outdated.Clear();
 		if ( building is not null ) store.Release( building );
 		while ( finished.TryDequeue( out var one ) ) waiting.Add( one );
 		foreach ( var model in waiting ) store.Abandon( model );

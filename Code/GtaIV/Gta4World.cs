@@ -78,17 +78,21 @@ public sealed partial class Gta4Mount
 		// The streets and buildings are blocks of their own, and everything else brings what it has along
 		var solidOf = new RageFile[map.Kinds.Length];
 		for ( var i = 0; i < solidOf.Length; i++ )
-			if ( !map.Kinds[i].IsFar ) solidOf[i] = shapes.GetValueOrDefault( map.Kinds[i].Hash ) ?? MapFile( map.Kinds[i].Name, ".wft" );
+			if ( !map.Kinds[i].IsFar && !map.Kinds[i].Door ) solidOf[i] = shapes.GetValueOrDefault( map.Kinds[i].Hash ) ?? MapFile( map.Kinds[i].Name, ".wft" );
 		var standing = StandingOn( map, x => solidOf[x] is not null );
+		// The floors and walls of rooms are a shape of their own, which has the same name as all of it together
+		var rooms = map.Rooms.Where( x => shapes.ContainsKey( x.Model ) ).ToArray();
 
 		return new SolidMap( map, square =>
 		{
 			float x = square.X * SolidMap.Size, y = square.Y * SolidMap.Size;
 			var found = blocks.Where( b => b.Min.X < x + SolidMap.Size && b.Max.X > x && b.Min.Y < y + SolidMap.Size && b.Max.Y > y )
 				.Select( b => new SolidSource( b.File.Source, () => Try( b.File.Name, () => { using var resource = b.File.OpenResource(); return RageBounds.ReadBlock( resource ); } ), RVec3.Zero, RQuat.Identity, false ) );
-			return found.Concat( standing.GetValueOrDefault( square, [] ).Select( n =>
+			var inside = rooms.Where( r => r.Middle.X - r.Half.X < x + SolidMap.Size && r.Middle.X + r.Half.X > x && r.Middle.Y - r.Half.Y < y + SolidMap.Size && r.Middle.Y + r.Half.Y > y )
+				.Select( r => new SolidSource( $"{r.Name}@{r.Position.X:0}_{r.Position.Y:0}_{r.Position.Z:0}", () => Try( r.Name, () => { using var resource = shapes[r.Model].OpenResource(); return RageBounds.Names( resource ).TryGetValue( r.Model, out var shape ) ? RageBounds.Read( resource, shape, Game ) : null; } ), r.Position, r.Rotation, false ) );
+			return found.Concat( inside ).Concat( standing.GetValueOrDefault( square, [] ).Select( n =>
 			{
-				ref readonly var node = ref map.Nodes[n];
+				var node = map.Nodes[n];
 				var kind = map.Kinds[node.Kind];
 				var file = solidOf[node.Kind];
 				return new SolidSource( kind.Name, () => Try( kind.Name, () =>

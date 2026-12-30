@@ -11,7 +11,7 @@ namespace RageMounts.Gameplay;
 /// find their way over the same walkable areas. Who turns up depends on the neighbourhood.
 /// </summary>
 [Title( "RAGE Traffic" ), Category( "RAGE" ), Icon( "traffic" )]
-public sealed class RageTraffic : Component
+public sealed class RageTraffic : Rung4
 {
 	const float Inch = RageAxes.InchesPerMetre;
 	/// <summary>How near and far things turn up, and where they go again, in metres.</summary>
@@ -99,12 +99,12 @@ public sealed class RageTraffic : Component
 		world = RageWorld.Current;
 		if ( !world.IsValid() || !world.Ready ) { Status = "no map is open"; return; }
 		host = world.Host;
-		var source = host;
+		var (source, streets) = (host, world.Streets);
 		Status = "reading the game's roads";
 		var made = await GameTask.RunInThreadAsync( () => source.Try( "traffic", () =>
 		{
 			source.ReadWorld();
-			return (Roads: source.ReadRoads(), Walks: source.OpenWalks(), Who: source.ReadPopulace());
+			return (Roads: streets.Roads, Walks: streets.Walks, Who: source.ReadPopulace());
 		} ) );
 		if ( !this.IsValid() ) return;
 		if ( made.Roads is null || made.Who is null ) { Status = "the game's roads couldn't be read"; return; }

@@ -10,7 +10,20 @@ internal sealed class RageMinimap
 {
 	/// <summary>On a screen that's 1080 high: how far its middle is from the left and the bottom, and its radius. Sandbox has their health underneath.</summary>
 	const float Left = 178, Bottom = 300, Radius = 122;
+	/// <summary>How far its left side and its top are from the same, with what the games draw around it.</summary>
+	internal const float Side = Left - Radius - 14, Top = Bottom + Radius + 22;
 	const int Sides = 1;
+
+	/// <summary>Something to find on it, in metres to the east and north.</summary>
+	internal readonly record struct Blip( float East, float North, Color Colour );
+	/// <summary>What's marked on it. One that's further away than it shows is at its edge.</summary>
+	internal static readonly List<Blip> Blips = [];
+	/// <summary>The same for whoever is after them, and the part of the map that's being searched, if one is.</summary>
+	internal static readonly List<Blip> Others = [];
+	internal static (float East, float North, float Metres, Color Colour)? Zone { get; set; }
+	/// <summary>The way along the streets to somewhere, or null.</summary>
+	internal static (List<(float East, float North)> Points, Color Colour)? Way { get; set; }
+	Vector2[] line = [];
 
 	sealed class Piece
 	{
@@ -75,11 +88,36 @@ internal sealed class RageMinimap
 					// They overlap by a hair, or there'd be a line between them whenever they're turned
 					if ( piece.Texture is not null && away < reach ) painter.Texture( piece.Texture, new Rect( at - 0.4f, down - 0.4f, sheet.Size + 0.8f, sheet.Size + 0.8f ) );
 				}
+			if ( Zone is { } zone )
+			{
+				painter.Stroke = Stroke.None;
+				painter.Fill = zone.Colour;
+				painter.Circle( new Vector2( zone.East - east, north - zone.North ), zone.Metres );
+			}
+			if ( Way is { Points.Count: > 1 } way )
+			{
+				if ( line.Length < way.Points.Count ) line = new Vector2[way.Points.Count + 32];
+				for ( var i = 0; i < way.Points.Count; i++ ) line[i] = new Vector2( way.Points[i].East - east, north - way.Points[i].North );
+				painter.Stroke = new Stroke( way.Colour, 7 * scale * reach / radius );
+				painter.Line( line.AsSpan( 0, way.Points.Count ) );
+				painter.Stroke = Stroke.None;
+			}
 		}
 		if ( front is not null ) painter.Texture( front, frame );
 		var up = MathF.PI / 180 * yaw;
 		Turned( painter, compass, middle + new Vector2( MathF.Sin( up ), -MathF.Cos( up ) ) * whole * sheet.Ring, sheet.CompassSize * radius, 0 );
 		Turned( painter, arrow, middle, sheet.ArrowSize * radius, yaw - heading );
+		foreach ( var blip in Others.Concat( Blips ) )
+		{
+			var (x, y) = ((blip.East - east) * radius / reach, (north - blip.North) * radius / reach);
+			var at = new Vector2( x * MathF.Cos( up ) - y * MathF.Sin( up ), x * MathF.Sin( up ) + y * MathF.Cos( up ) );
+			if ( at.Length > radius - 5 * scale ) at = at.Normal * (radius - 5 * scale);
+			painter.Stroke = Stroke.None;
+			painter.Fill = Color.Black.WithAlpha( 0.85f );
+			painter.Circle( middle + at, 8.5f * scale );
+			painter.Fill = blip.Colour;
+			painter.Circle( middle + at, 6.5f * scale );
+		}
 		Forget();
 	}
 

@@ -33,12 +33,12 @@ internal sealed record Limb( string Name, int Bone, int Parent, RVec3 From, RVec
 /// </summary>
 internal static class Limbs
 {
-	/// <summary>The first name is GTA IV's and the second is RDR1's. L and l stand for either side.</summary>
+	/// <summary>The first name is GTA IV's, the second is RDR1's and the third GTA V's. L and l stand for either side.</summary>
 	static readonly string[][] Names =
 	[
-		["Char", "root"], ["Char_Spine1", "spine01"], ["Char_Spine3", "spine03"], ["Char_Neck", "neck"], ["Char_Head", "head"],
-		["Char_L_UpperArm", "arm_l"], ["Char_L_Forearm", "elbow_l"], ["Char_L_Hand", "wrist_l"],
-		["Char_L_Thigh", "hip_l"], ["Char_L_Calf", "knee_l"], ["Char_L_Foot", "ankle_l"], ["Char_L_Toe0", "ball_l"]
+		["Char", "root", "SKEL_ROOT"], ["Char_Spine1", "spine01", "SKEL_Spine1"], ["Char_Spine3", "spine03", "SKEL_Spine3"], ["Char_Neck", "neck", "SKEL_Neck_1"], ["Char_Head", "head", "SKEL_Head"],
+		["Char_L_UpperArm", "arm_l", "SKEL_L_UpperArm"], ["Char_L_Forearm", "elbow_l", "SKEL_L_Forearm"], ["Char_L_Hand", "wrist_l", "SKEL_L_Hand"],
+		["Char_L_Thigh", "hip_l", "SKEL_L_Thigh"], ["Char_L_Calf", "knee_l", "SKEL_L_Calf"], ["Char_L_Foot", "ankle_l", "SKEL_L_Foot"], ["Char_L_Toe0", "ball_l", "SKEL_L_Toe0"]
 	];
 
 	/// <summary>Every part, each after the one it hangs from. Empty for what hasn't got a body like that.</summary>
@@ -50,10 +50,10 @@ internal static class Limbs
 		var places = bind.Select( x => axes.Position( x.Position ) ).ToArray();
 		int Find( int name, bool right )
 		{
-			for ( var game = 0; game < 2; game++ )
+			for ( var game = 0; game < 3; game++ )
 			{
 				var called = Names[name][game];
-				if ( right ) called = game == 0 ? called.Replace( "_L_", "_R_" ) : called.Replace( "_l", "_r" );
+				if ( right ) called = game == 1 ? called.Replace( "_l", "_r" ) : called.Replace( "_L_", "_R_" );
 				if ( skeleton.IndexOfName( called ) is >= 0 and var at ) return at;
 			}
 			return -1;

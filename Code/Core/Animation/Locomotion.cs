@@ -30,6 +30,8 @@ internal sealed class Locomotion( MoveSet moves, float gravity = 800, int seed =
 
 	/// <summary>How far they can twist to face something before their feet have to follow, in degrees.</summary>
 	const float Twist = 50;
+	/// <summary>How long they take to square up to it once they start aiming, in seconds. All of them turns then, not only their back.</summary>
+	const float Squares = 0.45f;
 
 	/// <summary>Someone's way of moving now, or one they're still easing out of.</summary>
 	sealed class Part
@@ -52,7 +54,7 @@ internal sealed class Locomotion( MoveSet moves, float gravity = 800, int seed =
 	readonly List<(Stride Stride, float Share, float X, float Y)> around = [];
 	MoveSet moves = moves;
 	readonly Random random = new( seed );
-	float since, nextFidget, waiting, lost, carried, letGo;
+	float since, aimed, nextFidget, waiting, lost, carried, letGo;
 	int started, fidgets = seed & 0xff;
 	Leap leap;
 	bool rising;
@@ -158,6 +160,7 @@ internal sealed class Locomotion( MoveSet moves, float gravity = 800, int seed =
 	void Aim( float fade )
 	{
 		if ( Now.Aim is not { } way ) { Stand( fade ); return; }
+		if ( State is not Doing.Aiming ) aimed = 0;
 		var (cycle, step) = (Cycle, Current?.Around is not null ? Current.Step : State is Doing.Going or Doing.Starting ? (Math.Clamp( carried / 60, 0, 1.6f ), 0) : (0, 0));
 		Begin( Doing.Aiming, new Part { Around = way, Time = cycle, Step = step }, fade );
 	}
@@ -293,6 +296,7 @@ internal sealed class Locomotion( MoveSet moves, float gravity = 800, int seed =
 			case Doing.Aiming:
 			{
 				var apart = Degrees.Wrap( wish.Face.Value - Yaw );
+				aimed += delta;
 				var pace = pushing ? Math.Min( wish.Pace, Crouched ? 1.6f : 2 ) : 0;
 				var (ahead, left) = Degrees.Turn( (pace, 0), Degrees.Wrap( wish.Yaw - wish.Face.Value ) );
 				// From one side to the other goes through standing still, as it does for anybody
@@ -305,8 +309,11 @@ internal sealed class Locomotion( MoveSet moves, float gravity = 800, int seed =
 					// What the animation doesn't turn them by itself is spread over the rest of it
 					var rest = Math.Max( delta, (step.Duration - now.Time) / now.Rate );
 					turn = Math.Clamp( Degrees.Wrap( apart - (step.Turn - step.TurnedBy( now.Time )) ) * Math.Min( 1, delta / rest ), -360 * delta, 360 * delta );
+					// Those turn slowly, and somebody looking around quickly mustn't wring them out
+					if ( MathF.Abs( apart ) > Twist ) turn = MathF.MaxMagnitude( turn, Ease( apart - MathF.CopySign( Twist * 0.6f, apart ), 720, delta, 14 ) );
 					if ( now.Time > step.Duration - 0.2f || pushing ) Aim( 0.2f );
 				}
+				else if ( aimed < Squares && MathF.Abs( apart ) > 3 ) turn = Ease( apart, 720, delta, 14 );
 				else if ( pace > 0 || MathF.Sqrt( now.Step.Ahead * now.Step.Ahead + now.Step.Left * now.Step.Left ) > 0.3f ) turn = Ease( apart, 560, delta );
 				else if ( MathF.Abs( apart ) > Twist && since > 0.1f )
 				{
@@ -413,7 +420,7 @@ internal sealed class Locomotion( MoveSet moves, float gravity = 800, int seed =
 		Move( delta, turn );
 	}
 
-	static float Ease( float off, float most, float delta ) => Math.Clamp( off * Math.Min( 1, delta * 7 ), -most * delta, most * delta );
+	static float Ease( float off, float most, float delta, float eager = 7 ) => Math.Clamp( off * Math.Min( 1, delta * eager ), -most * delta, most * delta );
 
 	/// <summary>Plays everything on, and works out where that takes them.</summary>
 	void Move( float delta, float turn )

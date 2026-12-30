@@ -19,6 +19,9 @@ internal sealed class ExecutableKey
 	public static readonly ExecutableKey Rdr1 = new( "rdr.exe", "87862497EE46855372B51C7A324A2BB5CD66F4AF",
 		[0x22A2300, 0x2293500] );
 
+	/// <summary>The Enhanced edition. The first one has the same key in a file of another name.</summary>
+	public static readonly ExecutableKey GtaV = new( "GTA5_Enhanced.exe", "A0796128A775720AC204D9819F68C172E3952C6D", [0x289C3E0] );
+
 	public string FileName { get; }
 	readonly byte[] fingerprint;
 	readonly long[] offsets;

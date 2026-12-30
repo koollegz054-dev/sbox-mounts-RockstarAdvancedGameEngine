@@ -47,10 +47,21 @@ internal sealed record WeaponSpec( RageGame Game, string Model, string Type, str
 	public string Flash { get; init; }
 	/// <summary>The model of what it launches, if that's another.</summary>
 	public string Missile { get; init; }
+	/// <summary>Models of its own that go on it, as GTA V's magazines, and which of its bones each goes on.</summary>
+	public (string Bone, string Model)[] Attached { get; init; } = [];
+
+	/// <summary>The sets of animations GTA V reloads it with and walks about with, if it says.</summary>
+	public string Loading { get; init; }
+	public string Carrying { get; init; }
+	/// <summary>Which part of GTA V's wheel it's in, clockwise from the top, and how good the game says it is there: how hard and fast it hits, how straight and how far. Out of 100.</summary>
+	public int? Wheel { get; init; }
+	public (float Damage, float Rate, float Aim, float Range)? Rated { get; init; }
 
 	public bool Thrown => Kind is WeaponKind.Grenade or WeaponKind.Fire or WeaponKind.Blade;
 	public bool Melee => Kind is WeaponKind.Knife or WeaponKind.Club;
 	public bool Gun => !Thrown && !Melee;
+	/// <summary>Whether it's one of those with a belt on their back that nobody ever has to reload.</summary>
+	public bool Endless => Gun && (Clip >= 1000 || Type?.Contains( "MINIGUN", StringComparison.OrdinalIgnoreCase ) == true);
 	public bool Long => Kind is WeaponKind.Rifle or WeaponKind.Shotgun or WeaponKind.Sniper;
 	public Carry Carry => Kind switch
 	{
@@ -77,12 +88,56 @@ internal sealed record WeaponVoice
 	public uint Body, Head;
 	/// <summary>Being lit, being thrown, going off, and what burns afterwards.</summary>
 	public uint Light, Throw, Burst, Burn;
+	/// <summary>For GTA V, whose animations only say which part of a reload is heard, what that is for this weapon.</summary>
+	public IReadOnlyDictionary<uint, uint> Reload { get; init; }
+	const uint Thud = 0x53099E5F;
 
 	public IEnumerable<uint> All => new[] { Shot, Echo, Click, Shell, Draw, Away, Strike, Swing, Body, Head, Light, Throw, Burst, Burn }.Where( x => x != 0 ).Distinct();
 
 	/// <param name="things">What everything in the game sounds like, by name. The first that has something is the one to go by.</param>
+	/// <param name="script">What each of the game's sounds is made of.</param>
+	public static WeaponVoice Of( WeaponSpec spec, IReadOnlyList<Audio.SoundTable> things, Audio.SoundScript script ) => spec?.Game == RageGame.GtaV ? Five( spec, things, script ) : Of( spec, things, script.Has );
+
+	/// <summary>
+	/// The same for GTA V, whose weapons each have a list of them for whoever's playing and another for everyone else.
+	/// </summary>
+	/// <param name="spec">Null for bare hands. What a fist sounds like is only known as part of what a pistol does.</param>
+	public static WeaponVoice Five( WeaponSpec spec, IReadOnlyList<Audio.SoundTable> things, Audio.SoundScript script )
+	{
+		uint Link( uint thing, int at ) => things.FirstOrDefault( x => x.Has( thing ) )?.Link( thing, at ) ?? 0;
+		// Plenty of them are there and have nothing in them
+		uint Real( uint sound ) => sound != 0 && script.Everything( sound ).Count > 0 ? sound : 0;
+		uint Named( params string[] names ) => names.Select( RageHash.Of ).FirstOrDefault( x => Real( x ) != 0 );
+		uint Listed( string item )
+		{
+			var known = RageHash.Of( item );
+			if ( !things.Any( x => x.Has( known ) ) ) return 0;
+			var count = Math.Min( Link( known, 8 ), 16 );
+			for ( var i = 0; i < count; i++ ) if ( Link( known, 12 + i * 8 ) == RageHash.Of( "PLAYER" ) ) return Link( known, 16 + i * 8 );
+			return count > 0 ? Link( known, 16 ) : Link( known, 4 );
+		}
+		// What only came with an addition to the game sounds like the nearest thing that didn't
+		var own = Listed( spec?.Sound ?? "AUDIO_ITEM_UNARMED" ) is var found and not 0 ? found : Listed( spec?.Kind switch
+		{
+			WeaponKind.Pistol => "AUDIO_ITEM_PISTOL", WeaponKind.Smg => "AUDIO_ITEM_SMG", WeaponKind.Shotgun => "AUDIO_ITEM_PUMPSHOTGUN", WeaponKind.Rifle => "AUDIO_ITEM_CARBINERIFLE", WeaponKind.Sniper => "AUDIO_ITEM_SNIPERRIFLE",
+			WeaponKind.Launcher => "AUDIO_ITEM_RPG", WeaponKind.Knife => "AUDIO_ITEM_KNIFE", WeaponKind.Club => "AUDIO_ITEM_BAT", _ => "AUDIO_ITEM_GRENADE"
+		} );
+		if ( spec is null ) return new() { Strike = Real( Thud ) };
+		uint Sound( params int[] places ) => places.Select( x => Real( Link( own, x ) ) ).FirstOrDefault( x => x != 0 );
+		var gun = spec?.Gun == true;
+		return new()
+		{
+			Shot = !gun ? 0 : spec.Automatic ? Sound( 16, 8 ) : Sound( 8, 16 ), Echo = gun ? Sound( 36, 20 ) : 0, Shell = gun ? Sound( 44 ) : 0,
+			Click = gun ? Named( spec.Carry == Carry.Pistol ? "PISTOL_DRY_FIRE_MASTER" : "RIFLE_DRY_FIRE_MASTER", "GUN_DRY_FIRE_MASTER" ) : 0,
+			Strike = Sound( 56, 52 ), Swing = Sound( 48 ), Body = Sound( 140 ), Head = Sound( 140 ), Throw = spec?.Thrown == true ? Sound( 48, 8 ) : 0,
+			Burst = spec?.Kind == WeaponKind.Fire ? Named( "MOLOTOV_EXPLOSION" ) : spec?.Blast > 0 ? Real( Link( RageHash.Of( "EXPLOSIONS_GRENADE" ), 8 ) ) : 0,
+			Reload = script.Set( Link( own, 104 ) )
+		};
+	}
+
+	/// <param name="things">What everything in the game sounds like, by name. The first that has something is the one to go by.</param>
 	/// <param name="exists">Whether there's a sound by a name.</param>
-	public static WeaponVoice Of( WeaponSpec spec, IReadOnlyList<Audio.SoundTable> things, Func<uint, bool> exists )
+	static WeaponVoice Of( WeaponSpec spec, IReadOnlyList<Audio.SoundTable> things, Func<uint, bool> exists )
 	{
 		uint Named( params string[] names ) => names.Select( RageHash.Of ).FirstOrDefault( exists );
 		uint Linked( uint thing, int at ) => things.FirstOrDefault( x => x.Has( thing ) )?.Link( thing, at ) is { } found and not 0 && found != RageHash.Of( "NULL_SOUND" ) && exists( found ) ? found : 0;
@@ -131,6 +186,9 @@ internal sealed record WeaponVoice
 
 	/// <summary>What bare hands sound like in Red Dead Redemption.</summary>
 	public static WeaponVoice Fists( IReadOnlyList<Audio.SoundTable> things ) => new() { Strike = things.FirstOrDefault( x => x.Has( RageHash.Of( "WEAPONS_MELEE_PUNCH" ) ) )?.Link( RageHash.Of( "WEAPONS_MELEE_PUNCH" ), 8 ) ?? 0 };
+
+	/// <summary>The sound for something GTA V's animations say happens with this in hand.</summary>
+	public uint Handled( uint what ) => Reload?.GetValueOrDefault( what, what ) ?? what;
 
 	/// <summary>The sound for something RDR1's animations say happens. Most are the names of sounds, but not what's heard as shells land.</summary>
 	public static uint Heard( Cue cue ) => cue.Name is not { } name || !name.StartsWith( "BULLET_SHELLS_", StringComparison.Ordinal ) ? cue.Sound : RageHash.Of( $"{name["BULLET_SHELLS_".Length..]}_SHELLS_MASTER" );

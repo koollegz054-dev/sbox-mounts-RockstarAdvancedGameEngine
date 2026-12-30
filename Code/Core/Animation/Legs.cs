@@ -21,8 +21,8 @@ internal sealed class Legs
 	public Legs( RageSkeleton skeleton, RageAxes axes )
 	{
 		(this.skeleton, this.axes) = (skeleton, axes);
-		// GTA IV's men and women, then everyone in RDR1
-		Both = new[] { "Char_{0}_Thigh Char_{0}_Calf Char_{0}_Foot Char_{0}_Toe0", "Char_{0}_Thigh Char_{0}_Calf Char_{0}_Foot Char_{0}_Toe", "hip_{0} knee_{0} ankle_{0} ball_{0}" }
+		// GTA IV's men and women, then everyone in RDR1, and in GTA V
+		Both = new[] { "SKEL_{0}_Thigh SKEL_{0}_Calf SKEL_{0}_Foot SKEL_{0}_Toe0", "Char_{0}_Thigh Char_{0}_Calf Char_{0}_Foot Char_{0}_Toe0", "Char_{0}_Thigh Char_{0}_Calf Char_{0}_Foot Char_{0}_Toe", "hip_{0} knee_{0} ankle_{0} ball_{0}" }
 			.Select( names => new[] { "L", "R" }.Select( side => names.Replace( "{0}", side ).Split( ' ' ).Select( skeleton.IndexOfName ).ToArray() ).ToArray() )
 			.FirstOrDefault( x => x.All( leg => leg.All( bone => bone >= 0 ) ) )?.Select( x => new Leg( x[0], x[1], x[2], x[3] ) ).ToArray() ?? [];
 		chains = [.. Both.Select( leg =>

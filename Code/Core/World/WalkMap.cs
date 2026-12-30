@@ -41,6 +41,70 @@ internal sealed class WalkTile
 		return MathF.Abs( sum ) / 2;
 	}
 
+	// ---- GTA V
+
+	/// <summary>GTA V's squares are 150 metres, a hundred to a side, and numbered along the rows.</summary>
+	public const int StateAcross = 100;
+	public const float StateSize = 150;
+	public static int StateNumber( float x, float y ) => (int)MathF.Floor( (x + 6000) / StateSize ) is var a and >= 0 and < StateAcross && (int)MathF.Floor( (y + 6000) / StateSize ) is var b and >= 0 and < StateAcross ? b * StateAcross + a : -1;
+	public static string StateFile( int number ) => $"navmesh[{number % StateAcross * 3}][{number / StateAcross * 3}]";
+
+	public static WalkTile ReadState( RageResource r )
+	{
+		var root = r.Root;
+		// Each of these is in several parts
+		byte[] All( uint pointer, int size, string what )
+		{
+			var list = r.U32( root + pointer, what );
+			if ( list == 0 ) return [];
+			uint count = r.U32( list + 8, what ), parts = r.U32( list + 0x10, what ), many = r.U32( list + 0x20, what );
+			if ( count > 1 << 20 || many > 4096 ) throw new RageFormatException( $"{count} {what} in {many} parts" );
+			var made = new byte[count * size];
+			var at = 0;
+			for ( uint i = 0; i < many; i++ )
+			{
+				var length = (int)Math.Min( r.U32( parts + i * 16 + 8, what ) * (uint)size, (uint)(made.Length - at) );
+				if ( length == 0 ) continue;
+				r.Slice( r.U32( parts + i * 16, what ), length, what ).CopyTo( made.AsSpan( at ) );
+				at += length;
+			}
+			return made;
+		}
+		byte[] places = All( 0x70, 6, "corners" ), index = All( 0x80, 2, "corner numbers" ), edges = All( 0x88, 8, "neighbours" ), polys = All( 0x118, 48, "walkable pieces" );
+		var tree = r.U32( root + 0x120, "corner" );
+		if ( places.Length == 0 || index.Length == 0 || polys.Length == 0 || tree == 0 || edges.Length < index.Length * 4 ) return new WalkTile();
+		RVec3 size = r.Vec3( root + 0x60, "size" ), min = r.Vec3( tree, "corner" );
+		var squares = r.Items32( root + 0x98, (int)Math.Min( r.U32( root + 0x94, "neighbours" ), 32 ), "neighbours" );
+		var pieces = new WalkPiece[polys.Length / 48];
+		var closed = new bool[pieces.Length];
+		for ( var i = 0; i < pieces.Length; i++ )
+		{
+			var one = polys.AsSpan( i * 48, 48 );
+			int marks = BitConverter.ToUInt16( one ), count = BitConverter.ToUInt16( one[2..] ) >> 5, first = BitConverter.ToUInt16( one[4..] );
+			var more = BitConverter.ToUInt32( one[36..] );
+			// Too steep to stand on, or water
+			const int steep = 0x40, water = 0x80, footpath = 4, below = 8;
+			const uint inside = 0x40, rails = 0x1000;
+			closed[i] = (marks & (steep | water)) != 0 || first + count > index.Length / 2 || count is < 3 or > 255;
+			if ( !closed[i] ) pieces[i] = new( first, (byte)count, (byte)((marks & footpath) != 0 && (marks & below) == 0 && (more & (inside | rails)) == 0 ? 1 : 0) );
+		}
+		var corners = new RVec3[index.Length / 2];
+		var links = new (int, int)[corners.Length];
+		var mine = (int)r.U32( root + 0x140, "walkable square" );
+		for ( var i = 0; i < corners.Length; i++ )
+		{
+			var v = BitConverter.ToUInt16( index, i * 2 ) * 6;
+			if ( v + 6 > places.Length ) throw new RageFormatException( "a walkable piece has a corner that isn't there" );
+			float At( int k ) => BitConverter.ToUInt16( places, v + k * 2 ) / 65535f;
+			corners[i] = new( min.X + At( 0 ) * size.X, min.Y + At( 1 ) * size.Y, min.Z + At( 2 ) * size.Z );
+			var link = BitConverter.ToUInt32( edges, i * 8 );
+			int area = (int)(link & 31), piece = (int)(link >> 5 & 0x3FFF);
+			var to = area < squares.Length ? (int)squares[area] : -1;
+			links[i] = piece == 0x3FFF || to < 0 || to == mine && (piece >= pieces.Length || closed[piece]) ? (-1, -1) : (to, piece);
+		}
+		return new WalkTile { Corners = corners, Beyond = links, Pieces = pieces };
+	}
+
 	// ---- GTA IV
 
 	/// <summary>GTA IV's squares are 100 metres, 60 to a side, and numbered along the rows.</summary>

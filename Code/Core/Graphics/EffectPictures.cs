@@ -73,7 +73,7 @@ internal static class EffectPictures
 	/// <summary>Takes one off a sheet that has it in rows and columns, as a square. The picture has to be still in memory.</summary>
 	public static RageTexture Cut( RageTexture sheet, int columns, int rows, int column, int row, int size )
 	{
-		var whole = TextureMask.Unpack( sheet.Format, sheet.Width, sheet.Height, sheet.Data );
+		var whole = TextureMask.Unpack( sheet.Format, sheet.Width, sheet.Height, sheet.Pixels );
 		var data = new byte[size * size * 4];
 		float wide = sheet.Width / (float)columns, tall = sheet.Height / (float)rows;
 		for ( var y = 0; y < size; y++ )

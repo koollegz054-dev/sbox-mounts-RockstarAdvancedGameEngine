@@ -5,6 +5,7 @@ using RageMounts.Core.Audio;
 using RageMounts.Core.Cutscenes;
 using RageMounts.Core.Driving;
 using RageMounts.Core.Graphics;
+using RageMounts.Core.Hud;
 using RageMounts.Core.Io;
 using RageMounts.Core.Weapons;
 using RageMounts.Core.World;
@@ -44,7 +45,7 @@ public sealed partial class Rdr1Mount : RageGameMount
 	internal override RageAxes Axes => RageAxes.YUp;
 	internal override string[] DefaultCharacters => ["player_default", "player_default_cs"];
 
-	static readonly string[] VehicleWords = ["wagon", "coach", "cart", "buggy", "truck", "train", "car0", "raft", "canoe"];
+	static readonly string[] VehicleWords = ["wagon", "coach", "cart", "buggy", "truck", "train", "car0", "raft", "canoe", "steamer", "passenger0", "baggage0", "caboose"];
 	static readonly string[] WeaponWords = ["revolver", "pistol", "rifle", "repeater", "carbine", "shotgun", "knife", "tomahawk", "dynamite", "gatling", "lasso", "cannon", "mauser", "schofield", "winchester", "throw_molotov", "melee_torch"];
 
 	protected override void Initialize( InitializeContext context )
@@ -98,7 +99,7 @@ public sealed partial class Rdr1Mount : RageGameMount
 		Register( context );
 		int Count( AssetKind kind ) => Models.Values.Count( x => x.Kind == kind );
 		Say( $"{archives.Count} archives, {names.Known} of {names.Wanted} names recovered, {Count( AssetKind.Weapon )} weapons, {Count( AssetKind.Vehicle )} vehicles, {Count( AssetKind.Character )} characters, {Cutscenes.Count} cutscenes. Nothing was copied or changed." );
-		Say( $"v25 mounted in {times}" );
+		Say( $"v36 mounted in {times}" );
 		IsMounted = archives.Count > 0;
 		return Task.CompletedTask;
 	}
@@ -269,6 +270,18 @@ public sealed partial class Rdr1Mount : RageGameMount
 		return scene;
 	}
 
+	/// <summary>What the game has written down, out of the files that are asked for: one for each mission, and "global" for everything else.</summary>
+	internal override Core.Missions.GameTexts ReadTexts( string[] parts )
+	{
+		var all = new Dictionary<uint, string>();
+		foreach ( var part in parts )
+		{
+			if ( Find( $"{part}_win32.strtbl" ) is not { } file ) { SayOnce( $"there's no '{part}' among its texts" ); continue; }
+			foreach ( var (label, text) in Try( file.Name, () => RdrText.Read( file.Read() ) ) ?? [] ) all[label] = text;
+		}
+		return all.Count == 0 ? null : new( all );
+	}
+
 	internal override RageFile FindClips( string name ) => Files.Get( name, ".was" ) ?? Files.Get( name, ".wcdt" );
 
 	internal override Recording ReadCutsceneAudio( string name )
@@ -302,6 +315,37 @@ public sealed partial class Rdr1Mount : RageGameMount
 		List<SoundTable> Read( params string[] names ) => names.Select( x => Find( x ) ).FirstOrDefault( x => x is not null ) is { } file && Try( file.Name, () => new SoundTable( file.Read() ) ) is { } list ? [list] : [];
 		return (Read( "sounds.dat20" ), Read( "game.dat46", "game.dat45" ));
 	}
+
+	/// <summary>They're six brush strokes in the file its whole display is in, and the only pictures of that size there.</summary>
+	internal override List<RageTexture> ReadMarks() => Find( "mp_hud.wsf" ) is not { } file ? [] : Try( file.Name, () =>
+		TextureReader.Search( file.ReadResource(), Game, ( name, width, height ) => name.StartsWith( "mp_hud_" ) && width == 96 && height == 96 ), [] );
+
+	/// <summary>All of its letters are in one file, each kind on a sheet of its own, and most of them for languages far from this one.</summary>
+	internal override LetterSheet ReadLetters() => Find( "fontTexDict.wtd" ) is not { } file ? null : Try( file.Name, () =>
+	{
+		using var sheets = file.OpenResource();
+		return LetterSheet.Open( GameFont.Narrow, TextureReader.ReadOne( sheets, Game, "rdr2narrow.charset_0" ) );
+	} );
+	internal override RageTexture ReadIcon( string weapon ) => WeaponDial.Picture( weapon ) is { } name && Find( $"{name}.wtd" ) is { } file ? Decode( file )?.Values.FirstOrDefault() : null;
+	internal override List<RageTexture> ReadDial() => Find( "mp_hud.wsf" ) is not { } file ? [] : Try( file.Name, () => { using var display = file.OpenResource(); return WeaponDial.Parts( display ); }, [] );
+
+	/// <summary>The credits' own screen has the game's name in it, and everybody else's.</summary>
+	const string CreditsScreen = "credits.wsf";
+
+	internal override RageTexture ReadTitle( string name )
+	{
+		if ( name == CutsceneScore.Name )
+			return Find( CreditsScreen ) is not { } screen ? null : Try( screen.Name, () => TextureReader.Search( screen.ReadResource(), Game, ( _, width, height ) => width == 1024 && height == 512 ), [] ).FirstOrDefault();
+		return Find( $"{name}.wtd" ) is { } file ? Decode( file )?.Values.FirstOrDefault() : null;
+	}
+
+	internal override List<CreditLine> ReadCredits() => Find( CreditsScreen ) is not { } file ? [] : Try( file.Name, () =>
+	{
+		// What everybody did is written in the player's own language, with all of the game's other texts
+		var texts = ReadTexts( ["global"] );
+		var movie = file.ReadResource();
+		return RdrCredits.Read( movie.Slice( RageResource.VirtualBase, movie.Available( RageResource.VirtualBase ), "credits" ), x => x.StartsWith( "Credit" ) ? texts?[x] : null );
+	}, [] );
 
 	internal override byte[] ReadSpeechList() => Find( "speech.dat" )?.Read();
 

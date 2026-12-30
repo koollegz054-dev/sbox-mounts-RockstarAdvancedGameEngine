@@ -8,7 +8,7 @@ namespace RageMounts.Gameplay;
 /// of it, <see cref="RageController"/> only passes on which keys are down.
 /// </summary>
 [Title( "RAGE Pawn" ), Category( "RAGE" ), Icon( "directions_walk" )]
-public sealed class RagePawn : Component
+public sealed class RagePawn : Rung4
 {
 	const float Gravity = 800, StandingHeight = 70, CrouchedHeight = 46;
 
@@ -46,7 +46,7 @@ public sealed class RagePawn : Component
 		pawn.body = root.AddComponent<CharacterController>();
 		(pawn.body.Radius, pawn.body.Height, pawn.body.StepHeight, pawn.body.GroundAngle, pawn.body.Bounciness) = (11, StandingHeight, 18, 47, 0);
 		// The player that isn't being played is here too
-		pawn.body.IgnoreLayers = new TagSet { "player", "trigger" };
+		pawn.body.IgnoreLayers = new TagSet { "player", "trigger", WorldDoors.Tag };
 
 		// Turned on its own, as what's above stays upright and square to the world
 		var figure = new GameObject( root, true, "Body" );
@@ -108,6 +108,14 @@ public sealed class RagePawn : Component
 		behind = Math.Clamp( behind.LerpTo( 0, Math.Min( 1, delta * 11 ) ), -20, 20 );
 		(floor, onFloor, floorAt) = body.IsOnGround && body.GroundObject.IsValid() ? (body.GroundObject, body.GroundObject.WorldTransform.PointToLocal( WorldPosition ), WorldPosition) : default;
 		Show();
+	}
+
+	/// <summary>Moves them a little without a step, as far as there's room.</summary>
+	internal void Slide( Vector3 to )
+	{
+		if ( (to - WorldPosition).Length < 0.02f ) return;
+		body.MoveTo( to, false );
+		if ( floor.IsValid() ) (onFloor, floorAt) = (floor.WorldTransform.PointToLocal( WorldPosition ), WorldPosition);
 	}
 
 	/// <summary>Turns the body the way they face, and poses it.</summary>

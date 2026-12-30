@@ -16,6 +16,8 @@ internal readonly record struct RVec3( float X, float Y, float Z )
 internal readonly record struct RVec4( float X, float Y, float Z, float W )
 {
 	public RVec3 Xyz => new( X, Y, Z );
+	public static RVec4 operator +( RVec4 a, RVec4 b ) => new( a.X + b.X, a.Y + b.Y, a.Z + b.Z, a.W + b.W );
+	public static RVec4 operator *( RVec4 a, float b ) => new( a.X * b, a.Y * b, a.Z * b, a.W * b );
 }
 
 internal readonly record struct RQuat( float X, float Y, float Z, float W )

@@ -36,7 +36,7 @@ public sealed class RageWeapon : BaseCombatWeapon
 			{
 				RageEffects.Read( source, spec );
 				var (script, things) = source.Sounds.Lists;
-				return WeaponVoice.Of( spec, things, script.Has );
+				return WeaponVoice.Of( spec, things, script );
 			} );
 			await source.Sounds.Fetch( voice.All );
 		}

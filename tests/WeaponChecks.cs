@@ -18,6 +18,7 @@ static class WeaponChecks
 		( "Recordings are mixed in time and at the right speed", Mixing ),
 		( "GTA IV's animations say when things happen in them", Moments ),
 		( "Guns fire as fast as they should, run out and are loaded again", Shooting ),
+		( "Going from one gun to another is one movement", Switching ),
 		( "Guns that take one round at a time can be fired halfway through", OneByOne ),
 		( "Blows land once, and what's thrown leaves the hand once", BlowsAndThrows ),
 		( "Riders aim to the side they look at", Riding )
@@ -243,6 +244,26 @@ static class WeaponChecks
 		var over = new List<Happening>();
 		for ( var i = 0; i < 90 && !hands.Play.PutAway( over ); i++ ) hands.For( 1 / 60f );
 		Check.Equal( (false, 1), (hands.Play.InHand, hands.Count( Happens.Hidden ) + over.Count( x => x.What == Happens.Hidden )) );
+	}
+
+	static void Switching()
+	{
+		var spec = Pistol();
+		var hands = new Hands( spec, Arms( spec, Handgun ), 3, 4 ).For( 0.8f );
+		var (over, layers, was, put) = (new List<Happening>(), new List<Layer>(), new Dictionary<string, float>(), false);
+		// Nothing they show comes or goes at once, whichever half of it they're at
+		for ( var i = 0; i < 120; i++ )
+		{
+			if ( !put && hands.Play.PutAway( over ) ) { put = true; hands.Play.Take( spec, Arms( spec, [.. Handgun.Select( x => Marked( "other_" + x.Name, x.Duration, (0.3f, CueFlags.Shown), (0.4f, CueFlags.Hidden) ) )] ), 3, 4 ); }
+			hands.Play.Advance( 1 / 60f, new Order( false, false, false, false, false, false, null ), over );
+			hands.Play.Collect( layers );
+			var now = layers.GroupBy( x => x.Clip.Name ).ToDictionary( x => x.Key, x => x.Sum( y => y.Weight ) );
+			foreach ( var name in now.Keys.Union( was.Keys ) )
+				if ( now.Count > 0 && was.Count > 0 && MathF.Abs( now.GetValueOrDefault( name ) - was.GetValueOrDefault( name ) ) > 0.3f )
+					throw new InvalidOperationException( $"{name} goes from {was.GetValueOrDefault( name ):0.00} to {now.GetValueOrDefault( name ):0.00} at once" );
+			was = now;
+		}
+		Check.Equal( (true, true, Gunplay.Doing.Ready), (put, hands.Play.InHand, hands.Play.State) );
 	}
 
 	static RageClip Plain( string name, float seconds ) => MovementChecks.Clip( name, seconds, (TrackId.MoverPosition, 0, _ => [0, 0, 0]) );

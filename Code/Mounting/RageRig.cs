@@ -9,7 +9,7 @@ namespace RageMounts.Mounting;
 /// them into each, a rig poses its renderer from a clip while it plays.
 /// </summary>
 /// <param name="controls">What moves their face, if it isn't animated bone by bone.</param>
-internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] names, FaceControls controls = null )
+internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] names, FaceControls controls = null, Expressions7 expressions = null )
 {
 	static readonly Dictionary<string, RageRig> Known = new( StringComparer.OrdinalIgnoreCase );
 
@@ -23,6 +23,8 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 
 	internal RageSkeleton Skeleton => skeleton;
 	internal RageAxes Axes => axes;
+	/// <summary>Whether it's in somebody's hand, so that its animations don't take it anywhere. GTA V's are all made a metre up.</summary>
+	internal bool Carried { get; set; }
 	public int IndexOf( ushort id ) => skeleton.IndexOfId( id );
 
 	/// <summary>Works out every bone in model space.</summary>
@@ -30,6 +32,7 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 	public void Evaluate( RageClip clip, float time, RageClip face = null )
 	{
 		Read( clip, time, face, local );
+		expressions?.Work( skeleton, clip, time, local );
 		Hang();
 	}
 
@@ -56,15 +59,17 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 	public void Evaluate( IReadOnlyList<Layer> layers )
 	{
 		Blend( layers, local );
+		expressions?.Work( skeleton, null, 0, local, face: false );
 		Hang();
 	}
 
-	void Blend( IReadOnlyList<Layer> layers, (RVec3 Position, RQuat Rotation)[] into )
+	/// <param name="under">What they do otherwise, for whatever an animation leaves alone.</param>
+	void Blend( IReadOnlyList<Layer> layers, (RVec3 Position, RQuat Rotation)[] into, (RVec3 Position, RQuat Rotation)[] under = null )
 	{
 		var total = 0f;
 		foreach ( var layer in layers )
 		{
-			Read( layer.Clip, layer.Time, null, total == 0 ? into : other, layer );
+			Read( layer.Clip, layer.Time, null, total == 0 ? into : other, layer, under );
 			total += layer.Weight;
 			if ( total == layer.Weight ) continue;
 			var share = layer.Weight / total;
@@ -93,7 +98,9 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 			raised ??= new (RVec3, RQuat)[local.Length];
 			ahead.Clear();
 			foreach ( var layer in upper ) ahead.Add( layer with { Heading = layer.Heading + layer.Clip.Facing( axes ) } );
-			Blend( ahead, raised );
+			// Most of what GTA V has for carrying a weapon or putting it away says nothing about their hips and which way they face.
+			// That's up to their legs then. How they were modelled is backwards.
+			Blend( ahead, raised, local );
 			// How the lowest of the spine stands in each of them, which is measured from the ground and not from the hips
 			var top = Spine[0];
 			var (from, to) = (Standing( local, top ), Standing( raised, top ));
@@ -106,6 +113,7 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 			var hips = Standing( local, skeleton.Bones[top].Parent );
 			local[top] = (local[top].Position, (hips.Inverse() * RQuat.Blend( from, to, Math.Max( share, whole ) )).Normalized());
 		}
+		expressions?.Work( skeleton, null, 0, local, face: false );
 		Hang();
 	}
 	(RVec3 Position, RQuat Rotation)[] raised;
@@ -115,7 +123,7 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 	public void Hold( Layer? around ) => holding = around;
 	Layer? holding;
 	/// <summary>Everything that hangs from the right hand, but not the hand itself.</summary>
-	int[] Fingers => fingers ??= new[] { "Char_R_Hand", "wrist_r" }.Select( skeleton.IndexOfName ).FirstOrDefault( x => x >= 0, -1 ) is var top and >= 0 ? [.. From( top ).Where( x => x != top )] : [];
+	int[] Fingers => fingers ??= new[] { "Char_R_Hand", "wrist_r", "SKEL_R_Hand" }.Select( skeleton.IndexOfName ).FirstOrDefault( x => x >= 0, -1 ) is var top and >= 0 ? [.. From( top ).Where( x => x != top )] : [];
 	int[] fingers;
 
 	/// <summary>Which way a bone is turned, before everything is put together.</summary>
@@ -127,7 +135,7 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 	}
 
 	/// <summary>The bones of their back, from the hips up. Empty for what has none these games know.</summary>
-	public int[] Spine => spine ??= new[] { "Char_Spine Char_Spine1 Char_Spine2 Char_Spine3", "spine00 spine01 spine02 spine03" }
+	public int[] Spine => spine ??= new[] { "Char_Spine Char_Spine1 Char_Spine2 Char_Spine3", "spine00 spine01 spine02 spine03", "SKEL_Spine_Root SKEL_Spine0 SKEL_Spine1 SKEL_Spine2 SKEL_Spine3" }
 		.Select( x => x.Split( ' ' ).Select( skeleton.IndexOfName ).Where( i => i >= 0 ).ToArray() ).FirstOrDefault( x => x.Length > 1 ) ?? [];
 	int[] spine;
 
@@ -142,11 +150,16 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 	readonly Dictionary<int, HashSet<int>> under = [];
 
 	/// <summary>The right hand, where a gun goes. Minus one if they have none these games know.</summary>
-	public int Hand => hand ??= new[] { "Char_R_Hand", "wrist_r_Attachment", "wrist_r" }.Select( skeleton.IndexOfName ).Where( x => x >= 0 ).FirstOrDefault( -1 );
+	public int Hand => hand ??= new[] { "Char_R_Hand", "wrist_r_Attachment", "wrist_r", "PH_R_Hand", "SKEL_R_Hand" }.Select( skeleton.IndexOfName ).Where( x => x >= 0 ).FirstOrDefault( -1 );
 	int? hand;
 
 	/// <summary>Which way something goes, in degrees to the left and up.</summary>
 	internal static (float Yaw, float Pitch) Way( Vector3 v ) => (MathF.Atan2( v.y, v.x ) * (180 / MathF.PI), MathF.Atan2( v.z, MathF.Sqrt( v.x * v.x + v.y * v.y ) ) * (180 / MathF.PI));
+
+	/// <summary>Remembers how they are, so that something can be tried out, and has them that way again.</summary>
+	public void Keep() => pose.CopyTo( kept ??= new (RVec3, RQuat)[pose.Length], 0 );
+	public void Back() => kept?.CopyTo( pose, 0 );
+	(RVec3, RQuat)[] kept;
 
 	/// <summary>Twists their back, a little in every bone of it, without leaning them over.</summary>
 	/// <param name="yaw">Degrees to the left.</param>
@@ -167,8 +180,10 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 	}
 
 	/// <param name="inPlace">For someone who's being moved, how far the animation has turned them and whether they're in the air.</param>
-	void Read( RageClip clip, float time, RageClip face, (RVec3, RQuat)[] into, Layer? inPlace = null )
+	/// <param name="under">How they are otherwise, for the bones it says nothing about. Only for games where that means something.</param>
+	void Read( RageClip clip, float time, RageClip face, (RVec3, RQuat)[] into, Layer? inPlace = null, (RVec3 Position, RQuat Rotation)[] under = null )
 	{
+		if ( clip is not { Loose: true } ) under = null;
 		var expressive = controls is not null && controls.Work( clip, time );
 		for ( var i = 0; i < into.Length; i++ )
 		{
@@ -187,7 +202,13 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 				position = controls.Position( bone.Id, bone.Position ) ?? position;
 				rotation = controls.Rotation( bone.Id, bone.Rotation ) ?? rotation;
 			}
-			if ( bone.Parent < 0 && clip?.Position( TrackId.MoverPosition, 0, time ) is { } travel )
+			if ( under is not null && animated is null )
+			{
+				into[i] = under[i];
+				// One that keeps a sleeve from wringing goes with the arm, which this does move
+				if ( with < 0 || clip.Rotation( TrackId.BoneRotation, skeleton.Bones[with].Id, time ) is null ) continue;
+			}
+			if ( bone.Parent < 0 && !Carried && clip?.Position( TrackId.MoverPosition, 0, time ) is { } travel )
 			{
 				var turn = clip.Rotation( TrackId.MoverRotation, 0, time ) ?? RQuat.Identity;
 				if ( inPlace is { } layer )
@@ -318,6 +339,18 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 			return Degrees.Wrap( MathF.Atan2( across.y, across.x ) * (180 / MathF.PI) - 90 );
 		}
 	}
+	/// <summary>Which way their chest faces, the same way. Null for all but GTA V's.</summary>
+	public float? Chest
+	{
+		get
+		{
+			shoulders ??= (skeleton.IndexOfName( "SKEL_L_Clavicle" ), skeleton.IndexOfName( "SKEL_R_Clavicle" ));
+			if ( shoulders is not (>= 0, >= 0) ) return null;
+			var across = Bone( shoulders.Value.Left ).Position - Bone( shoulders.Value.Right ).Position;
+			return Degrees.Wrap( MathF.Atan2( across.y, across.x ) * (180 / MathF.PI) - 90 );
+		}
+	}
+	(int Left, int Right)? shoulders;
 	/// <summary>Where the ball of a foot is, in model space, and how far off the ground that is when they stand.</summary>
 	public (Vector3 Place, float Height) Foot( int side )
 	{
@@ -384,7 +417,7 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 	{
 		// s&box describes these as being in the world, but takes them relative to the model, as its own ragdolls give them
 		var model = renderer.WorldTransform;
-		for ( var i = 0; i < pose.Length; i++ )
+		for ( var i = 0; i < Math.Min( pose.Length, RageModelLoader.MostBones ); i++ )
 			renderer.TrySetBoneTransform( names[i], model.ToLocal( root.ToWorld( Bone( i ) ) ) );
 	}
 
@@ -395,7 +428,7 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 	public void Apply( SkinnedModelRenderer renderer, Transform root, Transform[] from, float share )
 	{
 		var model = renderer.WorldTransform;
-		for ( var i = 0; i < pose.Length; i++ )
+		for ( var i = 0; i < Math.Min( pose.Length, RageModelLoader.MostBones ); i++ )
 		{
 			var to = root.ToWorld( Bone( i ) );
 			renderer.TrySetBoneTransform( names[i], model.ToLocal( new Transform( Vector3.Lerp( from[i].Position, to.Position, share ), Rotation.Slerp( from[i].Rotation, to.Rotation, share ) ) ) );

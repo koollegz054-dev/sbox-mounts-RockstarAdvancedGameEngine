@@ -29,7 +29,7 @@ static class SceneryChecks
 	static WorldMap Row() => new WorldMap
 	{
 		ZUp = true, Kinds = [Kind( "near" ), Kind( "low" ), Kind( "tower" ), Kind( "distant" )],
-		Nodes = [Far( 0, 100, 10 ), Far( 1, 700, 20 ), Far( 2, 700, 160 ), Far( 3, 1200, 160 )], Roots = [0, 1, 2, 3]
+		Nodes = (WorldNode[])[Far( 0, 100, 10 ), Far( 1, 700, 20 ), Far( 2, 700, 160 ), Far( 3, 1200, 160 )], Roots = [0, 1, 2, 3]
 	}.Sorted();
 
 	static void Haze()

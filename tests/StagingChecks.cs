@@ -28,7 +28,7 @@ static class StagingChecks
 		{
 			ZUp = true,
 			Kinds = [Kind( "lod_block", true ), Kind( "house" ), Kind( "lamp" ), Kind( "shed" )],
-			Nodes = [Node( 0, new( 200, 0, 0 ), 900, 40 ) with { Split = 100, First = 1, Count = 1 }, Node( 1, new( 200, 0, 0 ), 100 ), Node( 2, new( -40, 0, 0 ), 50 ), Node( 3, new( 5000, 0, 0 ), 60 )],
+			Nodes = (WorldNode[])[Node( 0, new( 200, 0, 0 ), 900, 40 ) with { Split = 100, First = 1, Count = 1 }, Node( 1, new( 200, 0, 0 ), 100 ), Node( 2, new( -40, 0, 0 ), 50 ), Node( 3, new( 5000, 0, 0 ), 60 )],
 			Roots = [0, 2, 3],
 			// A wall that hides the lamp from the first place, but not from the other
 			Walls = [new( new( -20, 0, 0 ), new( 1, 30, 30 ), 0, 1 )]
@@ -61,7 +61,7 @@ static class StagingChecks
 			ZUp = true,
 			// RDR1's props have no number of their own on its map
 			Kinds = [Kind( "table" ), new() { Name = "p_gen_chair03x" }, Kind( "shop" ), Kind( "shelf" )],
-			Nodes = [Node( 0, new( 10, 0, 0 ), 50 ), Node( 0, new( 14, 0, 0 ), 50 ), Node( 1, new( 10, 2, 0 ), 50 ), Node( 2, new( 20, 0, 0 ), 50 ) with { First = 4, Count = 2 }, Node( 3, new( 21, 0, 0 ), 50 ), Node( 3, new( 22, 0, 0 ), 50 ), Node( 0, new( 900, 0, 0 ), 50 )],
+			Nodes = (WorldNode[])[Node( 0, new( 10, 0, 0 ), 50 ), Node( 0, new( 14, 0, 0 ), 50 ), Node( 1, new( 10, 2, 0 ), 50 ), Node( 2, new( 20, 0, 0 ), 50 ) with { First = 4, Count = 2 }, Node( 3, new( 21, 0, 0 ), 50 ), Node( 3, new( 22, 0, 0 ), 50 ), Node( 0, new( 900, 0, 0 ), 50 )],
 			Roots = [0, 1, 2, 3, 6]
 		}.Sorted();
 		var spot = new WorldSpot( map, default, 60 );
@@ -87,7 +87,7 @@ static class StagingChecks
 		{
 			ZUp = true,
 			Kinds = [Kind( "road" ), Kind( "clubhouse" ), Kind( "bin" ), Kind( "lod_road", true ), Kind( "fence" )],
-			Nodes = [Node( 0, new( 0, 0, 0 ), 50 ), Node( 1, new( 10, 0, 0 ), 50 ), Node( 2, new( 20, 0, 0 ), 50 ), Node( 2, new( 21, 0, 0 ), 50 ), Node( 3, new( 0, 0, 0 ), 50 ), Node( 4, new( 58, 0, 0 ), 50 )],
+			Nodes = (WorldNode[])[Node( 0, new( 0, 0, 0 ), 50 ), Node( 1, new( 10, 0, 0 ), 50 ), Node( 2, new( 20, 0, 0 ), 50 ), Node( 2, new( 21, 0, 0 ), 50 ), Node( 3, new( 0, 0, 0 ), 50 ), Node( 4, new( 58, 0, 0 ), 50 )],
 			Roots = [0, 1, 2, 3, 4, 5]
 		}.Sorted();
 		var club = RageHash.Of( "clubhouse" );

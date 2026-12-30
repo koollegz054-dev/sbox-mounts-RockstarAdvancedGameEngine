@@ -6,6 +6,7 @@ using RageMounts.Core.Audio;
 using RageMounts.Core.Cutscenes;
 using RageMounts.Core.Driving;
 using RageMounts.Core.Graphics;
+using RageMounts.Core.Hud;
 using RageMounts.Core.Io;
 using RageMounts.Core.Weapons;
 using RageMounts.Core.World;
@@ -107,7 +108,7 @@ public sealed partial class Gta4Mount : RageGameMount
 
 		int Count( AssetKind kind ) => Models.Values.Count( x => x.Kind == kind );
 		Say( $"{archives} archives, {Count( AssetKind.Weapon )} weapons, {Count( AssetKind.Vehicle )} vehicles, {Count( AssetKind.Character )} characters, {Cutscenes.Count} cutscenes, {audio.Count} sound files. Nothing was copied or changed." );
-		Say( $"v25 mounted in {times}" );
+		Say( $"v36 mounted in {times}" );
 		IsMounted = Models.Count > 0;
 		if ( !IsMounted ) Warn( "no models were found. Run the probe in tests/ to see which archives didn't read." );
 		return Task.CompletedTask;
@@ -146,7 +147,8 @@ public sealed partial class Gta4Mount : RageGameMount
 		// Hashed names can repeat between archives, so those are told apart by where they came from
 		var prefix = System.IO.Path.GetFileNameWithoutExtension( path );
 		foreach ( var entry in rpf.Files )
-			if ( entry.StoredSize > 0 ) add( new RageFile( $"{path}|{entry.Path}", rpf.Header.HasHashedNames ? $"{prefix}_{entry.Path.Replace( '/', '_' )}" : entry.Name, () => ReadRpf( path, rpf, entry ) ) );
+			if ( entry.StoredSize > 0 ) add( new RageFile( $"{path}|{entry.Path}", rpf.Header.HasHashedNames ? $"{prefix}_{entry.Path.Replace( '/', '_' )}" : entry.Name, () => ReadRpf( path, rpf, entry ),
+				rpf.Header.AreFilesEncrypted || !entry.IsResource && entry.IsCompressed || entry.StoredSize != entry.LogicalSize ? null : () => Borrow( path, entry.DataOffset, (int)entry.StoredSize ) ) );
 		return true;
 	} );
 
@@ -238,6 +240,15 @@ public sealed partial class Gta4Mount : RageGameMount
 				}
 	}
 
+	internal override LetterSheet ReadLetters() => Base.Files.Get( "fonts.wtd" ) is { } file && Decode( file )?.GetValueOrDefault( "font1" ) is { } sheet
+		? Try( file.Name, () => LetterSheet.Open( GameFont.Heading( BaseText( "common/data/fonts.dat" ) ), sheet ) ) : null;
+	/// <summary>Each gun has its own among the textures of its model. Bare hands have theirs with the rest of the display.</summary>
+	internal override RageTexture ReadIcon( string weapon )
+	{
+		if ( weapon is null ) return Base.Files.Get( "hud.wtd" ) is { } display ? Decode( display )?.GetValueOrDefault( "fist_icon" ) : null;
+		return Models.GetValueOrDefault( weapon )?.Textures is { } file ? Decode( file )?.Values.FirstOrDefault( x => x.Name.EndsWith( "icon", StringComparison.OrdinalIgnoreCase ) ) : null;
+	}
+
 	internal override (List<SoundTable> Sounds, List<SoundTable> Things) ReadSoundLists()
 	{
 		var (sounds, things) = (new List<SoundTable>(), new List<SoundTable>());
@@ -251,6 +262,14 @@ public sealed partial class Gta4Mount : RageGameMount
 
 	internal override byte[] ReadSpeechList() => Storage.Find( "pc/audio/config", "speech.dat" ).FirstOrDefault() is { } path ? ReadRange( path, 0, -1 ) : null;
 
+	/// <summary>In English, or whatever language there is.</summary>
+	internal override Core.Missions.GameTexts ReadTexts( string[] parts )
+	{
+		var files = Storage.Find( "common/text", "*.gxt" ).OrderBy( x => x, StringComparer.OrdinalIgnoreCase ).ToArray();
+		var path = files.FirstOrDefault( x => x.EndsWith( "american.gxt", StringComparison.OrdinalIgnoreCase ) ) ?? files.FirstOrDefault();
+		return path is null ? null : new( ReadRange( path, 0, -1 ), parts );
+	}
+
 	internal override List<(uint Wave, short[] Samples, int Rate, float Loud, int Loop)> ReadSounds( string bank, HashSet<uint> wanted )
 	{
 		// Their archives only keep hashes of the names inside them
@@ -258,7 +277,7 @@ public sealed partial class Gta4Mount : RageGameMount
 		var hash = RageHash.Of( parts[^1] ).ToString( "x8" );
 		var file = audio.All.FirstOrDefault( x => x.Name.StartsWith( parts[0], StringComparison.OrdinalIgnoreCase ) && System.IO.Path.GetFileNameWithoutExtension( x.Name ).EndsWith( hash, StringComparison.OrdinalIgnoreCase ) );
 		if ( file is null ) { SayOnce( $"there's no '{bank}' among the sound files" ); return []; }
-		return [.. GtaAudio.ReadBank( file.Read(), x => SayOnce( $"{bank}: {x}" ), wanted.Contains ).Select( x =>
+		return [.. file.Look( all => GtaAudio.ReadBank( all, x => SayOnce( $"{bank}: {x}" ), wanted.Contains ) ).Select( x =>
 		{
 			var samples = new short[x.Samples.Length / 2];
 			for ( var i = 0; i < samples.Length; i++ ) samples[i] = BitConverter.ToInt16( x.Samples, i * 2 );

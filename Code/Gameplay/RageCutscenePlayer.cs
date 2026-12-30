@@ -51,7 +51,16 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 	/// <summary>Milliseconds a frame to spend on the next section. Less once the scene is playing, so it stays smooth.</summary>
 	double Budget => started ? 2 : 6;
 
-	internal static readonly string[] Games = ["gtaiv", "rdr1"];
+	internal static readonly string[] Games = ["gtaiv", "rdr1", "gtav"];
+
+	/// <summary>Whether the next one is only to get ready, as there's something else to see until then.</summary>
+	internal static bool Held { get; set; }
+	/// <summary>Whether it's as good as playing, and only waits for that.</summary>
+	internal static bool Waits { get; private set; }
+	/// <summary>Whether somebody had seen enough of the last one.</summary>
+	internal static bool Skipped { get; private set; }
+	/// <summary>How far through the one that's playing is, from 0 to 1.</summary>
+	internal static float Through { get; private set; }
 
 	/// <summary>Whether one is on, or about to be. Nobody should be walking about meanwhile.</summary>
 	internal static bool Playing( Scene scene ) => scene.GetAllComponents<RageCutscenePlayer>().Any();
@@ -61,6 +70,9 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 
 	/// <summary>Whether there's a picture on, which has all of its own sound and nobody else's.</summary>
 	internal static bool Showing => Setting is not null;
+
+	/// <summary>What's still being loaded for one that hasn't started, or null.</summary>
+	internal static string Progress { get; private set; }
 
 	/// <summary>Which game the scene is from. Null looks for it in each.</summary>
 	public string Mount { get; set; }
@@ -78,20 +90,30 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 		public RageClip Face;
 		/// <summary>Models to change into, when someone changes clothes or gets hurt.</summary>
 		public List<(float Start, Model Model)> Looks = [];
+		/// <summary>Paths of those, and whoever it was in the section before, who only carries on.</summary>
+		public string Wears;
+		public Performer Before;
 	}
 
 	sealed class Loaded
 	{
 		public CutsceneSection Info;
 		public GameObject Root;
+		/// <summary>What the set is in. Sections in the same place have one between them.</summary>
+		public GameObject Set;
+		/// <summary>Everything of the set by its model and place, and those that the section before didn't have.</summary>
+		public Dictionary<(string Path, Transform Place), GameObject> Pieces = [];
+		public List<GameObject> Fresh = [];
+		/// <summary>Its number in <see cref="around"/>, if that has its set instead.</summary>
+		public int Around;
 		public List<Performer> Performers = [];
 		public List<TimedClip> Camera;
 		public List<(float Delay, SoundFile Sound)> Recordings = [];
 		public List<(RageClip Clip, SpotLight Spot, PointLight Point)> Lights = [];
+		/// <summary>Those that go on and off with every cut, which are GTA V's.</summary>
+		public List<(ListedLight Light, GameObject At)> Timed = [];
 		public GameObject Fill;
 		public SceneEffects Effects;
-		/// <summary>Whether it's already waiting out of sight, see <see cref="Prepare"/>.</summary>
-		public bool Waiting;
 		/// <summary>Paths of the models this uses.</summary>
 		public HashSet<string> Models = [];
 		/// <summary>For one on the map: which of its nodes aren't there meanwhile, and where nobody else can be.</summary>
@@ -104,6 +126,17 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 
 	/// <summary>Built models by path. Sections in the same place share most of theirs.</summary>
 	readonly Dictionary<string, Model> models = new( StringComparer.OrdinalIgnoreCase );
+	/// <summary>How many sections there have been, and which of them last used each model.</summary>
+	readonly Dictionary<string, int> used = new( StringComparer.OrdinalIgnoreCase );
+	int shown;
+	/// <summary>The set of one of GTA V's, which comes while the scene plays.</summary>
+	SceneSet around;
+	/// <summary>Whether it has run out of memory, so there had better not be anything that isn't needed.</summary>
+	bool strained;
+	/// <summary>Sections to keep a model for that nothing needs. The camera often comes back to what it has just turned away from.</summary>
+	const int Spare = 2;
+	/// <summary>Where the next section waits: far enough not to be seen, but in the world, so it's on the graphics card by the time it's shown.</summary>
+	static readonly Vector3 Aside = Vector3.Right * 40000;
 
 	/// <summary>Where on whom effects have drawn blood, on top of what the scene lists. In inches, as they were modelled.</summary>
 	readonly List<(float Start, int Actor, Vector3 Place)> drawn = [];
@@ -140,12 +173,20 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 	/// <summary>Since when it has been waiting for the next section, and when it was over. Negative if that's not so.</summary>
 	float held = -1, over = -1;
 
+	/// <summary>The music that isn't in its recordings, what's written over it, and since when the credits have been rolling.</summary>
+	CutsceneScore score;
+	Titles titles;
+	float rolling = -1;
+	/// <summary>Whether the music is this one's own to start and stop.</summary>
+	bool Conducts => score is not null && !Score.Kept;
+
 	// Above everything else that wants the camera
 	int ICameraModifier.CameraOrder => 10000;
 
 	protected override void OnEnabled()
 	{
 		WorldPosition = Stage;
+		(Waits, Skipped, Through) = (false, false, 0);
 		_ = Begin();
 	}
 
@@ -153,9 +194,12 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 	{
 		sound?.Stop( 0.2f );
 		sound = null;
-		current?.Root?.Destroy();
+		Strike( current );
 		current = null;
-		Setting = null;
+		around?.Dispose();
+		around = null;
+		(Setting, Progress, Waits, WorldAir.Ending) = (null, null, false, false);
+		if ( Conducts ) Score.Stop( 1 );
 		if ( frozen.IsValid() ) (frozen.UseInputControls, frozen.UseLookControls) = controls;
 		frozen = null;
 		// However it ends, the map and everyone on it are as they were
@@ -169,7 +213,7 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 	async Task Begin()
 	{
 		try { await Start(); }
-		catch ( Exception e ) when ( e is not TaskCanceledException ) { Fail( $"'{SceneName}' couldn't be loaded: {e.Message}" ); }
+		catch ( Exception e ) when ( e is not OperationCanceledException ) { Fail( $"'{SceneName}' couldn't be loaded: {e.Message}" ); }
 	}
 
 	async Task Start()
@@ -191,10 +235,12 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 		scene = await GameTask.RunInThreadAsync( () => source.ReadCutscene( SceneName ) );
 		if ( !this.IsValid() ) return;
 		if ( scene is null || scene.Duration <= 0 ) { Fail( $"'{SceneName}' couldn't be read" ); return; }
+		await ReadScore();
+		if ( !this.IsValid() ) return;
 		if ( RageSystem.CutsceneOnMap && RageWorld.Current is { } open && open.IsValid() && open.Ready && open.Host == source && scene.Sections.All( x => IsPlace( x.Offset ) ) ) map = open;
 
 		var first = await Load( scene.Sections[0] );
-		if ( !this.IsValid() ) { first?.Root?.Destroy(); return; }
+		if ( !this.IsValid() ) { Strike( first ); return; }
 		if ( first is null ) { Fail( $"'{SceneName}' has nothing to show" ); return; }
 
 		frozen = Scene.GetAllComponents<PlayerController>().FirstOrDefault( x => !x.IsProxy );
@@ -204,9 +250,8 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 			(frozen.UseInputControls, frozen.UseLookControls) = (false, false);
 			frozen.WishVelocity = 0;
 		}
-		// s&box sends models to the graphics card a few at a time once they're in the scene, so without this the first shot
-		// starts empty and fills in
-		Prepare( first );
+		// s&box sends models to the graphics card a few at a time once they're in the scene, so without waiting the first shot
+		// would start empty and fill in
 		status = "Getting everyone in place";
 		nextPlan = 0;
 		planned = first;
@@ -222,10 +267,29 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 		// Without this whatever the sun doesn't reach is pitch black. It takes the place of all other light from the sky though,
 		// everywhere in the scene, so not where one of the games' own skies sees to that.
 		if ( !Scene.GetAllComponents<WorldAir>().Any() ) new GameObject( GameObject, true, "Sky" ).AddComponent<AmbientLight>().Color = new Color( 0.30f, 0.34f, 0.40f );
+		for ( Waits = true; Held; await Task.FrameEnd() ) if ( !this.IsValid() ) return;
+		if ( !this.IsValid() ) return;
+		Waits = false;
 		Show( first );
 		moment = Moment();
 		Pose();
-		started = true;
+		(started, Progress) = (true, null);
+		if ( Conducts ) Score.Begin();
+	}
+
+	/// <summary>Has what the game's scripts add to this one ready. None of it is worth failing for.</summary>
+	async Task ReadScore()
+	{
+		status = "Finding its music";
+		var game = source;
+		score = await GameTask.RunInThreadAsync( () => CutsceneScore.For( game.Game, SceneName, x => game.ReadCutscene( x )?.Duration ?? 0 ) );
+		if ( score is null ) return;
+		try
+		{
+			titles = await Titles.Read( game, score, scene.Duration );
+			if ( Conducts && !await Score.Fetch( game, score.Song, score.From ) ) game.SayOnce( $"there's no '{score.Song}' to play in '{SceneName}'" );
+		}
+		catch ( Exception e ) when ( e is not OperationCanceledException ) { game.Warn( $"what goes with '{SceneName}' couldn't be read: {e.Message}" ); }
 	}
 
 	/// <summary>Whether a scene says where on the map it is. Without that it would be in the middle of the sea.</summary>
@@ -253,6 +317,13 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 		var changes = map is null ? null : await Read( "finding what's different", () => source.FindChanges( map.Map, scene, section ) );
 		if ( changes is not null ) result.Hidden = changes.Hidden;
 		var set = changes?.Lacks ?? await Read( "finding the set", () => source.FindSet( scene, section ) );
+		if ( !this.IsValid() ) return null;
+		var many = set.Sum( x => x.Places.Count );
+		if ( source.Game == RageGame.GtaV && map is null )
+		{
+			around ??= new SceneSet( source, GameObject, OriginOf( section ) );
+			(result.Around, set) = (around.Add( set ), []);
+		}
 		var clips = await reading;
 		for ( var i = 0; i < listening.Length; i++ )
 		{
@@ -275,6 +346,7 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 		// Memory frees up as things reach the graphics card, so have another go at whatever didn't fit
 		for ( var tries = 0; source.LowMemory && tries < 3; tries++ )
 		{
+			strained = true;
 			source.ReleaseDecoded();
 			source.LowMemory = false;
 			await Task.DelaySeconds( 1.5f );
@@ -304,24 +376,39 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 			return jobs;
 		}
 
-		result.Root = new GameObject( GameObject, false, "Section" );
+		// GTA V cuts its scenes up every ten seconds, with all of the same people and nearly all of the same set. Taking those away
+		// to put the same back would hold everything up, so whatever is there already stays and only gets passed on.
+		var before = current;
+		var same = before is not null && before.Set.IsValid() && (OriginOf( before.Info ) - OriginOf( section )).LengthSquared < 0.0001f;
+		result.Root = new GameObject( GameObject, true, "Section" ) { LocalPosition = Aside };
+		result.Set = same ? before.Set : new GameObject( GameObject, true, "Set" ) { LocalPosition = Aside };
 		var frame = Stopwatch.StartNew();
+		// Whether to go on, after waiting for the next frame if this one has had enough
+		async Task<bool> Breathe( string part )
+		{
+			if ( frame.Elapsed.TotalMilliseconds < Budget ) return true;
+			times.Add( part, frame.Elapsed );
+			await Task.FrameEnd();
+			frame.Restart();
+			return this.IsValid();
+		}
 		foreach ( var piece in set )
 		{
-			if ( models.GetValueOrDefault( piece.Path( source ) ) is not { } model ) continue;
+			var path = piece.Path( source );
+			if ( models.GetValueOrDefault( path ) is not { } model ) continue;
 			foreach ( var place in piece.Places )
 			{
-				if ( frame.Elapsed.TotalMilliseconds > Budget )
-				{
-					times.Add( "placing the set", frame.Elapsed );
-					await Task.FrameEnd();
-					if ( !this.IsValid() ) return null;
-					frame.Restart();
-				}
-				var renderer = new GameObject( result.Root, true, "Set" ) { LocalTransform = place }.AddComponent<ModelRenderer>();
+				if ( result.Pieces.ContainsKey( (path, place) ) ) continue;
+				if ( same && before.Pieces.TryGetValue( (path, place), out var there ) && there.IsValid() ) { result.Pieces[(path, place)] = there; continue; }
+				if ( !await Breathe( "placing the set" ) ) return null;
+				var made = new GameObject( same ? result.Root : result.Set, true, "Set" ) { LocalTransform = place };
+				var renderer = made.AddComponent<ModelRenderer>( false );
 				renderer.Model = model;
 				// Thousands of blades of grass each casting a shadow costs more than it adds
 				if ( piece.Scattered is not null ) renderer.RenderType = ModelRenderer.ShadowRenderType.Off;
+				renderer.Enabled = true;
+				result.Pieces[(path, place)] = made;
+				if ( same ) result.Fresh.Add( made );
 			}
 		}
 		AddLights( result, clips );
@@ -340,16 +427,40 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 			var looks = info.Looks( section ).Select( x => (x.Start, Model: models.GetValueOrDefault( ActorPath( info, x.Outfit ) )) ).Where( x => x.Model is not null ).ToList();
 			if ( looks.Count == 0 ) { source.Warn( $"'{SceneName}' is missing actor '{info.Model}'" ); continue; }
 			var model = looks[0].Model;
-			var made = new GameObject( result.Root, true, info.Model );
-			var renderer = made.AddComponent<SkinnedModelRenderer>();
-			renderer.UseAnimGraph = false;
-			renderer.Model = model;
 			if ( timelines[info].Count == 0 ) source.Warn( $"'{SceneName}' has no clip '{info.Clip}' for '{info.Model}'" );
-			result.Performers.Add( new Performer { Info = info, Object = made, Renderer = renderer, Rig = RageRig.For( model ), Clips = timelines[info], Face = info.FaceClip is null ? null : RageClip.Find( clips, info.FaceClip ), Looks = looks } );
+			var wears = string.Join( '|', info.Looks( section ).Select( x => ActorPath( info, x.Outfit ) ) );
+			var old = before?.Performers.Find( x => x.Info.Index == info.Index && x.Wears == wears && x.Object.IsValid() );
+			if ( old is not null && result.Performers.Any( x => x.Before == old ) ) old = null;
+			GameObject made = null;
+			SkinnedModelRenderer renderer = null;
+			if ( old is null )
+			{
+				if ( !await Breathe( "placing the people" ) ) return null;
+				made = new GameObject( result.Root, true, info.Model );
+				renderer = made.AddComponent<SkinnedModelRenderer>( false );
+				renderer.UseAnimGraph = false;
+				renderer.Model = model;
+				renderer.Enabled = true;
+			}
+			result.Performers.Add( new Performer { Info = info, Object = made, Renderer = renderer, Wears = wears, Before = old, Rig = RageRig.For( model ), Clips = timelines[info], Face = info.FaceClip is null ? null : RageClip.Find( clips, info.FaceClip ), Looks = looks } );
 		}
 		if ( map is not null ) await Read( "where it's seen from", () => { Survey( result ); return true; } );
 		if ( !this.IsValid() ) return null;
-		source.Say( $"'{SceneName}' part {scene.Sections.IndexOf( section ) + 1} of {scene.Sections.Count}: {actors.Length} actors, {set.Sum( x => x.Places.Count )} {(map is null ? "set pieces" : $"pieces the map lacks and {result.Hidden.Count} hidden")}, {fresh} new models. Loaded in {times}" );
+		if ( result.Around > 0 )
+		{
+			// A scene that's playing only stops for what would leave a hole in the picture, and not for long
+			RealTimeSince waited = 0, late = 0;
+			while ( !around.IsReady( result.Around, started ? 0.06f : 0.02f ) )
+			{
+				if ( started && time < section.Start - 0.05f ) late = 0;
+				if ( started ? late > 0.7f || late > 0 && around.IsReady( result.Around, 0.3f ) : waited > 40 ) break;
+				if ( !started && around.Progress( result.Around ) is var (done, all) ) status = $"Loading what's around it, {done} of {all}";
+				await Task.FrameEnd();
+				if ( !this.IsValid() ) return null;
+			}
+			times.Add( "waiting for the set", TimeSpan.FromSeconds( waited ) );
+		}
+		source.Say( $"'{SceneName}' part {scene.Sections.IndexOf( section ) + 1} of {scene.Sections.Count}: {actors.Length} actors, {many} {(map is null ? "set pieces" : $"pieces the map lacks and {result.Hidden.Count} hidden")}, {fresh} new models. Loaded in {times}" );
 		return result;
 	}
 
@@ -386,7 +497,12 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 			{
 				times.Measure( "reading models", () =>
 				{
-					foreach ( var model in jobs[i]() ) if ( model is not null ) ready.Enqueue( model );
+					foreach ( var model in jobs[i]() ) if ( model is not null ) 
+					{
+						// From here, as the main thread would have to wait for each of its textures
+						source.Try( model.Path, () => model.Send() );
+						ready.Enqueue( model );
+					}
 					return true;
 				} );
 				// Each holds its textures until it's built, so don't get far ahead
@@ -428,7 +544,7 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 	}
 
 	/// <summary>
-	/// The scene's own lights, animated in GTA IV and part of the map in RDR1. A faint one by the camera keeps faces
+	/// The scene's own lights, animated in GTA IV, part of the map in RDR1 and listed for every shot in GTA V. A faint one by the camera keeps faces
 	/// readable, since the game's bounced light isn't mounted.
 	/// </summary>
 	void AddLights( Loaded section, List<RageClip> clips )
@@ -449,6 +565,20 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 			if ( RageClip.Find( clips, name ) is { } clip && StageLight.Read( clip, 0 ) is { } light ) Add( light, clip );
 		foreach ( var light in source.FindLights( scene, section.Info ) ) Add( light, null );
 
+		// GTA V lights every shot anew, with half a dozen of them each
+		var end = section.Info.Start + section.Info.Duration;
+		var strong = new List<ListedLight>();
+		foreach ( var light in section.Info.SceneLights.Where( x => x.Light is { Strength: > 0, Range: > 0 } && x.IsOnBetween( section.Info.Start, end ) ).OrderByDescending( x => x.Light.Strength * x.Light.Range ) )
+		{
+			var at = new GameObject( section.Root, false, "Light" );
+			Light component = light.Light.Cone > 0 ? at.AddComponent<SpotLight>() : at.AddComponent<PointLight>();
+			// Only the strongest two that are ever on at once
+			component.Shadows = light.Light.Range > 2.4f && strong.Count( x => x.On.Any( light.IsOn ) || light.On.Any( x.IsOn ) ) < 2;
+			if ( component.Shadows ) strong.Add( light );
+			Place( light.Light, at, component as SpotLight, component as PointLight, Rotation.FromYaw( section.Info.Heading ) );
+			section.Timed.Add( (light, at) );
+		}
+
 		var fill = new GameObject( section.Root, true, "Fill" );
 		var soft = fill.AddComponent<PointLight>();
 		soft.Shadows = false;
@@ -462,24 +592,36 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 	{
 		at.LocalPosition = turn * ModelFactory.ToVector( source.Axes.Position( light.Position ) );
 		if ( light.Direction.LengthSquared > 0.01f ) at.LocalRotation = turn * Rotation.LookAt( ModelFactory.ToVector( source.Axes.Direction( light.Direction ) ) );
-		var color = new Color( light.Colour.X, light.Colour.Y, light.Colour.Z ) * light.Strength * (source.Game == RageGame.GtaIv ? 0.35f : 1f);
+		var color = new Color( light.Colour.X, light.Colour.Y, light.Colour.Z ) * (source.Game == RageGame.GtaV ? Math.Min( light.Strength, 8 ) : light.Strength) * (source.Game == RageGame.GtaIv ? 0.35f : 1f);
 		var radius = Math.Clamp( light.Range * RageAxes.InchesPerMetre, 1, 4000 );
 		if ( spot.IsValid() ) { spot.LightColor = color; spot.Radius = radius; spot.ConeOuter = Math.Clamp( light.Cone / 2, 1, 88 ); spot.ConeInner = spot.ConeOuter * 0.6f; }
 		if ( point.IsValid() ) { point.LightColor = color; point.Radius = radius; }
 	}
 
-	/// <summary>Puts a section that's ready into the world but out of sight, so it's on the graphics card by the time it's shown.</summary>
-	static void Prepare( Loaded section )
+	/// <summary>Takes a section away, and its set with it.</summary>
+	/// <param name="next">Another that goes on with whatever they both have.</param>
+	static void Strike( Loaded section, Loaded next = null )
 	{
-		if ( section.Waiting ) return;
-		section.Waiting = true;
-		section.Root.LocalPosition = Vector3.Right * 40000;
-		section.Root.Enabled = true;
+		if ( section is null ) return;
+		if ( next is not null )
+			foreach ( var one in next.Performers )
+			{
+				if ( one.Before is not { } old ) continue;
+				(one.Object, one.Renderer, one.Before) = (old.Object, old.Renderer, null);
+				one.Object.SetParent( next.Root, false );
+				// They may have changed clothes since
+				if ( one.Looks.Count > 0 && one.Renderer.Model != one.Looks[0].Model ) one.Rig = RageRig.For( one.Renderer.Model );
+			}
+		section.Root?.Destroy();
+		if ( next is null || next.Set != section.Set ) { section.Set?.Destroy(); return; }
+		foreach ( var made in next.Fresh ) if ( made.IsValid() ) made.SetParent( next.Set, false );
+		next.Fresh.Clear();
+		foreach ( var (place, piece) in section.Pieces ) if ( !next.Pieces.ContainsKey( place ) ) piece.Destroy();
 	}
 
 	void Show( Loaded section )
 	{
-		current?.Root?.Destroy();
+		Strike( current, section );
 		var moved = current is null || (current.Info.Offset - section.Info.Offset).LengthSquared > 25;
 		current = section;
 		Setting = section.Info.Offset;
@@ -490,9 +632,12 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 		// The map sees to this itself, but there might not be one
 		if ( !Scene.GetAllComponents<WorldAir>().Any() ) Snow.Lie( Scene, source );
 		section.Root.WorldPosition = Origin;
-		section.Root.Enabled = true;
-		// Nothing is loading at this point, so whatever only the last section used can go
-		foreach ( var path in models.Keys.Where( x => !section.Models.Contains( x ) ).ToArray() ) models.Remove( path );
+		if ( section.Around > 0 ) around?.Show( section.Around );
+		if ( section.Set.WorldPosition != Origin ) section.Set.WorldPosition = Origin;
+		// Nothing is loading at this point, so whatever hasn't been needed for a while can go
+		shown++;
+		foreach ( var path in section.Models ) used[path] = shown;
+		foreach ( var path in models.Keys.Where( x => used.GetValueOrDefault( x ) < shown - (moved || Room.IsSmall && strained ? 0 : Spare) ).ToArray() ) { models.Remove( path ); used.Remove( path ); }
 		source.ReleaseDecoded();
 	}
 
@@ -560,10 +705,11 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 	void Follow( bool waiting )
 	{
 		if ( map is null || !map.IsValid() || !Scene.Camera.IsValid() ) return;
-		var home = Metres( Scene.Camera.WorldPosition );
+		// A mission can have it seen from somewhere else than where the player is
+		var home = Metres( RageMission.Current?.Eye ?? Scene.Camera.WorldPosition );
 		var shot = started && over < 0 ? ReadCamera( current, moment ) : null;
 		var eye = shot is { } seen ? Metres( seen.Transform.Position ) : home;
-		var towards = source.Axes.FromDirection( ToRage( shot?.Transform.Rotation.Forward ?? Scene.Camera.WorldRotation.Forward ) );
+		var towards = source.Axes.FromDirection( ToRage( shot?.Transform.Rotation.Forward ?? RageMission.Current?.Gaze ?? Scene.Camera.WorldRotation.Forward ) );
 		if ( RealTime.Now > nextPlan ) Plan( home );
 		map.Attend( this, [eye, .. soon], towards, closeness, waiting );
 	}
@@ -619,7 +765,9 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 		if ( map is null || !map.IsValid() ) { GameObject.Destroy(); return; }
 		sound?.Stop( 0.2f );
 		sound = null;
-		current.Root?.Destroy();
+		if ( Conducts ) Score.Stop( 1 );
+		WorldAir.Ending = false;
+		Strike( current );
 		(over, nextPlan, Setting) = (RealTime.Now, 0, null);
 		clearing.Restore();
 		map.Hide( this, [] );
@@ -640,16 +788,25 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 
 	protected override void OnUpdate()
 	{
+		around?.Tick( Budget );
 		if ( map is not null && (!map.IsValid() || !map.Ready) ) { GameObject.Destroy(); return; }
 		if ( over >= 0 ) { Leave(); return; }
 		if ( !started )
 		{
-			Follow( true );
-			if ( Scene.Camera.IsValid() )
+			// A mission that begins with it says so itself, or has something of its own to show meanwhile
+			var mission = RageMission.Current;
+			Follow( mission is not { Shows: true } );
+			Progress = status;
+			if ( Scene.Camera.IsValid() && mission is not { IsDark: true } and not { Shows: true } )
 				Scene.Camera.Hud.DrawText( $"Loading '{SceneName}'\n{status}", 26, Color.White, new Rect( 0, Screen.Height * 0.72f, Screen.Width, 120 ), TextFlag.Center );
 			return;
 		}
-		if ( Input.Pressed( "jump" ) || time >= scene.Duration ) { End(); return; }
+		if ( Input.Pressed( "jump" ) ) { Skipped = true; End(); return; }
+		if ( rolling >= 0 ) { Roll(); return; }
+		// The game stops two pictures before the end, so that there's something to see behind its name
+		if ( titles is { HasCredits: true } && time >= scene.Duration - 2 / 30f ) { (rolling, WorldAir.Ending) = (RealTime.Now, true); Roll(); return; }
+		if ( time >= scene.Duration ) { End(); return; }
+		Through = Math.Clamp( time / scene.Duration, 0, 1 );
 
 		var wanted = scene.At( time );
 		if ( wanted != current.Info )
@@ -668,7 +825,6 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 			var upcoming = scene.Sections.FirstOrDefault( x => x.Start > current.Info.Start );
 			if ( upcoming is not null ) { next = Load( upcoming ); nextInfo = upcoming; }
 		}
-		else if ( next is { IsCompletedSuccessfully: true, Result: { } early } && nextInfo != current.Info ) Prepare( early );
 
 		time += Time.Delta;
 		Listen();
@@ -678,6 +834,7 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 		if ( !Scene.Camera.IsValid() ) return;
 		var hud = Scene.Camera.Hud;
 		if ( scene.Darkness( current.Info.Start + moment ) is var dark && dark > 0 ) hud.DrawRect( new Rect( 0, 0, Screen.Width, Screen.Height ), Color.Black.WithAlpha( dark ) );
+		titles?.Draw( Scene.Camera, time );
 		if ( RageSystem.Subtitles && scene.Subtitle( time ) is { Length: > 0 } said )
 		{
 			var place = new Rect( Screen.Width * 0.15f, Screen.Height * 0.8f, Screen.Width * 0.7f, Screen.Height * 0.14f );
@@ -686,6 +843,20 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 			hud.DrawText( said, size, Color.Black, new Rect( place.Left + edge, place.Top + edge, place.Width, place.Height ), TextFlag.CenterBottom | TextFlag.WordWrap );
 			hud.DrawText( said, size, Color.White, place, TextFlag.CenterBottom | TextFlag.WordWrap );
 		}
+	}
+
+	/// <summary>The credits, after which it's over.</summary>
+	void Roll()
+	{
+		var since = RealTime.Now - rolling;
+		if ( since > Titles.Dark ) WorldAir.Ending = false;
+		if ( Conducts && score.Then is { } then && Score.Left <= 0 ) { score = score with { Then = null }; _ = PlayOn( then ); }
+		if ( !Scene.Camera.IsValid() || !titles.Roll( Scene.Camera, since ) ) End();
+	}
+
+	async Task PlayOn( string song )
+	{
+		if ( await Score.Fetch( source, song, 0 ) && this.IsValid() && rolling >= 0 && over < 0 ) Score.Begin();
 	}
 
 	/// <summary>Seconds into the section to show, which waits for a change of shot instead of blending across it.</summary>
@@ -745,6 +916,7 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 
 		foreach ( var (clip, spot, point) in current.Lights )
 			if ( StageLight.Read( clip, moment ) is { } light ) Place( light, (spot.IsValid() ? spot.GameObject : point.GameObject), spot, point, Rotation.FromYaw( current.Info.Heading ) );
+		foreach ( var (light, at) in current.Timed ) if ( light.IsOn( current.Info.Start + moment ) is var lit && at.Enabled != lit ) at.Enabled = lit;
 		if ( ReadCamera( current, moment ) is not { } view ) return;
 		if ( current.Fill.IsValid() ) current.Fill.WorldPosition = view.Transform.Position + Vector3.Up * 12;
 		cast.Clear();

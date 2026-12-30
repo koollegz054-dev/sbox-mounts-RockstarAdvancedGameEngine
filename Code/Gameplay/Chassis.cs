@@ -49,6 +49,8 @@ internal sealed class Chassis
 
 	/// <summary>How far the front wheels are turned, in degrees to the left.</summary>
 	public float Steering { get; private set; }
+	/// <summary>How much quicker than usual it answers to the wheel, and it holds the road a little better then too.</summary>
+	public float Nimble { get; set; } = 1;
 	public int Gear { get; private set; }
 	public bool Reversing { get; private set; }
 	public bool Braking { get; private set; }
@@ -90,7 +92,8 @@ internal sealed class Chassis
 		var speed = MathF.Abs( Speed );
 		var wanted = controls.Steer * LockAt( speed );
 		// Quicker back to the middle than away from it
-		Steering += Math.Clamp( wanted - Steering, -delta * 110, delta * 110 ) * (wanted * Steering < 0 || MathF.Abs( wanted ) < MathF.Abs( Steering ) ? 1.6f : 1);
+		var turning = delta * 110 * Nimble;
+		Steering += Math.Clamp( wanted - Steering, -turning, turning ) * (wanted * Steering < 0 || MathF.Abs( wanted ) < MathF.Abs( Steering ) ? 1.6f : 1);
 
 		var (pull, brake) = Work( controls, delta );
 		Grounded = 0;
@@ -139,7 +142,7 @@ internal sealed class Chassis
 			var velocity = body.At( under.Place );
 			float along = Vector3.Dot( velocity, heading ), across = Vector3.Dot( velocity, side );
 
-			var grips = load * under.Grip * (wheel.Front ? Handling.GripsFront : 1 - Handling.GripsFront) * 2;
+			var grips = load * under.Grip * (Nimble > 1 ? 1.15f : 1) * (wheel.Front ? Handling.GripsFront : 1 - Handling.GripsFront) * 2;
 			var carried = mass * share;
 			// What it takes to stop it going sideways altogether
 			var hold = MathF.Abs( across ) * carried / delta * 0.55f;

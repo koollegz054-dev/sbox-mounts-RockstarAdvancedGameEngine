@@ -45,6 +45,22 @@ internal readonly record struct SceneLine( float Start, float Stop, string Name,
 /// <summary>A stretch of a scene that was made in a place of its own, which everything in it is relative to.</summary>
 internal readonly record struct ScenePlace( float Start, RVec3 Offset, float Heading );
 
+/// <summary>One of the lights GTA V lists for a scene.</summary>
+/// <param name="Light">What it's like, from the scene's origin.</param>
+/// <param name="Clip">What moves it, or null.</param>
+/// <param name="On">When it's lit and when it's put out, in seconds from the start of the scene.</param>
+internal sealed record ListedLight( StageLight Light, string Clip, List<float> On, List<float> Off )
+{
+	public bool IsOn( float time )
+	{
+		var on = On.Where( x => x <= time + 0.001f ).DefaultIfEmpty( float.NegativeInfinity ).Max();
+		return on > float.NegativeInfinity && on >= Off.Where( x => x <= time + 0.001f ).DefaultIfEmpty( float.NegativeInfinity ).Max();
+	}
+
+	/// <summary>Whether it's lit at any time between two.</summary>
+	public bool IsOnBetween( float from, float to ) => IsOn( from ) || On.Any( x => x > from && x < to );
+}
+
 /// <summary>One performer or prop and the clip that moves it.</summary>
 internal sealed class CutsceneActor
 {
@@ -106,6 +122,8 @@ internal sealed class CutsceneSection
 	}
 	/// <summary>Animations that place this section's own lights.</summary>
 	public List<string> Lights = [];
+	/// <summary>Lights that are listed with the scene rather than animated, which only GTA V has.</summary>
+	public List<ListedLight> SceneLights = [];
 	public List<SceneCue> CameraCues = [];
 	public List<CutsceneActor> Actors = [];
 	/// <summary>Set when the actors are listed for the whole scene, so some may not appear in this part.</summary>

@@ -14,7 +14,7 @@ internal sealed class RageResource : IDisposable
 {
 	public const uint VirtualBase = 0x50000000;
 	public const uint PhysicalBase = 0x60000000;
-	const uint Rsc5 = 0x05435352, Rsc6 = 0x06435352, Rsc85 = 0x85435352, Rsc86 = 0x86435352;
+	const uint Rsc5 = 0x05435352, Rsc6 = 0x06435352, Rsc85 = 0x85435352, Rsc86 = 0x86435352, Rsc7 = 0x37435352;
 	const int MaxSegmentBytes = 256 * 1024 * 1024;
 
 	byte[] data;
@@ -37,7 +37,27 @@ internal sealed class RageResource : IDisposable
 	}
 
 	public static bool HasMagic( ReadOnlySpan<byte> bytes ) =>
-		bytes.Length >= 12 && BinaryPrimitives.ReadUInt32LittleEndian( bytes ) is Rsc5 or Rsc6 or Rsc85 or Rsc86;
+		bytes.Length >= 12 && BinaryPrimitives.ReadUInt32LittleEndian( bytes ) is Rsc5 or Rsc6 or Rsc85 or Rsc86 or Rsc7;
+
+	/// <summary>
+	/// What GTA V's resources begin with. Its archives have that in their list, and something else in the file. The top of
+	/// each number is half of which version it is.
+	/// </summary>
+	public static void WriteHeader( Span<byte> file, uint virtualFlags, uint physicalFlags )
+	{
+		BinaryPrimitives.WriteUInt32LittleEndian( file, Rsc7 );
+		BinaryPrimitives.WriteUInt32LittleEndian( file[4..], (virtualFlags >> 28) << 4 | physicalFlags >> 28 );
+		BinaryPrimitives.WriteUInt32LittleEndian( file[8..], virtualFlags );
+		BinaryPrimitives.WriteUInt32LittleEndian( file[12..], physicalFlags );
+	}
+
+	/// <summary>How many bytes a part of GTA V's resources has: so many pages of nine sizes, each half the last.</summary>
+	internal static long PagesOf( uint flags )
+	{
+		var pages = (flags >> 27 & 1) + ((flags >> 26 & 1) << 1) + ((flags >> 25 & 1) << 2) + ((flags >> 24 & 1) << 3) + ((flags >> 17 & 0x7F) << 4)
+			+ ((flags >> 11 & 0x3F) << 5) + ((flags >> 7 & 0xF) << 6) + ((flags >> 5 & 3) << 7) + ((flags >> 4 & 1) << 8);
+		return pages * (512L << (int)(flags & 0xF));
+	}
 
 	/// <summary>How much memory it takes.</summary>
 	public int Size => length;
@@ -66,7 +86,14 @@ internal sealed class RageResource : IDisposable
 		var root = 0;
 		int body;
 
-		if ( magic is Rsc85 or Rsc86 )
+		if ( magic == Rsc7 )
+		{
+			if ( file.Length < 16 ) throw new RageFormatException( "truncated RSC header" );
+			virtualBytes = PagesOf( flags );
+			physicalBytes = PagesOf( BinaryPrimitives.ReadUInt32LittleEndian( file[12..] ) );
+			body = 16;
+		}
+		else if ( magic is Rsc85 or Rsc86 )
 		{
 			if ( file.Length < 16 )
 				throw new RageFormatException( "truncated extended RSC header" );
@@ -90,7 +117,7 @@ internal sealed class RageResource : IDisposable
 		var output = pooled ? RagePool.Rent( total ) : new byte[total];
 		try
 		{
-			var filled = Decompress( block, body, size - body, output, total );
+			var filled = Decompress( block, body, size - body, output, total, bare: magic == Rsc7 );
 			// A borrowed block still has what it held before
 			output.AsSpan( filled, total - filled ).Clear();
 		}
@@ -125,9 +152,10 @@ internal sealed class RageResource : IDisposable
 	}
 
 	/// <summary>Fills a block with what a file holds, and gives how much that was.</summary>
-	static int Decompress( byte[] file, int body, int size, byte[] output, int expected )
+	/// <param name="bare">Whether what's packed starts right away, without saying what it's packed with.</param>
+	static int Decompress( byte[] file, int body, int size, byte[] output, int expected, bool bare )
 	{
-		if ( size >= 4 && BinaryPrimitives.ReadUInt32LittleEndian( file.AsSpan( body ) ) == ZstdDecoder.Magic )
+		if ( !bare && size >= 4 && BinaryPrimitives.ReadUInt32LittleEndian( file.AsSpan( body ) ) == ZstdDecoder.Magic )
 		{
 			try { return ZstdDecoder.Decompress( file.AsSpan( body, size ), output, expected ); }
 			// A few say they're smaller than they are
@@ -140,10 +168,11 @@ internal sealed class RageResource : IDisposable
 		}
 
 		// zlib: skip the two header bytes, DeflateStream wants the raw stream
-		if ( size < 2 || (file[body] & 0x0F) != 8 )
+		if ( !bare && (size < 2 || (file[body] & 0x0F) != 8) )
 			throw new RageFormatException( "RSC payload uses an unsupported compression" );
 
-		using var input = new MemoryStream( file, body + 2, size - 2, writable: false );
+		var skip = bare ? 0 : 2;
+		using var input = new MemoryStream( file, body + skip, size - skip, writable: false );
 		using var inflate = new DeflateStream( input, CompressionMode.Decompress );
 		var total = 0;
 		try
@@ -217,6 +246,23 @@ internal sealed class RageResource : IDisposable
 		if ( count == 0 || pointer == 0 ) return [];
 		if ( count > max ) throw new RageFormatException( $"{what}: {count} items is unreasonable" );
 		return Items32( pointer, count, what );
+	}
+
+	/// <summary>
+	/// The same for GTA V, whose pointers are twice as long: a list of pointers to things. Only the first half of each is ever
+	/// used, as the file is never that big.
+	/// </summary>
+	/// <param name="counted">Where after the pointer the count is.</param>
+	public uint[] Array64( uint header, string what, int max = 65536, uint counted = 8 )
+	{
+		var pointer = U32( header, what );
+		int count = U16( header + counted, what );
+		if ( count == 0 || pointer == 0 ) return [];
+		if ( count > max ) throw new RageFormatException( $"{what}: {count} items is unreasonable" );
+		var bytes = Slice( pointer, checked( count * 8 ), what );
+		var items = new uint[count];
+		for ( var i = 0; i < count; i++ ) items[i] = BinaryPrimitives.ReadUInt32LittleEndian( bytes[(i * 8)..] );
+		return items;
 	}
 
 	public uint[] Items32( uint pointer, int count, string what )

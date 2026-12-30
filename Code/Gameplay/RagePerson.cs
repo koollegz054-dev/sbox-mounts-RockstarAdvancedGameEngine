@@ -10,7 +10,7 @@ namespace RageMounts.Gameplay;
 /// and can sit in anything the games have. The traffic gives the ones it brings somewhere to go.
 /// </summary>
 [Title( "RAGE Person" ), Category( "RAGE" ), Icon( "person" )]
-public sealed class RagePerson : RageBody, Component.IDamageable, Component.ICollisionListener, Component.IPressable
+public sealed partial class RagePerson : RageBody, Component.IDamageable, Component.ICollisionListener, Component.IPressable
 {
 	[Property] public float Health { get; set; } = 100;
 
@@ -67,7 +67,10 @@ public sealed class RagePerson : RageBody, Component.IDamageable, Component.ICol
 	const float DeadFor = 30, DownFor = 2.6f;
 
 	internal bool Dead => dead;
-	internal bool Fleeing => fled > 0;
+	/// <summary>Whether they've more urgent things to do than go about their day.</summary>
+	internal bool Fleeing => fled > 0 || Fight is not null || Resolved;
+	/// <summary>Whether nothing keeps them from where they're going.</summary>
+	internal bool Resolved { get; set; }
 	internal bool Down => down > 0;
 	internal float Yaw => actor.IsValid() && actor.Ready ? actor.Motion.Yaw : WorldRotation.Yaw();
 
@@ -82,8 +85,8 @@ public sealed class RagePerson : RageBody, Component.IDamageable, Component.ICol
 		return true;
 	}
 
-	/// <summary>Nobody has an animation of falling over, as the games leave that to physics, but both have one of getting up from it.</summary>
-	static RageClip LyingDown( RageGameMount source, bool onBack ) => source.Game == RageGame.GtaIv
+	/// <summary>Nobody has an animation of falling over, as the games leave that to physics, but all have one of getting up from it.</summary>
+	static RageClip LyingDown( RageGameMount source, bool onBack ) => source.Game == RageGame.GtaV ? source.Action( onBack ? "back" : "front", "get_up@standard" ) : source.Game == RageGame.GtaIv
 		? onBack ? source.Action( "getup_back_fast", "misseddie2", "missfaustin5" ) : source.Action( "getup_front", "missjimmy1" )
 		: source.Action( "hillb_crc_rfl_prone_getup", "fbi02_ambush" );
 
@@ -150,7 +153,7 @@ public sealed class RagePerson : RageBody, Component.IDamageable, Component.ICol
 		hush -= Time.Delta;
 		listening -= Time.Delta;
 		if ( saying.IsValid() ) { if ( saying.IsPlaying ) saying.Position = Mouth; else saying = null; }
-		if ( voice is null || dead || down > 0 || fled > 0 || (nextChat -= Time.Delta) > 0 ) return;
+		if ( voice is null || dead || down > 0 || Fleeing || (nextChat -= Time.Delta) > 0 ) return;
 		nextChat = 1;
 		if ( Chair is not null || IsProxy ) return;
 		var player = Scene.GetAllComponents<PlayerController>().FirstOrDefault( x => !x.IsProxy );
@@ -174,10 +177,14 @@ public sealed class RagePerson : RageBody, Component.IDamageable, Component.ICol
 
 	void Listen( GameObject to, float seconds ) { (listens, listening) = (to, seconds); if ( Arrived is null ) Goal = null; waits = Math.Max( waits, seconds ); }
 
-	bool IPressable.CanPress( IPressable.Event e ) => Ready && !dead && down <= 0 && fled <= 0 && Chair is null && voice is not null;
+	bool IPressable.CanPress( IPressable.Event e ) => Tells || Ready && !dead && down <= 0 && !Fleeing && Chair is null && voice is not null;
+
+	/// <summary>Whether they're about to tell the law something, but could be paid not to.</summary>
+	bool Tells => RageLaw.Current is BountyLaw law && law.IsValid() && law.IsTelling( this );
 
 	bool IPressable.Press( IPressable.Event e )
 	{
+		if ( Tells ) { ((BountyLaw)RageLaw.Current).Bribe(); return true; }
 		Listen( e.Source.GameObject, 3.5f );
 		greeted = !greeted;
 		(hush, nextChat) = (0, 15);
@@ -185,7 +192,7 @@ public sealed class RagePerson : RageBody, Component.IDamageable, Component.ICol
 		return true;
 	}
 
-	IPressable.Tooltip? IPressable.GetTooltip( IPressable.Event e ) => voice is null || dead || Chair is not null ? null : new( "Talk", "chat", "" );
+	IPressable.Tooltip? IPressable.GetTooltip( IPressable.Event e ) => Tells ? new( "Pay them to keep quiet", "payments", "" ) : voice is null || dead || Chair is not null ? null : new( "Talk", "chat", "" );
 
 	/// <summary>How long somebody has been pointing a gun at them.</summary>
 	float menaced;
@@ -193,7 +200,8 @@ public sealed class RagePerson : RageBody, Component.IDamageable, Component.ICol
 	/// <summary>Has them notice that somebody is aiming at them. Call it for as long as that goes on.</summary>
 	internal void Menace( Vector3 from, float seconds )
 	{
-		if ( dead || down > 0 || fled > 0 ) return;
+		if ( dead || down > 0 || Fleeing ) return;
+		if ( Temper is Temper.Gang or Temper.Armed && menaced > 0.5f && Foe.Player( Scene ) is { } player && Resist( player.GameObject, false ) ) { Rally( player.GameObject ); return; }
 		if ( menaced <= 0 ) Say( Topic.Threatened, true );
 		menaced += seconds;
 		Goal = null;
@@ -237,12 +245,51 @@ public sealed class RagePerson : RageBody, Component.IDamageable, Component.ICol
 		Scare( place );
 	}
 
+	/// <summary>What's left of getting out of something, how far along the first of it is, and what that is.</summary>
+	readonly Queue<Act> acts = [];
+	float acting;
+	Component from;
+
+	/// <summary>Gets out of something the way the game has them do it. They're beside it already, as far as anybody else is concerned.</summary>
+	internal void StepOut( Component of, IReadOnlyList<Act> how )
+	{
+		acts.Clear();
+		foreach ( var act in how ) acts.Enqueue( act );
+		(from, acting) = (of, 0);
+		if ( acts.Count == 0 || !actor.IsValid() || !actor.Ready ) return;
+		// Right away, or they'd be seen sitting beside it for a moment
+		if ( Floor( out var under ) ) ground = under;
+		Act( 0 );
+	}
+
+	/// <summary>Carries on with that. False once they're out.</summary>
+	bool Act( float delta )
+	{
+		if ( acts.Count == 0 ) return false;
+		if ( !from.IsValid() || dead || down > 0 ) { acts.Clear(); (boards, enters, Resolved) = (null, false, false); return false; }
+		var act = acts.Peek();
+		acting += delta * 1.15f;
+		act.During?.Invoke( Math.Clamp( acting / act.Clip.Duration, 0, 1 ) );
+		actor.Do( act, acting, from.WorldTransform.WithScale( 1 ), ground );
+		if ( acting < act.Clip.Duration ) return true;
+		acts.Dequeue();
+		acting = 0;
+		if ( acts.Count > 0 ) return true;
+		if ( enters ) { Sit(); return true; }
+		// They're where the last of it left them
+		var hips = Renderer.WorldTransform.PointToWorld( Rig.Hips );
+		(WorldPosition, home, last) = (hips.WithZ( ground ), hips, hips);
+		Transform.ClearInterpolation();
+		actor.Motion.Reset( Renderer.WorldRotation.Yaw() + Rig.Facing );
+		return true;
+	}
+
 	// ---- Trouble
 
 	/// <summary>Has them run away from somewhere for a while.</summary>
 	internal void Scare( Vector3 from )
 	{
-		if ( dead || Chair is not null ) return;
+		if ( dead || Chair is not null || Fight is not null || Resolved ) return;
 		if ( fled <= 0 ) { Upset?.Invoke( this ); Say( Topic.Frightened ); }
 		(scare, fled, Goal) = (from, 7 + Game.Random.Float( 0, 5 ), null);
 	}
@@ -261,8 +308,17 @@ public sealed class RagePerson : RageBody, Component.IDamageable, Component.ICol
 			return;
 		}
 		// Nobody in either game gets up from being shot in the head
-		Health -= damage.Damage * (damage.Tags?.Contains( "bullet" ) == true && IsHead( damage.Position ) ? 5 : 1);
+		var harm = damage.Damage * (Foe.IsPlayer( damage.Attacker ) ? 1 : Spared);
+		Health -= harm * (damage.Tags?.Contains( "bullet" ) == true && Spared >= 1 && IsHead( damage.Position ) ? 5 : 1);
 		var from = damage.Attacker.IsValid() ? damage.Attacker.WorldPosition : damage.Origin;
+		if ( damage.Attacker.IsValid() )
+		{
+			var by = damage.Attacker;
+			if ( Foe.IsPlayer( by ) ) LeadVoice.Current?.Hurt( this, Health <= 0, damage.Tags?.Contains( "blunt" ) == true || damage.Tags?.Contains( "slash" ) == true );
+			if ( Foe.IsPlayer( by ) ) RageLaw.Tell( Health <= 0 ? Deed.Kill : damage.Tags?.Contains( "bullet" ) == true || blast ? Deed.Wound : Deed.Hit, WorldPosition, this );
+			if ( Health > 0 ) Resist( by, true );
+			Rally( by );
+		}
 		foreach ( var other in Scene.GetAllComponents<RagePerson>() ) if ( other.WorldPosition.Distance( WorldPosition ) < 900 ) other.Scare( from );
 		Say( Health <= 0 ? Topic.Death : damage.Damage > 25 ? Topic.Agony : Topic.Pain, true );
 		if ( Health > 0 && !(blast && damage.Damage > 12) ) return;
@@ -306,7 +362,7 @@ public sealed class RagePerson : RageBody, Component.IDamageable, Component.ICol
 			return;
 		}
 		// Forwards or backwards, whichever is closer to where they're sent
-		onBack = push.Length > 1 && Vector3.Dot( Rotation.FromYaw( Yaw ).Forward, push ) < 0 && Source.Game == RageGame.GtaIv;
+		onBack = push.Length > 1 && Vector3.Dot( Rotation.FromYaw( Yaw ).Forward, push ) < 0 && Source.Game != RageGame.Rdr1;
 		if ( push.Length > 1 ) actor.Motion.Reset( MathF.Atan2( push.y, push.x ).RadianToDegree() + (onBack ? 180 : 0) );
 		var (source, back) = (Source, onBack);
 		_ = Swap();
@@ -329,6 +385,7 @@ public sealed class RagePerson : RageBody, Component.IDamageable, Component.ICol
 		else actor.Pose( new Transform( WorldPosition, Rotation.FromYaw( actor.Motion.Yaw ) ), false );
 		var (x, y) = sat is null && lay is null ? actor.Motion.Velocity : (0, 0);
 		(sat, lay) = (null, null);
+		Fight?.Arms.Stow();
 		(capsule.Enabled, body.Enabled) = (false, false);
 		limp = new Ragdoll( GameObject, Rig, Renderer.WorldTransform );
 		(rests, waited) = (false, 0);
@@ -355,7 +412,7 @@ public sealed class RagePerson : RageBody, Component.IDamageable, Component.ICol
 		// They might still be somewhere up in the air, or rolling down a hill
 		waited += delta;
 		if ( !limp.Still && waited < 4 ) return;
-		onBack = limp.OnBack && Source.Game == RageGame.GtaIv;
+		onBack = limp.OnBack && Source.Game != RageGame.Rdr1;
 		var (source, back) = (Source, onBack);
 		rising ??= GameTask.RunInThreadAsync( () => LyingDown( source, back ) );
 		if ( !rising.IsCompleted ) return;
@@ -413,6 +470,7 @@ public sealed class RagePerson : RageBody, Component.IDamageable, Component.ICol
 		}
 		if ( hard < 110 ) { if ( hard > 30 ) { Say( Topic.Dodging, true ); Scare( collision.Contact.Point ); } return; }
 		Health -= (hard - 110) * 0.22f;
+		if ( collision.Other.GameObject?.GetComponentInParent<RageVehicle>() is { Aboard: { } driver } && Foe.IsPlayer( driver.GameObject ) ) RageLaw.Tell( Health <= 0 ? Deed.Kill : Deed.RunOver, WorldPosition, this );
 		Say( Health <= 0 ? Topic.Death : Topic.Agony, true );
 		// A bumper gets them in the legs, and the rest of them goes over it
 		Fall( other.Velocity * 0.8f, Health <= 0, legs: 0.35f );
@@ -440,7 +498,7 @@ public sealed class RagePerson : RageBody, Component.IDamageable, Component.ICol
 
 	bool Floor( out float height )
 	{
-		var tr = Scene.Trace.Ray( WorldPosition + Vector3.Up * 24, WorldPosition - Vector3.Up * (placed ? 26 : 90) ).Radius( 3 ).IgnoreGameObjectHierarchy( GameObject ).WithoutTags( "player", "trigger", "ragefolk" ).Run();
+		var tr = Scene.Trace.Ray( WorldPosition + Vector3.Up * 24, WorldPosition - Vector3.Up * (placed ? 26 : 90) ).Radius( 3 ).IgnoreGameObjectHierarchy( GameObject ).WithoutTags( "player", "trigger", "ragefolk", WorldDoors.Tag ).Run();
 		(height, slope) = (tr.Hit ? tr.HitPosition.z : WorldPosition.z, tr.Hit ? tr.Normal : Vector3.Up);
 		return tr.Hit && !tr.StartedSolid;
 	}
@@ -470,13 +528,22 @@ public sealed class RagePerson : RageBody, Component.IDamageable, Component.ICol
 			WorldPosition = Chair.WorldPosition;
 			// Fixed to what they sit on, so they needn't be posed again every frame
 			if ( seating.Carrier is { } carrier && carrier.IsValid() && Renderer.GameObject.Parent != carrier ) Renderer.GameObject.SetParent( carrier );
+			if ( Fight is not null )
+			{
+				// Out in the open they can shoot from where they sit, and in a car they've both hands full
+				Fight.Sit( delta, seating is RageAnimal );
+				Fight.Arms.Update( delta, false, false, Fight.Arms.At is { } mark ? MathX.DeltaDegrees( Chair.WorldRotation.Yaw(), Rotation.LookAt( mark - WorldPosition ).Yaw() ) : 0 );
+				if ( seating is RageAnimal ) { actor.Ride( sits.Place, sits.Hips, sits.Layers ); return; }
+			}
 			actor.Do( sits.Place, sits.Hips, sits.Layers );
 			return;
 		}
 		if ( down > 0 ) { Lie( delta ); return; }
+		if ( Act( delta ) ) return;
 
 		var wish = Decide( delta );
 		actor.Motion.Advance( delta, wish, new Footing( true, 0, false ) );
+		Fight?.Arms.Update( delta, false, actor.Motion.Crouched );
 		var place = new Transform( WorldPosition, Rotation.FromYaw( actor.Motion.Yaw ) );
 		actor.Pose( place, away < 700 );
 	}
@@ -514,6 +581,14 @@ public sealed class RagePerson : RageBody, Component.IDamageable, Component.ICol
 	{
 		var yaw = actor.Motion.Yaw;
 		if ( IsProxy ) return new( yaw, 0, false, false );
+		if ( Approach( delta, yaw ) is { } boarding ) return boarding;
+		if ( Fight is null && fled <= 0 && Walk( delta, yaw ) is { } step ) return step;
+		if ( Fight is not null )
+		{
+			if ( Fight.Decide( delta, yaw ) is { } does ) return does;
+			// Whoever has nothing to do with the law or a mission goes back to their day
+			if ( Fight.Foe is null && Fight.Tires < 1000 ) Forgive();
+		}
 		looked -= delta;
 		menaced = Math.Max( 0, menaced - delta * 0.4f );
 		if ( fled > 0 )
@@ -573,7 +648,7 @@ public sealed class RagePerson : RageBody, Component.IDamageable, Component.ICol
 		foreach ( var off in new[] { 0f, 28, -28, 60, -60, 100, -100, 180 } )
 		{
 			var ahead = Rotation.FromYaw( yaw + off ).Forward;
-			var tr = Scene.Trace.Ray( from, from + ahead * reach ).Radius( 9 ).IgnoreGameObjectHierarchy( GameObject ).WithoutTags( "trigger" ).Run();
+			var tr = Scene.Trace.Ray( from, from + ahead * reach ).Radius( 9 ).IgnoreGameObjectHierarchy( GameObject ).WithoutTags( "trigger", WorldDoors.Tag ).Run();
 			// Nor off a ledge
 			var end = from + ahead * Math.Max( 0, tr.Distance - 12 );
 			var clear = tr.Hit ? tr.Distance : reach;

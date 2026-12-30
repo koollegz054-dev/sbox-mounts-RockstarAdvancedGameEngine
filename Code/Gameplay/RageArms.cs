@@ -21,23 +21,6 @@ internal sealed class Arm
 	public WeaponSpec Spec => Source?.Weapons.GetValueOrDefault( Name );
 }
 
-/// <summary>A weapon's model, and how one character uses it.</summary>
-internal sealed class Kit
-{
-	public WeaponSpec Spec;
-	public RageGameMount Source;
-	public Model Model, Missile;
-	public RageRig Rig;
-	public ArmSet Arms;
-	public MoveSet Moves;
-	public WeaponVoice Voice;
-	/// <summary>Where the hand that fires it goes on the model, the end of its barrel, and where it hangs by.</summary>
-	public Transform Grip = Transform.Zero, Muzzle = Transform.Zero;
-	public Transform? Holster;
-	/// <summary>Which way the barrel points on the model.</summary>
-	public Vector3 Along;
-}
-
 /// <summary>
 /// The weapons of the character being played. It turns keys into what <see cref="Gunplay"/> should do, and does what that
 /// says happens: shots, blows and explosions. The guns are the games' own models in the character's own hands.
@@ -47,6 +30,7 @@ internal sealed partial class RageArms : IArms
 	readonly RagePawn pawn;
 	readonly PlayerController player;
 	readonly RageGameMount body;
+	readonly string who;
 	readonly Gunplay play = new();
 	readonly List<Layer> upper = [];
 	readonly List<Happening> happenings = [];
@@ -71,63 +55,27 @@ internal sealed partial class RageArms : IArms
 	Rotation Ahead => riding is { } on ? Rotation.From( on.View.Pitch, on.View.Yaw, 0 ) : player.EyeAngles.ToRotation();
 	Vector3 Chest => riding is null ? pawn.WorldPosition + Vector3.Up * (pawn.Height - 16) : chest;
 
-	/// <summary>One gun, drawn wherever it's put.</summary>
-	sealed class Figure( RagePawn pawn, string name )
-	{
-		SkinnedModelRenderer renderer;
-		RageRig rig;
-
-		public void Show( Kit kit, Transform at, (RageClip Clip, float Time)? moving = null )
-		{
-			if ( kit?.Model is null ) { Hide(); return; }
-			if ( !renderer.IsValid() )
-			{
-				var made = new GameObject( pawn.GameObject, true, name );
-				made.Flags |= GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
-				renderer = made.AddComponent<SkinnedModelRenderer>( false );
-				renderer.UseAnimGraph = false;
-			}
-			if ( renderer.Model != kit.Model ) (renderer.Model, rig) = (kit.Model, kit.Rig);
-			renderer.WorldTransform = at;
-			renderer.Enabled = true;
-			if ( rig is null ) return;
-			// Hammers, cylinders and levers. A gun at rest stands as it was made.
-			rig.Evaluate( moving?.Clip, moving?.Time ?? 0 );
-			rig.Apply( renderer, at );
-		}
-
-		public void Hide() { if ( renderer.IsValid() ) renderer.Enabled = false; }
-		public bool Seen { set { if ( renderer.IsValid() ) renderer.RenderOptions.Game = value; } }
-	}
-
 	/// <summary>What everyone has been given, kept while the game runs, whoever they play as.</summary>
 	static readonly List<Arm> given = [];
 	readonly List<Arm> owned = [];
 	readonly HashSet<string> reading = [];
 
-	public RageArms( RagePawn pawn, PlayerController player, RageGameMount body )
+	/// <param name="who">Who they are, as their game calls them.</param>
+	public RageArms( RagePawn pawn, PlayerController player, RageGameMount body, string who )
 	{
-		(this.pawn, this.player, this.body) = (pawn, player, body);
-		(hand, hip, back) = (new( pawn, "Weapon" ), new( pawn, "Holster" ), new( pawn, "Sling" ));
+		(this.pawn, this.player, this.body, this.who) = (pawn, player, body, who);
+		(hand, hip, back) = (new( pawn.GameObject, "Weapon" ), new( pawn.GameObject, "Holster" ), new( pawn.GameObject, "Sling" ));
 		foreach ( var arm in given ) arm.Kit = null;
+		eye = new DeadEye( body );
 		_ = Bare();
 	}
 
 	async Task Bare()
 	{
-		var rig = pawn.Actor.Rig;
-		var arms = await GameTask.RunInThreadAsync( () => body.ArmsOf( rig, null ) );
-		var voice = await GameTask.RunInThreadAsync( () => Voice( body, null ) );
-		await body.Sounds.Fetch( voice.All );
+		var bare = await Kit.Read( body, pawn.Actor.Rig, null, body, null );
 		if ( !pawn.IsValid() ) return;
-		fists = new Kit { Source = body, Arms = arms, Voice = voice };
-		if ( held is null ) play.Take( null, arms, 0, 0 );
-	}
-
-	static WeaponVoice Voice( RageGameMount source, WeaponSpec spec )
-	{
-		var (script, things) = source.Sounds.Lists;
-		return spec is null && source.Game == RageGame.Rdr1 ? WeaponVoice.Fists( things ) : WeaponVoice.Of( spec, things, script.Has );
+		fists = bare;
+		if ( held is null ) play.Take( null, fists.Arms, 0, 0 );
 	}
 
 	// ---- What they have
@@ -172,59 +120,13 @@ internal sealed partial class RageArms : IArms
 		try
 		{
 			if ( await Sandbox.Mounting.Directory.Mount( arm.Mount ) is not RageGameMount { IsMounted: true } source || !await source.PrepareAsync() || source.Weapons.GetValueOrDefault( arm.Name ) is not { } spec ) return;
-			var model = await Model.LoadAsync( RageGameMount.ModelPath( source, arm.Name ) );
-			if ( !pawn.IsValid() || model is not { IsError: false } ) return;
-			var (rig, name) = (pawn.Actor.Rig, System.IO.Path.GetFileNameWithoutExtension( pawn.Renderer.Model.Name ));
-			var kit = new Kit { Spec = spec, Source = source, Model = model, Rig = RageRig.For( model ) };
-			var cues = await GameTask.RunInThreadAsync( () =>
-			{
-				kit.Arms = body.ArmsOf( rig, spec );
-				kit.Moves = body.MovesOf( name, rig, spec.Carry );
-				kit.Voice = Voice( source, spec );
-				RageEffects.Read( source, spec );
-				return CuesOf( kit.Arms ).ToArray();
-			} );
-			await source.Sounds.Fetch( kit.Voice.All );
-			await body.Sounds.Fetch( cues );
-			if ( spec.Missile is { } missile && RageGameMount.ModelPath( source, missile ) is { } path ) kit.Missile = await Model.LoadAsync( path );
-			Fit( kit );
+			if ( !pawn.IsValid() ) return;
+			var kit = await Kit.Read( body, pawn.Actor.Rig, System.IO.Path.GetFileNameWithoutExtension( pawn.Renderer.Model.Name ), source, spec );
+			if ( kit is null || !pawn.IsValid() ) return;
 			arm.Kit = kit;
 			source.SayOnce( $"{spec.Title}: {spec.Damage:0.#} damage{(spec.Pellets > 1 ? $" from each of {spec.Pellets}" : "")}, {60 / spec.Interval:0} a minute, {spec.Clip} loaded, {spec.Range:0} m. {(kit.Arms is { Works: true } ? "" : "Its animations weren't found. ")}{(kit.Voice.Shot != 0 && !source.Sounds.Has( kit.Voice.Shot ) ? "Its sound wasn't found." : "")}" );
 		}
 		finally { reading.Remove( key ); }
-	}
-
-	/// <summary>Every sound in what they do with it. GTA IV's animations only have those roughly, so they're looked up.</summary>
-	IEnumerable<uint> CuesOf( ArmSet set )
-	{
-		var script = body.Sounds.Lists.Script;
-		foreach ( var stroke in new[] { set, set?.Low }.OfType<ArmSet>().SelectMany( x => new[] { x.Raise, x.Fire, x.Lower, x.HipFire, x.Dry, x.Before, x.Load, x.After, x.Draw, x.Holster, x.Throw, x.Toss, x.Light }.Concat( x.Strikes ) ).OfType<Stroke>() )
-			foreach ( var cue in stroke.Cues ) if ( Sound( cue ) is var sound and not 0 ) yield return sound;
-		uint Sound( Cue cue ) => cue.Sound == 0 ? 0 : body.Game == RageGame.GtaIv ? script.Near( cue.Sound ) : WeaponVoice.Heard( cue );
-	}
-
-	/// <summary>Works out how it's held. Someone from one game can hold a gun of the other's, whose grip is marked another way round.</summary>
-	void Fit( Kit kit )
-	{
-		var gta = kit.Source.Game == RageGame.GtaIv;
-		var marks = kit.Rig?.Marks ?? new Dictionary<string, Transform>();
-		kit.Along = gta ? Vector3.Right : Vector3.Forward;
-		var bounds = kit.Model.Bounds;
-		kit.Muzzle = marks.TryGetValue( "muzzle", out var end ) ? end : new Transform( gta ? new Vector3( 0, bounds.Mins.y, bounds.Center.z ) : new Vector3( bounds.Maxs.x, 0, bounds.Center.z ) );
-		kit.Grip = marks.TryGetValue( "grip", out var grip ) ? grip : Transform.Zero;
-		if ( marks.TryGetValue( "holster", out var hangs ) ) kit.Holster = hangs;
-		if ( kit.Source.Game == body.Game ) return;
-		// How a hand is turned around a grip in the game they're from, with the barrel ahead of them. That's the same for
-		// all of a game's pistols, and for all of its long guns.
-		var usual = (body.Game, kit.Spec.Long || kit.Spec.Kind == WeaponKind.Launcher) switch
-		{
-			(RageGame.GtaIv, false) => new Rotation( -0.0925f, 0.0679f, 0.701f, 0.7038f ),
-			(RageGame.GtaIv, true) => new Rotation( -0.0817f, 0.0246f, 0.7019f, 0.7071f ),
-			(_, false) => new Rotation( 0, -0.6428f, 0, 0.766f ),
-			_ => new Rotation( 0.0984f, -0.5314f, -0.0761f, 0.8379f )
-		};
-		kit.Grip = new Transform( kit.Grip.Position, Rotation.FromYaw( gta ? -90 : 0 ) * usual );
-		kit.Holster = null;
 	}
 
 	// ---- Every frame
@@ -238,11 +140,27 @@ internal sealed partial class RageArms : IArms
 	/// <summary>Whether there's a gun in their hands that has to be pointed to be of use.</summary>
 	public bool CanAim => held?.Spec is { Melee: false } && play.InHand;
 	public bool Armed => held is not null && play.InHand;
-	bool aiming, focused;
-	float focus = 1;
+	/// <summary>Whether they take aim, and not just fire.</summary>
+	public bool Aiming => aiming;
+	/// <summary>What's in their hands, or null.</summary>
+	public WeaponSpec Holding => play.InHand ? held?.Spec : null;
+	/// <summary>How much of them is busy hiding behind something, which leaves less of their arms for this.</summary>
+	public float Leaning { get; set; }
+	/// <summary>Whether they hold their gun round a corner without looking.</summary>
+	public bool Blind { get; set; }
+	bool aiming;
+	/// <summary>Only Red Dead's people can do this.</summary>
+	readonly DeadEye eye;
+	bool focused => eye.On;
+	/// <summary>Seconds since they last fired at a mark, and since they took aim at the one after it.</summary>
+	float sinceMark;
 
-	/// <summary>Whether everything else is slowed down, which only Red Dead's people can do.</summary>
+	/// <summary>Whether everything else is slowed down.</summary>
 	public bool Focused => focused;
+	internal DeadEye Eye => eye;
+	/// <summary>How much more than usual their hits do, and who to tell when somebody dies of one, with whether that was in the head.</summary>
+	internal float Harder { get; set; } = 1;
+	internal Action<bool> Killed { get; set; }
 
 	/// <param name="control">Whether the keys are theirs, and not some menu's.</param>
 	/// <param name="busy">Whether they're off their feet.</param>
@@ -251,6 +169,8 @@ internal sealed partial class RageArms : IArms
 	{
 		stowed = false;
 		riding = on;
+		// Meanwhile the mouse is the wheel's
+		control &= !dialing;
 		// The rest of the world can be slowed down, and they aren't
 		var delta = focused ? RealTime.SmoothDelta : Time.Delta;
 		waited += delta;
@@ -262,15 +182,19 @@ internal sealed partial class RageArms : IArms
 		foreach ( var arm in owned.Where( x => x.Kit is null && (x == wanted || x == held || waited > 2 && Hangs( x )) ).ToArray() ) _ = Read( arm );
 		Look();
 
-		aiming = control && Input.Down( "attack2" );
-		if ( control ) Select();
+		aiming = control && Input.Down( "attack2" ) || eye.Firing;
+		if ( control && !eye.Firing ) Select();
 		Swap();
-		Focus( control, delta );
-		var order = new Order( aiming, control && Input.Down( "attack1" ), control && Input.Pressed( "attack1" ), control && Input.Pressed( "reload" ), on is null && pawn.Motion.Crouched, busy, on is { } mount ? Degrees.Wrap( mount.View.Yaw - mount.Yaw ) : null );
+		var fires = Focus( control, delta );
+		// Firing at the marks goes by itself, as fast as they can cock it
+		if ( eye.Firing ) delta *= 1.7f;
+		var order = new Order( aiming, fires ?? control && Input.Down( "attack1" ), fires ?? control && Input.Pressed( "attack1" ), control && !eye.Firing && Input.Pressed( "reload" ), on is null && pawn.Motion.Crouched, busy, on is { } mount ? Degrees.Wrap( mount.View.Yaw - mount.Yaw ) : null );
 		// What's stuck to things goes off when they aim with nothing in hand to throw, as in the game
 		if ( order.Reload && held?.Spec is { Fuse: >= 60 } && RageMissile.SetOff( pawn.Scene, player.GameObject ) ) order = order with { Reload = false };
 		happenings.Clear();
+		var loading = play.State is Gunplay.Doing.Loading;
 		play.Advance( delta, order, happenings );
+		if ( !loading && play.State is Gunplay.Doing.Loading ) LeadVoice.Current?.Loads();
 		foreach ( var happening in happenings ) Do( happening );
 		if ( held is not null ) (held.Loaded, held.Spare) = (play.Loaded, play.Spare);
 		for ( var i = later.Count - 1; i >= 0; i-- )
@@ -324,22 +248,52 @@ internal sealed partial class RageArms : IArms
 
 	void Walk( MoveSet moves ) => pawn.Motion.Change( moves ?? pawn.Actor.Rig.Moves );
 
-	/// <summary>Dead Eye. Only the player at this PC may slow a game down, and only while nobody else is in it.</summary>
-	void Focus( bool control, float delta )
+	/// <summary>
+	/// Dead Eye, for Red Dead's people with a gun up. A key starts it, another marks whoever they point at, and firing goes
+	/// to all of the marks. Without any it's a shot like every other, with all the time in the world.
+	/// </summary>
+	/// <returns>Whether the trigger is pulled, or null if that's up to whoever is playing.</returns>
+	bool? Focus( bool control, float delta )
 	{
-		var can = body.Game == RageGame.Rdr1 && Pointing && aiming && held?.Spec is { Gun: true } && focus > 0;
-		if ( control && can && (Input.Keyboard.Pressed( "CAPSLOCK" ) || Input.Keyboard.Pressed( "MOUSE3" )) ) focused = !focused;
-		if ( !can ) focused = false;
-		focus = Math.Clamp( focus + delta * (focused ? -1 / 8f : 1 / 20f), 0, 1 );
-		Slow( focused );
+		bool? fires = null;
+		var can = body.Game == RageGame.Rdr1 && held?.Spec is { Gun: true } && !swapping && !stowed;
+		if ( eye.On && (!can || !eye.Firing && !aiming) ) eye.End();
+		var key = control && (Input.Keyboard.Pressed( "CAPSLOCK" ) || Input.Keyboard.Pressed( "MOUSE3" ));
+		if ( key && can && aiming && Pointing && !eye.On ) eye.Begin();
+		else if ( eye.On && !eye.Firing )
+		{
+			var (pressed, down) = (control && Input.Pressed( "use" ), control && Input.Down( "use" ));
+			if ( (pressed || down) && onSomebody && pointed.IsValid() ) eye.Put( pointed, target, play.Loaded, sweeping: !pressed );
+			// Out of it, or done with it, whatever is marked still gets its shot
+			if ( control && Input.Pressed( "attack1" ) && eye.Marks.Count > 0 || key || eye.Left <= 0 ) { if ( !eye.Fire() && (key || eye.Left <= 0) ) eye.End(); sinceMark = 0; }
+		}
+		if ( eye.Firing )
+		{
+			sinceMark += delta;
+			fires = false;
+			// They see the last one land before everything goes on
+			if ( eye.Next is not { } next ) { if ( sinceMark > 0.4f ) eye.End(); }
+			else if ( play.Loaded <= 0 && play.State is not Gunplay.Doing.Firing || sinceMark > 2.5f ) eye.End();
+			else
+			{
+				target = next.Place;
+				fires = sinceMark > 0.1f && play.State is Gunplay.Doing.Aiming && play.Steady > 0.9f;
+			}
+		}
+		eye.Advance( delta );
+		Slow( eye.On );
+		return fires;
 	}
 	bool slowed;
+	/// <summary>Only the player at this PC may slow a game down, and only while nobody else is in it.</summary>
 	void Slow( bool on )
 	{
-		if ( slowed == on || Networking.IsActive && Connection.All.Count > 1 ) return;
+		if ( slowed == on || on && !Pace.May ) return;
 		slowed = on;
-		pawn.Scene.TimeScale = on ? 0.28f : 1;
+		Pace.Ask( pawn.Scene, "dead eye", on ? DeadEye.Slowness : 1 );
 	}
+	/// <summary>Whoever is in the middle of the screen, if that's somebody.</summary>
+	GameObject pointed;
 
 	/// <summary>What the middle of the screen is on.</summary>
 	void Look()
@@ -351,7 +305,8 @@ internal sealed partial class RageArms : IArms
 		var tr = Trace( from + way * skip, from + way * 14000, 0 );
 		target = tr.EndPosition;
 		onSomebody = tr.Hit && tr.Component?.GetComponentInParent<Component.IDamageable>() is { } alive && (alive is RagePerson { Dead: false } or RageAnimal || tr.GameObject.IsValid() && (tr.GameObject.Tags.Has( "player" ) || tr.GameObject.Tags.Has( "npc" )));
-		if ( onSomebody && aiming && held?.Spec is { Gun: true } && tr.Component.GetComponentInParent<RagePerson>() is { } person && tr.EndPosition.Distance( pawn.WorldPosition ) < 1100 ) person.Menace( pawn.WorldPosition, Time.Delta );
+		pointed = onSomebody ? (tr.Component.GetComponentInParent<RageBody>() as Component ?? tr.Component.GetComponentInParent<Component.IDamageable>() as Component)?.GameObject : null;
+		if ( onSomebody && aiming && held?.Spec is { Gun: true } && tr.Component.GetComponentInParent<RagePerson>() is { } person && tr.EndPosition.Distance( pawn.WorldPosition ) < 1100 ) { LeadVoice.Current?.Menaces( person ); person.Menace( pawn.WorldPosition, Time.Delta ); RageLaw.Tell( Deed.Menace, person.WorldPosition, person ); }
 	}
 
 	SceneTraceResult Trace( Vector3 from, Vector3 to, float radius ) =>
@@ -367,8 +322,8 @@ internal sealed partial class RageArms : IArms
 		switch ( happening.What )
 		{
 			case Happens.Shot: Shoot( kit ); break;
-			case Happens.Click: kit.Source.Sounds.Play( kit.Voice.Click, place ); break;
-			case Happens.Heard: body.Sounds.Play( body.Game == RageGame.GtaIv ? body.Sounds.Lists.Script.Near( happening.Sound.Sound ) : WeaponVoice.Heard( happening.Sound ), place, 0.9f ); break;
+			case Happens.Click: kit.Source.Sounds.Play( kit.Voice.Click, place ); LeadVoice.Current?.Clicked( play.Spare <= 0 ); break;
+			case Happens.Heard: body.Sounds.Play( kit.Heard( body, happening.Sound ), place, 0.9f ); break;
 			// GTA IV's animations have this in them already
 			case Happens.Shown when body.Game == RageGame.Rdr1 && !Heard( kit.Arms.Draw, "DRAW" ): kit.Source.Sounds.Play( kit.Voice.Draw, place ); break;
 			case Happens.Hidden when body.Game == RageGame.Rdr1 && !kit.Spec.Thrown && !Heard( kit.Arms.Holster, "HOLSTER" ): kit.Source.Sounds.Play( kit.Voice.Away, place ); break;
@@ -388,19 +343,22 @@ internal sealed partial class RageArms : IArms
 		var chest = Chest;
 		var end = muzzle.Position;
 		// A barrel that's poking through a wall shoots the wall
-		var blocked = Trace( chest, end, 0.5f );
+		var blocked = Blind ? default : Trace( chest, end, 0.5f );
 		var from = blocked.Hit ? chest : end;
 		var way = (target - from).Normal;
-		if ( Vector3.Dot( way, Ahead.Forward ) < 0.3f ) way = Ahead.Forward;
+		if ( Vector3.Dot( way, Ahead.Forward ) < 0.3f && !eye.Firing ) way = Ahead.Forward;
 		effects.Shot( spec, new Transform( end, Rotation.LookAt( way ) ) );
 		kit.Source.Sounds.Play( kit.Voice.Shot, end, 1, 16000 );
 		kit.Source.Sounds.Play( kit.Voice.Echo, end, 0.55f, 16000 );
 		if ( kit.Voice.Shell != 0 ) later.Add( (Time.Now + 0.42f, kit.Voice.Shell, kit.Source, pawn.WorldPosition, 0.5f) );
 		var kick = spec.Kind switch { WeaponKind.Shotgun => 2.2f, WeaponKind.Sniper => 2.4f, WeaponKind.Launcher => 1.6f, WeaponKind.Rifle => spec.Interval < 0.2f ? 0.55f : 1.6f, WeaponKind.Smg => 0.4f, _ => 0.9f };
+		// What fires fifty times a second would have them looking at the sky before long
+		kick *= Math.Clamp( spec.Interval / 0.07f, 0.12f, 1 );
 		flinch += kick * 1.6f;
 		// The view goes up with it, a little to either side, and it's up to them to bring it down
 		if ( riding is { } on ) on.View.Nudge( Game.Random.Float( -0.16f, 0.16f ) * kick, -kick * 0.34f );
 		else player.EyeAngles = player.EyeAngles with { pitch = Math.Clamp( player.EyeAngles.pitch - kick * 0.34f, -88, 88 ), yaw = player.EyeAngles.yaw + Game.Random.Float( -0.16f, 0.16f ) * kick };
+		RageLaw.Tell( Deed.Fire, pawn.WorldPosition );
 		if ( frightened <= 0 ) { frightened = 0.6f; RageEffects.Frighten( scene, pawn.WorldPosition, 45 ); }
 
 		if ( spec.Kind == WeaponKind.Launcher )
@@ -410,13 +368,18 @@ internal sealed partial class RageArms : IArms
 			return;
 		}
 		// Standing still and taking aim is worth it
-		var spread = spec.Spread * (aiming ? 1 : 2.2f) * (pawn.Motion.Crouched ? 0.75f : 1) * (1 + Math.Min( 1.5f, pawn.Velocity.Length / 130 )) * (focused ? 0.2f : 1);
+		var spread = spec.Spread * (aiming ? 1 : 2.2f) * (pawn.Motion.Crouched ? 0.75f : 1) * (1 + Math.Min( 1.5f, pawn.Velocity.Length / 130 )) * (eye.Firing ? 0 : focused ? 0.2f : 1) * (Blind ? 3.5f : 1);
 		if ( spec.Pellets > 1 ) spread = Math.Max( spread, spec.Spread );
+		var (aimed, hits) = (onSomebody, false);
 		for ( var i = 0; i < spec.Pellets; i++ )
 		{
 			var tr = Trace( from, from + way.WithAimCone( spread, spread ) * spec.Range * RageAxes.InchesPerMetre, spec.Pellets > 1 ? 0.6f : 0.2f );
-			if ( tr.Hit ) Land( kit, tr, effects );
+			if ( !tr.Hit ) continue;
+			hits |= tr.Component?.GetComponentInParent<Component.IDamageable>() is RagePerson or RageAnimal;
+			Land( kit, tr, effects );
 		}
+		if ( eye.Firing ) { eye.Done(); sinceMark = 0; }
+		else LeadVoice.Current?.Fired( hits, aimed, RageController.Current?.Cover?.On == true );
 	}
 
 	void Land( Kit kit, SceneTraceResult tr, RageEffects effects )
@@ -424,11 +387,13 @@ internal sealed partial class RageArms : IArms
 		var spec = kit.Spec;
 		var weapon = held?.Item.IsValid() == true ? held.Item.GameObject : pawn.GameObject;
 		var alive = tr.Component?.GetComponentInParent<Component.IDamageable>();
-		if ( spec.Blast > 0 ) { effects.Blast( tr.HitPosition, spec.Blast, 90 + spec.Damage, kit.Voice.Burst, player.GameObject, weapon ); return; }
-		BaseCombatWeapon.ShootBullet( tr, spec.Damage, spec.Force * 60, player.GameObject, weapon, new TagSet { "bullet" } );
+		if ( spec.Blast > 0 ) { effects.Blast( tr.HitPosition, spec.Blast, (90 + spec.Damage) * Harder, kit.Voice.Burst, player.GameObject, weapon ); return; }
+		var before = alive is RagePerson { Dead: true } or RageAnimal { Dead: true };
+		BaseCombatWeapon.ShootBullet( tr, spec.Damage * Harder, spec.Force * 60, player.GameObject, weapon, new TagSet { "bullet" } );
 		if ( alive is RagePerson or RageAnimal )
 		{
 			var head = alive is RagePerson person && person.IsHead( tr.HitPosition );
+			if ( !before && alive is RagePerson { Dead: true } or RageAnimal { Dead: true } ) { eye.Killed( head ); Killed?.Invoke( head ); }
 			effects.Burst( head ? "blood_headshot" : "blood_shot", tr.HitPosition, tr.Normal, spec.Pellets > 1 ? 0.4f : 1 );
 			kit.Source.Sounds.Play( head ? kit.Voice.Head : kit.Voice.Body, tr.HitPosition, spec.Pellets > 1 ? 0.5f : 1 );
 			hitMark = 0.16f;
@@ -442,6 +407,7 @@ internal sealed partial class RageArms : IArms
 		var from = muzzle.Position;
 		if ( Trace( Chest, from, 1 ).Hit || from.Distance( Chest ) > 90 ) from = Chest + Vector3.Up * 6;
 		kit.Source.Sounds.Play( kit.Voice.Throw, from );
+		LeadVoice.Current?.Threw();
 		var speed = spec.Speed * RageAxes.InchesPerMetre * (far ? 1 : 0.5f);
 		var way = (target - from).Normal;
 		var away = target.Distance( from );
@@ -459,13 +425,16 @@ internal sealed partial class RageArms : IArms
 		var from = riding is null ? pawn.WorldPosition + Vector3.Up * (pawn.Height * 0.72f) : Chest;
 		var reach = riding is not null ? 62 : spec is null ? 34 : spec.Kind == WeaponKind.Knife ? 40 : 52;
 		var tr = Trace( from, from + way * reach, 9 );
+		LeadVoice.Current?.Swung( tr.Hit && tr.Component?.GetComponentInParent<Component.IDamageable>() is RagePerson, spec?.Kind == WeaponKind.Knife );
 		if ( !tr.Hit ) { kit.Source.Sounds.Play( kit.Voice.Swing, from + way * 20 ); return; }
-		var damage = spec?.Damage ?? 14;
+		var damage = (spec?.Damage ?? 14) * Harder;
+		var standing = tr.Component?.GetComponentInParent<RagePerson>() is { Dead: false };
 		BaseCombatWeapon.ShootBullet( tr, damage, damage * 130, player.GameObject, held?.Item.IsValid() == true ? held.Item.GameObject : pawn.GameObject, new TagSet { spec?.Kind == WeaponKind.Knife ? "slash" : "blunt" }, false );
 		kit.Source.Sounds.Play( kit.Voice.Strike, tr.HitPosition );
 		if ( tr.Component?.GetComponentInParent<Component.IDamageable>() is RagePerson or RageAnimal )
 		{
 			hitMark = 0.16f;
+			if ( standing && tr.Component.GetComponentInParent<RagePerson>() is { Dead: true } ) Killed?.Invoke( false );
 			if ( spec?.Kind == WeaponKind.Knife ) RageEffects.For( pawn.Scene, kit.Source ).Burst( "blood_shot", tr.HitPosition, tr.Normal, 0.6f );
 		}
 	}
@@ -475,9 +444,10 @@ internal sealed partial class RageArms : IArms
 	void IArms.Pose( RageRig rig, List<Layer> legs )
 	{
 		play.Collect( upper );
-		var up = play.Up;
+		// Behind cover their arms go along with the rest of them, unless there's something to do with their hands
+		var up = play.Up * (play.State is Gunplay.Doing.Loading or Gunplay.Doing.Drawing or Gunplay.Doing.Holstering or Gunplay.Doing.Throwing ? 1 : 1 - Leaning);
 		// Only their fingers know there's something in their hand, when the rest of them walks as usual
-		if ( up < 0.999f && play.InHand && held?.Kit is { Arms.Grip: { } grip } kit && kit.Spec.Carry is Carry.Pistol or Carry.Nothing or Carry.Thrown && (body.Game == RageGame.GtaIv || kit.Spec.Melee) )
+		if ( up < 0.999f && play.InHand && held?.Kit is { Arms.Grip: { } grip } kit && kit.Spec.Carry is Carry.Pistol or Carry.Nothing or Carry.Thrown && (body.Game != RageGame.Rdr1 || kit.Spec.Melee) )
 			rig.Hold( new Layer( grip.Clip, grip.From, 1, false, 0 ) );
 		else rig.Hold( null );
 		// Blows are struck with all of them, unless their legs are busy
@@ -487,17 +457,18 @@ internal sealed partial class RageArms : IArms
 	void IArms.Point( RageRig rig, Transform root )
 	{
 		if ( riding is not null && rig.Spine.Length > 0 ) chest = root.PointToWorld( rig.Bone( rig.Spine[^1] ).Position );
-		var share = play.Steady * play.Steady * (3 - 2 * play.Steady);
-		if ( held?.Kit is not { } kit || !play.InHand || kit.Spec.Thrown || rig.Hand < 0 || share < 0.01f ) return;
+		var share = play.Steady * play.Steady * (3 - 2 * play.Steady) * (1 - Leaning);
+		if ( riding is null ) sights.Straighten( rig, play.Up * (1 - Leaning) * (1 - share), Time.Delta );
+		if ( held?.Kit is not { } kit || !play.InHand || kit.Spec.Thrown || rig.Hand < 0 || share < 0.01f ) { sights.Rest(); return; }
 		if ( !play.Pointed ) { sights.Relax( rig, share * play.Up ); return; }
 		var there = root.PointToLocal( target );
 		// Something right in front of them can't be pointed at with a rifle
 		if ( there.WithZ( 0 ).Length < 70 ) there = root.PointToLocal( Chest + Ahead.Forward * 400 );
 		sights.Point( rig, () =>
 		{
-			var gun = rig.Bone( rig.Hand ).ToWorld( Inverse( kit.Grip ) );
+			var gun = kit.In( rig.Bone( rig.Hand ) );
 			return (gun.PointToWorld( kit.Muzzle.Position ), gun.Rotation * kit.Along);
-		}, there, share, play.State is Gunplay.Doing.Firing, Time.Delta );
+		}, there, share, play.State is Gunplay.Doing.Firing, Time.Delta, riding is not null );
 	}
 	readonly Sights sights = new();
 
@@ -506,9 +477,9 @@ internal sealed partial class RageArms : IArms
 		var kit = held?.Kit;
 		if ( kit is not null && play.InHand && rig.Hand >= 0 )
 		{
-			var gun = root.ToWorld( rig.Bone( rig.Hand ).ToWorld( Inverse( kit.Grip ) ) );
+			var gun = root.ToWorld( kit.In( rig.Bone( rig.Hand ) ) );
 			hand.Show( kit, gun, play.Moving );
-			muzzle = new Transform( gun.PointToWorld( kit.Muzzle.Position ), Rotation.LookAt( gun.Rotation * kit.Along ) );
+			muzzle = kit.End( gun );
 		}
 		else
 		{
@@ -522,7 +493,7 @@ internal sealed partial class RageArms : IArms
 		{
 			var at = rig.Skeleton.IndexOfName( bone );
 			if ( arm?.Kit is not { Holster: { } hangs } kit || at < 0 || arm == held && play.InHand || !owned.Contains( arm ) ) { on.Hide(); return; }
-			on.Show( kit, root.ToWorld( rig.Bone( at ).ToWorld( Inverse( hangs ) ) ) );
+			on.Show( kit, root.ToWorld( rig.Bone( at ).ToWorld( Kit.Inverse( hangs ) ) ) );
 		}
 	}
 
@@ -541,16 +512,15 @@ internal sealed partial class RageArms : IArms
 		return onBack == arm;
 	}
 
-	static Transform Inverse( Transform t ) => new( t.Rotation.Inverse * -t.Position, t.Rotation.Inverse );
-
 	void IArms.Stow() => Stow();
 	public void Stow()
 	{
 		if ( stowed ) return;
 		stowed = true;
 		play.Drop();
-		focused = false;
+		eye.End();
 		Slow( false );
+		Shut();
 		hand.Hide(); hip.Hide(); back.Hide();
 	}
 
@@ -559,8 +529,9 @@ internal sealed partial class RageArms : IArms
 
 	public void Remove()
 	{
-		focused = false;
+		eye.Remove();
 		Slow( false );
+		Shut();
 		hand.Hide(); hip.Hide(); back.Hide();
 	}
 }

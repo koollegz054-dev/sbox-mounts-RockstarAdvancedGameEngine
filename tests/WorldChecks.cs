@@ -12,6 +12,7 @@ static class WorldChecks
 		( "What holds up something close by is loaded before what's for later", Hurrying ),
 		( "Nobody waits for something that's never going to be loaded", Stuck ),
 		( "Nothing on a map flickers for someone standing at its edge", Lingering ),
+		( "Turned up, only what's big enough is seen from further away than in the game", Reaching ),
 		( "What's behind a building isn't shown, and what's beside it is", Hiding ),
 		( "Interiors only load from next to them", Rooms ),
 		( "Collision is cut into squares without losing any", Squares ),
@@ -30,13 +31,34 @@ static class WorldChecks
 	{
 		ZUp = true,
 		Kinds = [Kind( "lod_block", true ), Kind( "house" ), Kind( "shop" ), Kind( "lamp" )],
-		Nodes =
+		Nodes = (WorldNode[])
 		[
 			Node( 0, default, 600, 40 ) with { Split = 100, First = 1, Count = 3 },
 			Node( 1, new( -10, 0, 0 ), 100 ) with { Apart = false }, Node( 2, new( 10, 0, 0 ), 100 ) with { Apart = false }, Node( 3, new( 0, 5, 0 ), 60 ) with { Apart = false, Minor = true }
 		],
 		Roots = [0]
 	}.Sorted();
+
+	static void Reaching()
+	{
+		var map = new WorldMap { ZUp = true, Kinds = [Kind( "can" ), Kind( "statue" )], Nodes = (WorldNode[])[Node( 0, default, 100, 0.3f ), Node( 1, default, 100, 1 )], Roots = [0, 1] }.Sorted();
+		string At( float away, float detail )
+		{
+			var look = new WorldLook( map );
+			look.Look( new( -away, 0, 0 ), Ahead, detail, [WorldState.Ready, WorldState.Ready] );
+			return string.Join( " ", look.Shown.Select( x => map.Kinds[map.Nodes[x].Kind].Name ).Order() );
+		}
+		// Neither is ever shown from less far than the game does
+		Check.Equal( "can statue", At( 95, 1 ) );
+		Check.Equal( "", At( 105, 1 ) );
+		Check.Equal( "can statue", At( 95, 2 ) );
+		Check.Equal( "statue", At( 105, 2 ) );
+		Check.Equal( "statue", At( 170, 2 ) );
+		Check.Equal( "", At( 190, 2 ) );
+		// Turned down, everything goes sooner
+		Check.Equal( "can statue", At( 45, 0.5f ) );
+		Check.Equal( "", At( 55, 0.5f ) );
+	}
 
 	static string See( WorldLook look, WorldMap map, RVec3 from, params WorldState[] states )
 	{
@@ -75,7 +97,7 @@ static class WorldChecks
 		{
 			ZUp = true,
 			Kinds = [Kind( "lod_near", true ), Kind( "near" ), Kind( "lod_far", true ), Kind( "far" ), Kind( "pin" )],
-			Nodes =
+			Nodes = (WorldNode[])
 			[
 				Node( 0, new( 60, 0, 0 ), 600, 10 ) with { Split = 100, First = 2, Count = 2 }, Node( 2, new( 118, 0, 0 ), 600, 10 ) with { Split = 100, First = 4, Count = 1 },
 				Node( 1, new( 60, 0, 0 ), 100 ), Node( 4, new( 60, 5, 0 ), 100, 0.2f ), Node( 3, new( 118, 0, 0 ), 100, 60 )
@@ -155,7 +177,7 @@ static class WorldChecks
 		{
 			ZUp = true,
 			Kinds = [Kind( "sofa" )],
-			Nodes = [new() { Kind = -1, Rotation = RQuat.Identity, Scale = 1, Half = new( 10, 10, 3 ), Radius = 15, Reach = 22, Split = 22, First = 1, Count = 1, Apart = true }, Node( 0, new( 5, 0, 0 ), 80 ) with { Minor = true }],
+			Nodes = (WorldNode[])[new() { Kind = -1, Rotation = RQuat.Identity, Scale = 1, Half = new( 10, 10, 3 ), Radius = 15, Reach = 22, Split = 22, First = 1, Count = 1, Apart = true }, Node( 0, new( 5, 0, 0 ), 80 ) with { Minor = true }],
 			Roots = [0]
 		}.Sorted();
 		var look = new WorldLook( map );
@@ -234,8 +256,8 @@ static class WorldChecks
 		Check.True( patches.All( p => p.Places.All( x => (x.Position - p.Middle).LengthSquared <= p.Radius * p.Radius + 0.01f ) ) );
 
 		// A hundred cards of leaves and a trunk
-		var leaves = new RageMesh { Vertices = [.. Enumerable.Range( 0, 400 ).Select( i => new RageVertex { Position = new( i / 4 + i % 4 / 2 * 0.1f, i % 2 * 0.1f, 0 ) } )], Indices = [.. Enumerable.Range( 0, 100 ).SelectMany( i => new[] { 0, 1, 2, 1, 3, 2 }.Select( k => i * 4 + k ) )] };
-		var trunk = new RageMesh { Vertices = new RageVertex[3], Indices = [0, 1, 2], Material = 1 };
+		var leaves = new RageMesh { Vertices = (RageVertex[])[.. Enumerable.Range( 0, 400 ).Select( i => new RageVertex { Position = new( i / 4 + i % 4 / 2 * 0.1f, i % 2 * 0.1f, 0 ) } )], Indices = (int[])[.. Enumerable.Range( 0, 100 ).SelectMany( i => new[] { 0, 1, 2, 1, 3, 2 }.Select( k => i * 4 + k ) )] };
+		var trunk = new RageMesh { Vertices = new RageVertex[3], Indices = (int[])[0, 1, 2], Material = 1 };
 		var tree = new RageModel { Materials = [new RageMaterial { AlphaTest = true }, new RageMaterial()], Lods = [[leaves, trunk]] };
 		var thin = PlantThinner.Thin( tree, 0.25f );
 		Check.Equal( (25, 1), (thin[0].Indices.Length / 6, thin[1].Indices.Length / 3) );

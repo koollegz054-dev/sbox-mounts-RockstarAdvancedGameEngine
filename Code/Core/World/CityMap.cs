@@ -46,6 +46,7 @@ internal static class CityMap
 			Kinds = [.. maker.Kinds],
 			Nodes = nodes,
 			Roots = roots,
+			Rooms = [.. maker.Rooms],
 			Blinds = [.. blinds],
 			Places = Places( zones, spots ),
 			Water = [.. ReadWater( water )],
@@ -58,6 +59,7 @@ internal static class CityMap
 		public readonly List<WorldKind> Kinds = [];
 		/// <summary>Things that only ever stand on a pavement.</summary>
 		public readonly List<RVec3> Spots = [];
+		public readonly List<WorldRoom> Rooms = [];
 		readonly Dictionary<uint, int> kindOf = [];
 		readonly HashSet<int> far = [];
 		readonly List<WorldNode> nodes = [];
@@ -68,8 +70,8 @@ internal static class CityMap
 		int KindOf( uint model )
 		{
 			if ( kindOf.TryGetValue( model, out var known ) ) return known;
-			if ( definitions.FindArchetype( model ) is not { NightOnly: false } type ) return kindOf[model] = -1;
-			Kinds.Add( new WorldKind { Name = type.Name, Hash = model, Middle = type.Center, Radius = type.Radius, Source = type, IsFar = type.Name.StartsWith( "lod" ) || type.Name.StartsWith( "slod" ) || type.Name.StartsWith( "superlod" ) } );
+			if ( definitions.FindArchetype( model ) is not { } type ) return kindOf[model] = -1;
+			Kinds.Add( new WorldKind { Name = type.Name, Hash = model, Middle = type.Center, Radius = type.Radius, Source = type, Hours = type.Hours, Door = (type.Flags & Archetype.Swings) != 0, IsFar = type.Name.StartsWith( "lod" ) || type.Name.StartsWith( "slod" ) || type.Name.StartsWith( "superlod" ) } );
 			return kindOf[model] = Kinds.Count - 1;
 		}
 
@@ -162,6 +164,7 @@ internal static class CityMap
 			if ( contents.Count == 0 ) return;
 			roots.Add( nodes.Count );
 			var half = (max - min) * 0.5f;
+			Rooms.Add( new( place.Model, interior.Name, place.Position, turn, (min + max) * 0.5f, half ) );
 			nodes.Add( new WorldNode { Kind = -1, Position = place.Position, Rotation = turn, Scale = 1, Middle = (min + max) * 0.5f, Half = half, Radius = MathF.Sqrt( half.LengthSquared ), Reach = RoomReach, Split = RoomReach, First = nodes.Count + 1, Count = contents.Count, Apart = true } );
 			nodes.AddRange( contents );
 		}
@@ -171,7 +174,7 @@ internal static class CityMap
 			// A model that others take over from is one for a distance, whatever it's called
 			foreach ( var kind in far )
 				if ( kind >= 0 && !Kinds[kind].IsFar )
-					Kinds[kind] = new WorldKind { Name = Kinds[kind].Name, Hash = Kinds[kind].Hash, Middle = Kinds[kind].Middle, Radius = Kinds[kind].Radius, Source = Kinds[kind].Source, IsFar = true };
+					Kinds[kind] = new WorldKind { Name = Kinds[kind].Name, Hash = Kinds[kind].Hash, Middle = Kinds[kind].Middle, Radius = Kinds[kind].Radius, Source = Kinds[kind].Source, Hours = Kinds[kind].Hours, IsFar = true };
 			top = [.. roots];
 			return [.. nodes];
 		}

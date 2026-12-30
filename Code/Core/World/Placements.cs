@@ -20,6 +20,12 @@ internal sealed record Archetype( string Name, string Textures, string Dictionar
 	/// <summary>A box that contains all of it, from its own origin.</summary>
 	public RVec3 Min { get; init; }
 	public RVec3 Max { get; init; }
+	/// <summary>A bit for each hour of the day it's there, or zero if it always is.</summary>
+	public uint Hours { get; init; }
+	/// <summary>What the game says about it, a bit for each thing.</summary>
+	public uint Flags { get; init; }
+	/// <summary>It moves like a door.</summary>
+	public const uint Swings = 1 << 26;
 }
 
 /// <summary>An interior: models placed relative to one world position.</summary>
@@ -69,9 +75,9 @@ internal sealed class MapDefinitions( MapDefinitions below = null )
 				if ( v.Length < 5 + at ) continue;
 				var dictionary = 15 + at < v.Length && v[15 + at].Length > 0 && !IsNumber( v[15 + at] ) && !v[15 + at].Equals( "null", StringComparison.OrdinalIgnoreCase ) ? v[15 + at].ToLowerInvariant() : null;
 				// Timed ones end with a bit for each hour they're out
-				var hours = section is "tobj" or "tanm" && uint.TryParse( v[^1], out var bits ) ? bits : uint.MaxValue;
+				var hours = (section is "tobj" or "tanm" && uint.TryParse( v[^1], out var bits ) ? bits : uint.MaxValue) & AllDay;
 				Archetypes[RageHash.Of( v[0] )] = new Archetype( v[0].ToLowerInvariant(), v[1].ToLowerInvariant(), dictionary, F( v, 2 + at ), new( F( v, 11 + at ), F( v, 12 + at ), F( v, 13 + at ) ), F( v, 14 + at ), (hours & 1 << 12) == 0 )
-					{ Min = new( F( v, 5 + at ), F( v, 6 + at ), F( v, 7 + at ) ), Max = new( F( v, 8 + at ), F( v, 9 + at ), F( v, 10 + at ) ) };
+					{ Min = new( F( v, 5 + at ), F( v, 6 + at ), F( v, 7 + at ) ), Max = new( F( v, 8 + at ), F( v, 9 + at ), F( v, 10 + at ) ), Hours = hours == AllDay ? 0 : hours, Flags = uint.TryParse( v[3 + at], out var flags ) ? flags : 0 };
 			}
 			else if ( section == "txdp" )
 			{
@@ -102,6 +108,7 @@ internal sealed class MapDefinitions( MapDefinitions below = null )
 	static RQuat Stored( float x, float y, float z, float w ) => new RQuat( -x, -y, -z, w ).Normalized();
 
 	const int WplHeader = 68, WplItem = 48;
+	const uint AllDay = 0xFFFFFF;
 
 	/// <summary>Throws if this isn't a whole binary placement file. Gives how many placements it has.</summary>
 	public static int CheckWpl( byte[] file )

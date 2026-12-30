@@ -10,7 +10,7 @@ namespace RageMounts.Gameplay;
 /// the day. The haze ends where the map does, as both games have it, so nothing is ever seen turning up at the edge.
 /// </summary>
 [Hide]
-public sealed class WorldAir : Component
+public sealed class WorldAir : Rung6
 {
 	/// <summary>Which game's, by the name of its mount.</summary>
 	[Property] public string Mount { get; set; } = "";
@@ -20,6 +20,11 @@ public sealed class WorldAir : Component
 	/// <summary>Seconds between changing colours, and between changing what lights everything, which costs a little more.</summary>
 	const float ColourEvery = 0.1f, LightEvery = 1.5f;
 	const int CubeSize = 8;
+	/// <summary>For GTA V's sky and what it fades into, and seconds between changing those.</summary>
+	const int DomeSize = 32, FarSize = 16;
+	const float DomeEvery = 0.6f;
+	/// <summary>Metres over which things turn from the colour of what's close to that of what's far.</summary>
+	const float FarFrom = 3500;
 
 	/// <summary>The one over the map that's open, if any.</summary>
 	public static WorldAir Current { get; private set; }
@@ -37,6 +42,11 @@ public sealed class WorldAir : Component
 	readonly Material[] materials = new Material[2];
 	readonly Texture[] cubes = new Texture[2];
 	int current;
+	/// <summary>Whatever the fog takes its colours from, for GTA V.</summary>
+	Material air;
+	readonly Queue<Texture> old = new();
+	Texture dome, far;
+	float nextDome, thick, thickAt = float.NaN;
 	string weather, before;
 	float turning = 1, nextColour, nextLight;
 	bool stale = true;
@@ -106,6 +116,8 @@ public sealed class WorldAir : Component
 		// There's no telling whether a cutscene is indoors
 		if ( game.Snow is not null ) (falling ??= new( GameObject )).Update( RageCutscenePlayer.Setting is not null ? 0 : local == "snowy" ? share : weather.Equals( "snowy", StringComparison.OrdinalIgnoreCase ) ? turning : 0 );
 
+		if ( Eye != eyed || Ending != ended ) Colour();
+		Thicken( sight );
 		if ( !stale || RealTime.Now < nextColour ) return;
 		nextColour = RealTime.Now + ColourEvery;
 		stale = false;
@@ -137,6 +149,34 @@ public sealed class WorldAir : Component
 		stale = true;
 	}
 
+	/// <summary>How much of Dead Eye there is to see, from 0 to 1. The colours it has then are from the game's own settings for it.</summary>
+	internal static float Eye;
+	static readonly Vector3 EyeTint = new( 1.443f, 0.7216f, 0.2745f );
+	const float EyeSaturation = 0.5f;
+	/// <summary>Whether it's the end of Red Dead, which stops in red and black. That's also from the game's own settings.</summary>
+	internal static bool Ending;
+	static readonly (Vector3 Tint, float Contrast, float Gamma) End = (new( 0.811765f, 0, 0 ), 2.01f, 0.512f);
+	float eyed;
+	bool ended;
+	Mood last;
+
+	/// <summary>Colours the picture, for the hour it is and whatever whoever is playing sees in it.</summary>
+	void Colour()
+	{
+		(eyed, ended) = (Eye, Ending);
+		if ( last is null || curve is null ) return;
+		curve.Set( "g_flContrast", ended ? End.Contrast : last.Contrast );
+		if ( last.Film is { Length: 6 } film )
+		{
+			curve.Set( "g_vFilm", new Vector4( film[0], film[1], film[2], film[3] ) );
+			curve.Set( "g_vFilmEnd", new Vector4( film[4], film[5], 1, 0 ) );
+		}
+		curve.Set( "g_flGamma", ended ? End.Gamma : last.Gamma );
+		if ( ended ) { curve.Set( "g_vTint", End.Tint ); curve.Set( "g_flSaturation", 1f ); return; }
+		curve.Set( "g_vTint", Plain( last.Tint ) * Vector3.Lerp( Vector3.One, EyeTint, eyed ) );
+		curve.Set( "g_flSaturation", last.Saturation * MathX.Lerp( 1, EyeSaturation, eyed ) );
+	}
+
 	static Color Tint( RVec3 c ) => new( c.X, c.Y, c.Z );
 	static Vector3 Plain( RVec3 c ) => new( c.X, c.Y, c.Z );
 
@@ -146,17 +186,20 @@ public sealed class WorldAir : Component
 		// All of the shadows have to be drawn again whenever it moves
 		var way = Plain( mood.LightWay );
 		if ( Vector3.Dot( way, shining ) < 0.99997f ) { shining = way; sun.WorldRotation = Rotation.LookAt( -way ); }
-		(fog.Mode, fog.ColorSource, fog.Color, fog.ColorScale) = (FogMode.Distance, FogColorSource.Constant, Tint( mood.Haze ), 1);
-		var start = Math.Min( mood.HazeStart, sight * 0.25f );
-		(fog.DistanceRange, fog.FalloffExponent, fog.MaximumOpacity) = (new Vector2( start, sight ) * RageAxes.InchesPerMetre, mood.HazeBend, mood.HazeMost);
+		Scene.RenderAttributes.Set( "RageLamps", new Vector4( mood.Lamps, mood.Lamps * Dark( mood ), 0, 0 ) );
+		if ( mood.Dome is not null ) Paint( mood );
+		else
+		{
+			(fog.Mode, fog.ColorSource, fog.Color, fog.ColorScale) = (FogMode.Distance, FogColorSource.Constant, Tint( mood.Haze ), 1);
+			var start = Math.Min( mood.HazeStart, sight * 0.25f );
+			(fog.DistanceRange, fog.FalloffExponent, fog.MaximumOpacity) = (new Vector2( start, sight ) * RageAxes.InchesPerMetre, mood.HazeBend, mood.HazeMost);
+		}
 		if ( curve is not null && lens.IsValid() )
 		{
 			curve.Set( "g_flExposure", mood.Exposure );
 			curve.Set( "g_flWhite", mood.White );
-			curve.Set( "g_vTint", Plain( mood.Tint ) );
-			curve.Set( "g_flSaturation", mood.Saturation );
-			curve.Set( "g_flContrast", mood.Contrast );
-			curve.Set( "g_flGamma", mood.Gamma );
+			last = mood;
+			Colour();
 			if ( lens.CurveMaterial != curve ) (lens.CurveMaterial, lens.AutoExposureEnabled) = (curve, false);
 		}
 		else if ( picture.IsValid() ) picture.Saturation = mood.Saturation;
@@ -175,6 +218,7 @@ public sealed class WorldAir : Component
 			old?.Dispose();
 		}
 		var m = materials[current];
+		if ( mood.Dome is not null && far is not null ) { m.Set( "g_tDome", dome ); m.Set( "g_tFar", far ); m.Set( "g_flPainted", 1f ); }
 		m.Set( "g_vZenith", Plain( mood.Zenith ) );
 		m.Set( "g_vHorizon", Plain( mood.Horizon ) );
 		m.Set( "g_vHaze", Plain( mood.Haze ) );
@@ -194,6 +238,81 @@ public sealed class WorldAir : Component
 		if ( !sky.SkyIndirectLighting ) sky.SkyIndirectLighting = true;
 	}
 
+	/// <summary>How much of what only glows at night does.</summary>
+	static float Dark( Mood mood ) => Math.Clamp( (0.12f - mood.SunWay.Z) / 0.2f, 0, 1 );
+
+	/// <summary>
+	/// GTA V's sky, and what things fade into, which depends on where they are and how far: a blue haze first, and further
+	/// off the colour of the sky behind them, warm towards the sun and cold away from it. So what stands in for the city from
+	/// far away ends up the same colour as what's around it.
+	/// </summary>
+	void Paint( Mood mood )
+	{
+		if ( far is null || RealTime.Now >= nextDome )
+		{
+			nextDome = RealTime.Now + DomeEvery;
+			if ( dome is not null ) { old.Enqueue( dome ); old.Enqueue( far ); }
+			// They may still be being drawn with for a moment
+			while ( old.Count > 6 ) old.Dequeue().Dispose();
+			dome = Cube( DomeSize, 1, ( way, _ ) => mood.Dome( way ) );
+			far = Cube( FarSize, 2, ( way, close ) => close > 0 ? mood.NearFog : mood.FarFog( way ) );
+			air ??= Material.Create( $"rage_air_{game.Ident}", "shaders/rage_sky.shader" ).CreateCopy();
+			air.Set( "g_tSkyTexture", far );
+		}
+		else stale = true;
+		(fog.Mode, fog.ColorSource, fog.Sky, fog.Color, fog.ColorScale) = (FogMode.Exponential, FogColorSource.CustomSky, air, Color.White, 1);
+		(fog.SkyBlur, fog.SkyBlurDistanceEnabled, fog.SkyBlurDistanceRange, fog.SkyBlurFar, fog.SunLightingEnabled) = (1, true, new Vector2( 0, FarFrom ) * RageAxes.InchesPerMetre, 0, false);
+		(fog.StartDistance, fog.MaximumOpacity, painted) = (0, 1, mood);
+		thickAt = float.NaN;
+	}
+	Mood painted;
+
+	/// <summary>There's less of it the higher up you are.</summary>
+	void Thicken( float sight )
+	{
+		if ( painted is not { } mood || Scene.Camera is not { } camera ) return;
+		var height = game.Axes.FromPosition( new( camera.WorldPosition.x, camera.WorldPosition.y, camera.WorldPosition.z ) ).Z;
+		if ( MathF.Abs( height - thickAt ) < 2 ) return;
+		thickAt = height;
+		thick = mood.ThickFrom( height );
+		// What's cut off for being too far must never be seen to be
+		if ( sight < 8000 ) thick = Math.Max( thick, 2.4f / sight );
+		fog.AttenuationDistance = RageAxes.InchesPerMetre / Math.Max( thick, 0.000001f );
+	}
+
+	/// <summary>A picture of something in every direction, with smaller ones behind it.</summary>
+	/// <param name="look">Gets a direction and which of them it's for, from the largest.</param>
+	static Texture Cube( int size, int levels, Func<RVec3, int, RVec3> look )
+	{
+		var total = 0;
+		for ( var i = 0; i < levels; i++ ) total += 6 * (size >> i) * (size >> i) * 8;
+		var data = new byte[total];
+		var at = 0;
+		// The smallest comes first
+		for ( var level = levels - 1; level >= 0; level-- )
+			for ( var face = 0; face < 6; face++ )
+				for ( var y = 0; y < size >> level; y++ )
+					for ( var x = 0; x < size >> level; x++ )
+					{
+						var way = Way( face, (x + 0.5f) / (size >> level) * 2 - 1, (y + 0.5f) / (size >> level) * 2 - 1 );
+						Write( data, ref at, look( new( way.x, way.y, way.z ), level ) );
+					}
+		return Texture.CreateCube( size, size ).WithFormat( ImageFormat.RGBA16161616F ).WithMips( levels ).WithData( data ).Finish();
+	}
+
+	/// <summary>Which way a place on a side of a cube is.</summary>
+	static Vector3 Way( int face, float u, float v ) => (face switch { 0 => new Vector3( 1, -v, -u ), 1 => new( -1, -v, u ), 2 => new( u, 1, v ), 3 => new( u, -1, -v ), 4 => new( u, -v, 1 ), _ => new( -u, -v, -1 ) }).Normal;
+
+	static void Write( byte[] data, ref int at, RVec3 colour )
+	{
+		for ( var i = 0; i < 4; i++ )
+		{
+			var half = BitConverter.HalfToUInt16Bits( (Half)Math.Clamp( i switch { 0 => colour.X, 1 => colour.Y, 2 => colour.Z, _ => 1 }, 0, 60000 ) );
+			(data[at], data[at + 1]) = ((byte)half, (byte)(half >> 8));
+			at += 2;
+		}
+	}
+
 	/// <summary>
 	/// The light from all around as a tiny picture: the sky's from above, what the ground sends back from below, and some of
 	/// both from the sides.
@@ -207,17 +326,12 @@ public sealed class WorldAir : Component
 				for ( var x = 0; x < CubeSize; x++ )
 				{
 					float u = (x + 0.5f) / CubeSize * 2 - 1, v = (y + 0.5f) / CubeSize * 2 - 1;
-					var way = (face switch { 0 => new Vector3( 1, -v, -u ), 1 => new( -1, -v, u ), 2 => new( u, 1, v ), 3 => new( u, -1, -v ), 4 => new( u, -v, 1 ), _ => new( -u, -v, -1 ) }).Normal;
+					var way = Way( face, u, v );
 					var up = way.z * 0.5f + 0.5f;
 					var side = 1 - MathF.Abs( way.z );
 					var towards = Math.Max( 0, Vector3.Dot( way, Plain( mood.SunWay ) ) );
 					var colour = mood.Below + (mood.Above - mood.Below) * (up * up * (3 - 2 * up)) + mood.Horizon * (0.16f * side) + mood.Glow * (towards * towards * 0.12f);
-					foreach ( var part in new[] { colour.X, colour.Y, colour.Z, 1 } )
-					{
-						var half = BitConverter.HalfToUInt16Bits( (Half)Math.Clamp( part, 0, 60000 ) );
-						(data[at], data[at + 1]) = ((byte)half, (byte)(half >> 8));
-						at += 2;
-					}
+					Write( data, ref at, colour );
 				}
 		return Texture.CreateCube( CubeSize, CubeSize ).WithFormat( ImageFormat.RGBA16161616F ).WithData( data ).Finish();
 	}
@@ -226,6 +340,6 @@ public sealed class WorldAir : Component
 	{
 		if ( Current == this ) (Current, RageSystem.SkyStatus) = (null, "");
 		// What's showing goes with the scene, and s&box lets go of these after that
-		(cubes[0], cubes[1]) = (null, null);
+		(cubes[0], cubes[1], dome, far) = (null, null, null, null);
 	}
 }

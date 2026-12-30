@@ -6,7 +6,7 @@ namespace RageMounts.Gameplay;
 /// </summary>
 public sealed class RageSystem : GameObjectSystem<RageSystem>
 {
-	[ConVar( "rage.controller", Help = "Plays as a character from gtaiv or rdr1. off goes back to yourself." )]
+	[ConVar( "rage.controller", Help = "Plays as a character from gtaiv, rdr1 or gtav. off goes back to yourself." )]
 	public static string Controller { get; set; } = "off";
 
 	[ConVar( "rage.character", Help = "Which character to play as, by the name of their model. Empty picks the game's lead." )]
@@ -18,7 +18,32 @@ public sealed class RageSystem : GameObjectSystem<RageSystem>
 	[ConVar( "rage.cutscene.onmap", ConVarFlags.Saved, Help = "Plays cutscenes right where they happen while the map of the same game is open. 0 keeps them on a stage of their own high above it." )]
 	public static bool CutsceneOnMap { get; set; } = true;
 
-	[ConVar( "rage.subtitles", Help = "Shows what's said in RDR1's cutscenes. 0 doesn't." )]
+	[ConVar( "rage.mission", Help = "Plays a mission on the map of its game, by name, such as gtaiv/roman1. Empty stops it. rage.missions lists them." )]
+	public static string Mission { get; set; } = "";
+
+	/// <summary>For the RAGE page: the missions of the map that's open, as game/name=title, and how the one that's on is going.</summary>
+	[ConVar( "rage.mission.list", Help = "The missions there are for the map that's open." )]
+	public static string MissionList { get; set; } = "";
+	[ConVar( "rage.mission.status", Help = "What the mission that's on is doing." )]
+	public static string MissionStatus { get; set; } = "";
+
+	[ConCmd( "rage.missions", Help = "Lists the missions to give rage.mission." )]
+	public static void ListMissions()
+	{
+		foreach ( var x in RageMission.All ) Log.Info( $"  {x.Mount}/{x.Name}  {x.Title}" );
+	}
+
+	[ConVar( "rage.law", ConVarFlags.Saved, Help = "Has the police of GTA IV and the lawmen of RDR1 come after you for what you do on their maps. 0 doesn't." )]
+	public static bool Law { get; set; } = true;
+
+	[ConVar( "rage.law.set", Help = "How badly you're wanted: from 0 to 6 stars on GTA IV's map, or how many dollars are on your head on RDR1's. + is one more star, or 100 dollars more." )]
+	public static string LawSet { get; set; } = "";
+
+	/// <summary>For the RAGE page.</summary>
+	[ConVar( "rage.law.status", Help = "What the law wants with you right now." )]
+	public static string LawStatus { get; set; } = "";
+
+	[ConVar( "rage.subtitles", Help = "Shows what's said in RDR1's cutscenes and in missions. 0 doesn't." )]
 	public static bool Subtitles { get; set; } = true;
 
 	[ConVar( "rage.detail", ConVarFlags.Saved, Help = "How far GTA IV's and RDR1's maps show things, compared to the games. 0.5 to 2." )]
@@ -44,6 +69,18 @@ public sealed class RageSystem : GameObjectSystem<RageSystem>
 
 	[ConVar( "rage.memory", ConVarFlags.Saved, Help = "Megabytes of the graphics card's memory that a map may use for itself." )]
 	public static int Memory { get; set; } = 1100;
+
+	[ConVar( "rage.combat.lines", ConVarFlags.Saved, Help = "How often whoever you play as says something in a fight. 1 is the usual, up to 3, and 0 is never." )]
+	public static float CombatLines { get; set; } = 1;
+
+	[ConVar( "rage.lamps", ConVarFlags.Saved, Help = "How many of the lamps, bulbs and other lights on GTA IV's map are lit at once, nearest and brightest first. 0 has none." )]
+	public static int Lamps { get; set; } = 56;
+
+	[ConVar( "rage.lamps.strength", ConVarFlags.Saved, Help = "How bright they are. 1 is as the game has them." )]
+	public static float LampStrength { get; set; } = 1;
+
+	[ConVar( "rage.memory.share", ConVarFlags.Saved, Help = "How much of the usual a map uses, from 0.4 to 1. It's turned down by itself each time the PC runs out of memory, and up again later." )]
+	public static float MemoryShare { get; set; } = 1;
 
 	[ConVar( "rage.traffic", Help = "Fills the map that's open with its game's own traffic and people. Starting it freezes the game for a moment. It hasn't crashed." )]
 	public static bool Traffic { get; set; }
@@ -128,13 +165,17 @@ public sealed class RageSystem : GameObjectSystem<RageSystem>
 	void Update()
 	{
 		if ( Scene != Game.ActiveScene || Scene.IsEditor ) return;
+		Hitches.Tick();
 		Settle();
 		Adopt();
 		UpdateController();
+		UpdateMission();
 		UpdateCutscene();
 		UpdateTravel();
 		UpdateTraffic();
+		UpdateLaw();
 		UpdateWeapons();
+		if ( RageController.Current.IsValid() ) RageController.Current.Early();
 	}
 
 	int weaponsSaid = -1;
@@ -215,6 +256,34 @@ public sealed class RageSystem : GameObjectSystem<RageSystem>
 		if ( TrafficStatus != says ) TrafficStatus = says;
 	}
 
+	RageLaw law;
+	const string NoLaw = "there are no police in Los Santos yet";
+
+	/// <summary>Has the law of whichever map is open keep an eye on the player.</summary>
+	void UpdateLaw()
+	{
+		var world = RageWorld.Current;
+		// GTA V's police go by rules of their own, and they'd need its cars
+		var lawless = world.IsValid() && world.Host.Game == Core.Graphics.RageGame.GtaV;
+		var open = world.IsValid() && world.Ready && !lawless;
+		if ( law.IsValid() && (!(Law || RageLaw.Needed) || !open || law.World != world) ) { law.GameObject.Destroy(); law = null; }
+		if ( (Law || RageLaw.Needed) && open && !law.IsValid() && settled && going is null && Networking.IsHost )
+		{
+			var made = Scene.CreateObject( false );
+			made.Name = "RAGE Law";
+			made.Flags |= GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
+			law = world.Host.Game == Core.Graphics.RageGame.Rdr1 ? made.AddComponent<BountyLaw>() : made.AddComponent<StarLaw>();
+			made.Enabled = true;
+		}
+		var says = law.IsValid() ? law.Status : lawless ? NoLaw : "";
+		if ( LawStatus != says ) LawStatus = says;
+		if ( string.IsNullOrEmpty( LawSet ) ) return;
+		var more = LawSet.Trim() == "+";
+		var many = more ? law is StarLaw now ? Math.Min( 6, now.Stars + 1 ) : BountyLaw.Bounty + 100 : LawSet.ToInt();
+		LawSet = "";
+		if ( law is StarLaw stars ) stars.Stars = many; else if ( law is BountyLaw bounty ) bounty.Owe( many );
+	}
+
 	float adopting;
 
 	/// <summary>
@@ -243,8 +312,66 @@ public sealed class RageSystem : GameObjectSystem<RageSystem>
 		}
 	}
 
+	RageMission mission;
+	string missionName = "";
+
+	/// <summary>Starts and stops missions. Nothing starts one but whoever asks for it.</summary>
+	void UpdateMission()
+	{
+		var open = RageWorld.Current is { } world && world.IsValid() && world.Ready ? world.Host.Ident : null;
+		var list = open is null ? "" : string.Join( '|', RageMission.All.Where( x => x.Mount == open ).Select( x => $"{x.Mount}/{x.Name}={x.Title}" ) );
+		if ( MissionList != list ) MissionList = list;
+		var says = mission.IsValid() ? mission.Status : "";
+		if ( MissionStatus != says ) MissionStatus = says;
+
+		// It's over
+		if ( missionName.Length > 0 && !mission.IsValid() )
+		{
+			if ( Mission == missionName ) Mission = "";
+			missionName = "";
+		}
+		if ( (Mission ?? "") == missionName ) return;
+		// Set by a launch option this is here before the map has loaded
+		if ( !string.IsNullOrEmpty( Mission ) && (!settled || open is null) )
+		{
+			if ( !settled ) return;
+			Log.Info( "Open Liberty City first, from the maps under GTA IV. Its missions are played on it" );
+			Mission = missionName;
+			return;
+		}
+		if ( mission.IsValid() ) mission.GameObject.Destroy();
+		mission = null;
+		missionName = Mission ?? "";
+		if ( missionName.Length == 0 ) return;
+
+		var wanted = missionName.Trim().Split( '/' )[^1];
+		if ( !Networking.IsHost || RageMission.All.FirstOrDefault( x => x.Mount == open && (x.Name.Equals( wanted, StringComparison.OrdinalIgnoreCase ) || x.Title.Equals( wanted, StringComparison.OrdinalIgnoreCase )) ) is not { } info )
+		{
+			Log.Info( $"There's no mission called '{wanted}' for this map. rage.missions lists what there is" );
+			Mission = missionName = "";
+			return;
+		}
+		var stage = Scene.CreateObject( false );
+		stage.Name = $"Mission {info.Title}";
+		stage.Flags |= GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
+		mission = info.Make( stage );
+		mission.Info = info;
+		stage.Enabled = true;
+	}
+
 	/// <summary>Where the player is being taken, for as long as the ground there isn't.</summary>
 	Vector3? going;
+	/// <summary>Which way they'll face there, or null if that's no matter.</summary>
+	float? facing;
+	/// <summary>Whether they're on their way.</summary>
+	internal bool Travelling => going is not null;
+
+	/// <summary>Takes the player somewhere on the map that's open.</summary>
+	internal void Take( Vector3 there, float heading )
+	{
+		(going, facing, leftAt) = (there, heading, 0);
+		if ( Scene.GetAllComponents<PlayerController>().FirstOrDefault( x => !x.IsProxy ) is { } player ) Put( player, there, heading );
+	}
 	RealTimeSince leftAt;
 	/// <summary>The map whose places the RAGE page has.</summary>
 	RageWorld listed;
@@ -269,28 +396,29 @@ public sealed class RageSystem : GameObjectSystem<RageSystem>
 			if ( place.Name is null ) Log.Info( $"There's no '{wanted}' on this map. rage.places lists what there is" );
 			else if ( player.IsValid() )
 			{
-				(going, leftAt) = (Mounting.ModelFactory.ToVector( world.Host.Axes.Position( place.Position ) ) + Vector3.Up * 40, 0);
+				(going, facing, leftAt) = (Mounting.ModelFactory.ToVector( world.Host.Axes.Position( place.Position ) ) + Vector3.Up * 40, null, 0);
 				// So it's let go of where they were, and starts on where they'll be
-				Put( player, going.Value );
+				Put( player, going.Value, null );
 			}
 		}
 		if ( going is not { } there || !player.IsValid() ) return;
 		world.Expect( there );
-		Put( player, there );
+		Put( player, there, facing );
 		if ( !world.IsSolidAt( there ) && leftAt < 15 || leftAt < 0.3f ) return;
 		going = null;
 		// Straight down if it's open above them, and otherwise from as high as anything there is
 		var tr = Scene.Trace.Ray( there, there + Vector3.Down * 200 ).Radius( 14 ).WithTag( "world" ).Run();
 		if ( !tr.Hit || tr.StartedSolid ) tr = Scene.Trace.Ray( there + Vector3.Up * 4000, there + Vector3.Down * 2000 ).Radius( 14 ).WithTag( "world" ).Run();
-		Put( player, tr.Hit ? tr.EndPosition + Vector3.Up * 2 : there );
+		Put( player, tr.Hit ? tr.EndPosition + Vector3.Up * 2 : there, facing );
 	}
 
-	static void Put( PlayerController player, Vector3 position )
+	static void Put( PlayerController player, Vector3 position, float? yaw )
 	{
 		player.WorldPosition = position;
+		if ( yaw is { } way ) player.EyeAngles = new Angles( 0, way, 0 );
 		player.Transform.ClearInterpolation();
 		if ( player.Body.IsValid() ) player.Body.Velocity = 0;
-		player.GetComponent<RageController>()?.Put( position );
+		player.GetComponent<RageController>()?.Put( position, yaw );
 	}
 
 	/// <summary>
@@ -310,7 +438,7 @@ public sealed class RageSystem : GameObjectSystem<RageSystem>
 		// Menus take the keys away from the player, who's still the one it's on
 		var players = Scene.GetAllComponents<PlayerController>().Where( x => !x.IsProxy );
 		var player = players.FirstOrDefault( x => x.GetComponent<RageController>( true ).IsValid() ) ?? players.FirstOrDefault( x => x.UseInputControls );
-		var wanted = Controller?.Trim().ToLowerInvariant() is "gtaiv" or "rdr1" ? Controller.Trim().ToLowerInvariant() : null;
+		var wanted = Controller?.Trim().ToLowerInvariant() is { } game && RageCutscenePlayer.Games.Contains( game ) ? game : null;
 		if ( !player.IsValid() ) return;
 
 		var current = player.GetComponent<RageController>( true );

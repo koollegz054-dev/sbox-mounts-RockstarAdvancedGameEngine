@@ -7,7 +7,10 @@ namespace RageMounts.Core.World;
 /// <summary>A model that stands somewhere on a game's map, however many times.</summary>
 internal sealed class WorldKind
 {
-	public string Name { get; init; }
+	public string Name { get => name ??= Called?.Invoke( Hash ) ?? $"{Hash:x8}"; init => name = value; }
+	string name;
+	/// <summary>For those that are only known by their hash until somebody asks: gives what that stands for, or null.</summary>
+	public Func<uint, string> Called { get; init; }
 	/// <summary>Its hash, which is also which model to take from a file that holds several.</summary>
 	public uint Hash { get; init; }
 	/// <summary>A ball that contains all of it, from its own origin.</summary>
@@ -15,8 +18,20 @@ internal sealed class WorldKind
 	public float Radius { get; init; }
 	/// <summary>Where the game that made the map keeps it. Only that game's code looks at this.</summary>
 	public object Source { get; init; }
+	/// <summary>The same for GTA V, which has so many that these have to be small: the hashes of its texture dictionary and of the file it's in together with others, and what kind of file.</summary>
+	public uint Textures { get; init; }
+	public uint Dictionary { get; init; }
+	public byte Form { get; init; }
+	/// <summary>And which of the ways it can be coloured this one is.</summary>
+	public byte Tint { get; init; }
+	/// <summary>And whether it has something to bump into along with it.</summary>
+	public bool Solid { get; init; }
 	/// <summary>One of the simpler ones for a distance, which don't throw shadows of their own.</summary>
 	public bool IsFar { get; init; }
+	/// <summary>A bit for each hour of the day it's there, or zero if it always is. Lit windows and signs are models of their own.</summary>
+	public uint Hours { get; init; }
+	/// <summary>It opens, so it isn't part of the walls.</summary>
+	public bool Door { get; init; }
 	/// <summary>
 	/// Metres past which it's too small to make out, known once it's been read. RDR1's map doesn't say how big its props are,
 	/// and a bottle shouldn't be drawn from as far as a wagon.
@@ -34,7 +49,8 @@ internal struct WorldNode
 	public int Kind;
 	public RVec3 Position;
 	public RQuat Rotation;
-	public float Scale;
+	/// <summary>How much larger than its model it is, across and up.</summary>
+	public float Scale, Up;
 	/// <summary>What distances are measured to: a point, or a box if half its size is given.</summary>
 	public RVec3 Middle, Half;
 	/// <summary>How big it is, from its middle.</summary>
@@ -74,21 +90,26 @@ internal readonly record struct WorldWall( RVec3 Middle, RVec3 Half, float Sin, 
 /// <summary>A flat piece of water, by its corners going round.</summary>
 internal readonly record struct WorldWater( RVec3 A, RVec3 B, RVec3 C, RVec3 D );
 
+/// <summary>The rooms inside a building, that come as one: what the game calls them, where they are and how far they reach.</summary>
+internal readonly record struct WorldRoom( uint Model, string Name, RVec3 Position, RQuat Rotation, RVec3 Middle, RVec3 Half );
+
 /// <summary>
 /// A whole game's map: every model there is on it and where, but nothing of what they look like. It takes a few megabytes, so
 /// it stays in memory, and what's near is found with <see cref="Look"/>.
 /// </summary>
 internal sealed class WorldMap
 {
+	/// <summary>The rooms inside buildings.</summary>
+	public WorldRoom[] Rooms { get; init; } = [];
 	public string Name { get; init; }
 	public WorldKind[] Kinds { get; init; } = [];
-	public WorldNode[] Nodes { get; init; } = [];
+	public NodeList Nodes { get; init; } = Array.Empty<WorldNode>();
 	/// <summary>The nodes that aren't inside another.</summary>
 	public int[] Roots { get; init; } = [];
-	public WorldPlace[] Places { get; init; } = [];
+	public WorldPlace[] Places { get; set; } = [];
 	public WorldBlind[] Blinds { get; init; } = [];
 	/// <summary>Where there's water to swim in, by its surface.</summary>
-	public WorldWater[] Water { get; init; } = [];
+	public WorldWater[] Water { get; set; } = [];
 	/// <summary>What the water looks like, if that's more than those flat pieces.</summary>
 	public RageSolid Shores { get; init; }
 	public WorldWall[] Walls { get; init; } = [];
@@ -107,7 +128,7 @@ internal sealed class WorldMap
 		foreach ( var size in Sizes ) grids.Add( (size, []) );
 		foreach ( var root in Roots )
 		{
-			ref readonly var node = ref Nodes[root];
+			var node = Nodes[root];
 			var far = node.Reach + MathF.Max( node.Half.X, MathF.Max( node.Half.Y, node.Half.Z ) );
 			var at = Array.FindIndex( Sizes, x => far <= x );
 			var (size, squares) = grids[at < 0 ? ^1 : at];
@@ -195,6 +216,8 @@ internal sealed class WorldLook( WorldMap map )
 	RVec3[] others = [];
 	RVec3 heading;
 	float stretch, ahead, sight, rush, hurry;
+	/// <summary>The bit of the hour that it is.</summary>
+	uint now;
 
 	/// <param name="from">Where the camera is.</param>
 	/// <param name="towards">Which way it looks. What's behind it can wait.</param>
@@ -207,8 +230,10 @@ internal sealed class WorldLook( WorldMap map )
 	/// Where else it's about to be seen from, as a film cuts from one side of a room to the other. Everything is as it should be
 	/// from all of them at once, so nothing has to change when that happens.
 	/// </param>
-	public void Look( RVec3 from, RVec3 towards, float detail, WorldState[] known, float within = float.MaxValue, RVec3 going = default, float spare = 0, RVec3[] also = null )
+	/// <param name="hour">Which hour of the day it is, from 0 to 23.</param>
+	public void Look( RVec3 from, RVec3 towards, float detail, WorldState[] known, float within = float.MaxValue, RVec3 going = default, float spare = 0, RVec3[] also = null, int hour = 12 )
 	{
+		now = 1u << hour;
 		(sight, rush, hurry, Late, Gaps) = (within, AheadMetres + spare, MathF.Sqrt( going.LengthSquared ), 0, 0);
 		others = also ?? [];
 		heading = hurry > 0.1f ? going * (1 / hurry) : default;
@@ -257,10 +282,14 @@ internal sealed class WorldLook( WorldMap map )
 		return least;
 	}
 
+	/// <summary>Whether it's another time of the day than the one it's there at.</summary>
+	bool IsAway( in WorldNode node ) => node.Kind >= 0 && map.Kinds[node.Kind].Hours is not 0 and var hours && (hours & now) == 0;
+
 	/// <param name="seen">The distance that says whether it's seen at all.</param>
 	void Visit( int index, float seen )
 	{
-		ref readonly var node = ref map.Nodes[index];
+		var node = map.Nodes[index];
+		if ( IsAway( node ) ) return;
 		var reach = ReachOf( node );
 		var rush = Rush( node );
 		if ( seen > reach * Stretch( node, ahead ) + rush ) return;
@@ -298,8 +327,22 @@ internal sealed class WorldLook( WorldMap map )
 	/// <summary>Whether it's one of the simpler models that the city says can't be seen from here.</summary>
 	bool IsBlind( in WorldNode node ) => hidden.Count > 0 && node.Kind >= 0 && map.Kinds[node.Kind].IsFar && hidden.Contains( map.Kinds[node.Kind].Hash );
 
-	/// <summary>Seeing less far only makes things simpler sooner. The simple ones are seen from as far as ever.</summary>
-	float Stretch( in WorldNode node, float usual ) => node.Kind >= 0 && map.Kinds[node.Kind].IsFar ? MathF.Max( usual, usual / stretch ) : usual;
+	/// <summary>
+	/// Seeing less far only makes things simpler sooner. The simple ones are seen from as far as ever. Seeing further goes for what's
+	/// big enough to be made out from there: both games stop drawing something once it's only a few dots, and so does this.
+	/// </summary>
+	float Stretch( in WorldNode node, float usual )
+	{
+		if ( node.Kind < 0 ) return usual;
+		var kind = map.Kinds[node.Kind];
+		if ( kind.IsFar ) return MathF.Max( usual, usual / stretch );
+		// One metre is what they have if it isn't known
+		if ( usual <= 1 || kind.Radius == 1 ) return usual;
+		var reach = MathF.Max( 1, MathF.Min( node.Reach, kind.Limit ) );
+		return Math.Clamp( node.Radius * Smallest / reach, 1, usual );
+	}
+	/// <summary>How many times its own radius away something's too small to matter, which is about seven dots across on a usual screen.</summary>
+	const float Smallest = 180;
 
 	/// <summary>Where the haze has swallowed it. What stands tall can still be made out against the sky for a while.</summary>
 	float SightOf( in WorldNode node )
@@ -330,8 +373,8 @@ internal sealed class WorldLook( WorldMap map )
 	{
 		for ( var i = node.First; i < node.First + node.Count; i++ )
 		{
-			ref readonly var child = ref map.Nodes[i];
-			if ( child.Minor || child.Kind < 0 || states[child.Kind] != WorldState.Missing ) continue;
+			var child = map.Nodes[i];
+			if ( child.Minor || child.Kind < 0 || states[child.Kind] != WorldState.Missing || IsAway( child ) ) continue;
 			var away = Away( child );
 			// Nothing past any of this is ever loaded, so waiting for it would be forever
 			if ( (child.Apart ? away : own) >= ReachOf( child ) * Stretch( child, stretch ) || away >= SightOf( child ) || child.Radius < away * Slight ) continue;
@@ -348,7 +391,8 @@ internal sealed class WorldLook( WorldMap map )
 	{
 		for ( var i = node.First; i < node.First + node.Count; i++ )
 		{
-			ref readonly var child = ref map.Nodes[i];
+			var child = map.Nodes[i];
+			if ( IsAway( child ) ) continue;
 			var away = Away( child );
 			var distance = child.Apart ? away : own;
 			var rush = Rush( child );

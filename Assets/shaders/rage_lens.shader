@@ -1,4 +1,4 @@
-// HEADER: Description = "How GTA IV and RDR1 turn light into a picture";
+// HEADER: Description = "How GTA IV, RDR1 and GTA V turn light into a picture";
 // HEADER: Version = 1;
 
 #include "sbox/pass.slangh"
@@ -43,12 +43,22 @@ float3 g_vTint < Default3( 1.0, 1.0, 1.0 ); >;
 float g_flSaturation < Default( 1.0 ); >;
 float g_flContrast < Default( 0.0 ); >;
 float g_flGamma < Default( 1.0 ); >;
+// GTA V has a curve like that of film, which takes six numbers. Then one if it's this.
+float4 g_vFilm < Default4( 0.22, 0.3, 0.1, 0.2 ); >;
+float4 g_vFilmEnd < Default4( 0.01, 0.3, 0.0, 0.0 ); >;
+
+float3 Film( float3 x )
+{
+	return ( x * ( g_vFilm.x * x + g_vFilm.z * g_vFilm.y ) + g_vFilm.w * g_vFilmEnd.x ) / ( x * ( g_vFilm.x * x + g_vFilm.y ) + g_vFilm.w * g_vFilmEnd.y ) - g_vFilmEnd.x / g_vFilmEnd.y;
+}
 
 [shader( "pixel" )] float4 MainPs( PixelInput i ) : SV_Target0
 {
 	float4 seen = g_tColorBuffer.SampleLevel( g_sBilinearClamp, CalculateViewportUv( i.vPositionSs.xy ), 0 );
 	float3 light = max( seen.rgb, 0.0 ) * g_flExposure;
-	float3 shown = saturate( 2.0 * g_vTint * ( light / g_flWhite + 1.0 ) * light / ( light + 1.0 ) );
+	float3 shown;
+	if ( g_vFilmEnd.z > 0.5 ) shown = saturate( 2.0 * g_vTint * Film( light ) / Film( g_flWhite.xxx ).x );
+	else shown = saturate( 2.0 * g_vTint * ( light / g_flWhite + 1.0 ) * light / ( light + 1.0 ) );
 	float bright = dot( shown, float3( 0.2125, 0.7154, 0.0721 ) );
 	shown = saturate( lerp( bright.xxx, shown, g_flSaturation ) );
 	// Darker darks and brighter brights, with the middle left where it is

@@ -20,6 +20,10 @@ internal sealed class RageFile
 	readonly Func<byte[]> read;
 	readonly Func<(byte[] Block, int Size)> borrow;
 
+	/// <summary>Reads some of it into a place for that, from so far into it, or null if it's packed and has to be read whole.</summary>
+	public Bite Part { get; init; }
+	public delegate void Bite( long from, Span<byte> into );
+
 	/// <summary>Archive path plus the path inside it.</summary>
 	public string Source { get; }
 	public string Name { get; }
@@ -51,6 +55,22 @@ internal sealed class RageFile
 		try { return RageResource.Load( block, size, pooled: true ); }
 		catch ( RageFormatException e ) { throw new RageFormatException( $"{Source}: {e.Message}" ); }
 		finally { RagePool.Return( block ); }
+	}
+	/// <summary>Has a look at the file as it is. What it's shown is only there until it's done, and it can write over it.</summary>
+	public T Look<T>( Glance<T> look )
+	{
+		if ( borrow is null ) return look( read() );
+		var (block, size) = borrow();
+		try { return look( block.AsSpan( 0, size ) ); }
+		finally { RagePool.Return( block ); }
+	}
+	public delegate T Glance<T>( Span<byte> file );
+
+	/// <summary>Reads something out of it, and gives back the memory it took right away. Whatever is read can't hold on to any of it.</summary>
+	public T Take<T>( Func<RageResource, T> read )
+	{
+		using var resource = OpenResource();
+		return read( resource );
 	}
 	public override string ToString() => Source;
 }

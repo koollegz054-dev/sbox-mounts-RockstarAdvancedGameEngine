@@ -131,7 +131,7 @@ internal sealed class ScriptSounds( RageGameMount mount )
 				if ( script.Bank( bank.Key ) is not { } called ) continue;
 				var waves = mount.Try( called, () => mount.ReadSounds( called, [.. bank.Select( x => x.Piece.Wave )] ), [] ).ToLookup( x => x.Wave );
 				foreach ( var (name, piece) in bank )
-					if ( waves[piece.Wave].FirstOrDefault() is { Samples.Length: > 400 } wave ) result.Add( (name, SoundMixer.Round( wave.Samples, wave.Loop, hidden ), wave.Rate, wave.Loud * piece.Loud, piece.Fast) );
+					if ( waves[piece.Wave].FirstOrDefault() is { Samples.Length: > 400 } wave ) result.Add( (name, SoundMixer.FilterRound( SoundMixer.Round( wave.Samples, wave.Loop, hidden ), wave.Rate, piece.Above, piece.Below ), wave.Rate, wave.Loud * piece.Loud, piece.Fast) );
 			}
 			return result;
 		}, [] ) );
@@ -160,7 +160,7 @@ internal sealed class ScriptSounds( RageGameMount mount )
 		var i = known.Files.Length == 1 ? 0 : (known.Last + Game.Random.Int( 1, known.Files.Length - 1 )) % known.Files.Length;
 		known.Last = i;
 		if ( known.Files[i] is not { } file || Sound.PlayFile( file ) is not { } handle || !handle.IsValid() ) return null;
-		(handle.Position, handle.Volume, handle.Pitch, handle.Distance) = (at, known.Loud[i] * volume, Game.Random.Float( 0.97f, 1.03f ), far);
+		(handle.Position, handle.Volume, handle.Pitch, handle.Distance) = (at, known.Loud[i] * volume, Game.Random.Float( 0.97f, 1.03f ) * Gameplay.Special.Drag, far);
 		return handle;
 	}
 

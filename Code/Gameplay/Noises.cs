@@ -31,7 +31,7 @@ internal static class Noises
 	static void Once( SoundFile file, Vector3 place, float volume, float pitch )
 	{
 		if ( file is null || Sound.PlayFile( file ) is not { } handle || !handle.IsValid() ) return;
-		(handle.Position, handle.Volume, handle.Pitch, handle.Distance) = (place, volume, pitch, 3500);
+		(handle.Position, handle.Volume, handle.Pitch, handle.Distance) = (place, volume, pitch * Special.Drag, 3500);
 	}
 }
 
@@ -49,7 +49,7 @@ internal sealed class Drone( Func<ScriptSounds.Round> find )
 		if ( volume < 0.004f && loud <= 0 ) { Stop(); return; }
 		if ( !handle.IsValid() ) handle = (round = find()) is { File: { } sound } ? Sound.PlayFile( sound ) : null;
 		if ( !handle.IsValid() ) return;
-		(handle.Position, handle.Volume, handle.Pitch, handle.Distance) = (place, volume * round.Loud, Math.Clamp( pitch * round.Fast, 0.05f, 6 ), 5000);
+		(handle.Position, handle.Volume, handle.Pitch, handle.Distance) = (place, volume * round.Loud, Math.Clamp( pitch * round.Fast * Special.Drag, 0.05f, 6 ), 5000);
 	}
 
 	public void Stop() { if ( handle.IsValid() ) handle.Stop( 0.05f ); (handle, volume) = (null, 0); }

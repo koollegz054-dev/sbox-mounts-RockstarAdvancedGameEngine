@@ -18,7 +18,7 @@ internal sealed class WorldSpot
 		this.map = map;
 		for ( var i = 0; i < map.Nodes.Length; i++ )
 		{
-			ref readonly var node = ref map.Nodes[i];
+			var node = map.Nodes[i];
 			if ( node.Kind < 0 || node.DistanceTo( middle ) - (node.Half == RVec3.Zero ? node.Radius : 0) > reach ) continue;
 			var model = ModelOf( map.Kinds[node.Kind] );
 			if ( !byModel.TryGetValue( model, out var list ) ) byModel[model] = list = [];

@@ -66,11 +66,17 @@ public sealed class RageVehicle : RageBody, Component.IPressable, Component.ICol
 	[Sync] float Turned { get; set; }
 	readonly ChaseCamera camera = new( settles: true );
 	PlayerController aboard;
+	/// <summary>The player who's in it, or null.</summary>
+	internal PlayerController Aboard => aboard.IsValid() ? aboard : null;
 	VehicleVoice voice;
 	float banged;
 
 	bool IsWagon => Spec.Kind == VehicleKind.Wagon;
 	/// <summary>Inches a second forwards.</summary>
+	/// <summary>Whether whoever is in a seat has the wheel or the reins.</summary>
+	internal bool Drives( BaseChair chair ) => chair.IsValid() && Seats.Any( x => x.Driver && x.Chair == chair );
+	/// <summary>How much quicker than usual it answers to the wheel.</summary>
+	internal float Nimble { set { if ( Chassis is not null ) Chassis.Nimble = value; } }
 	internal float Speed => Body.IsValid() ? Vector3.Dot( Body.Velocity, WorldRotation.Forward ) : 0;
 	/// <summary>How far ahead of and behind its middle it reaches, horses included.</summary>
 	internal float Nose => (team?.Reach ?? 0) > Rig.Shell.Maxs.x ? team.Reach : Rig.Shell.Maxs.x;
@@ -183,18 +189,57 @@ public sealed class RageVehicle : RageBody, Component.IPressable, Component.ICol
 	/// <summary>Tells its paint what colours this one has.</summary>
 	void Repaint()
 	{
+		// A mission says exactly which of the game's colours it has: the body, the rest of it and the shine
+		int[] chosen = Paint?.Contains( ',' ) == true ? [.. Paint.Split( ',' ).Select( x => int.TryParse( x, out var colour ) ? colour : 0 )]
+			: int.TryParse( Paint?.Split( ' ' )[^1], out var number ) && Source.Paint.Some( Named, 24 ) is { Count: > 0 } all ? all[Math.Clamp( number - 1, 0, all.Count - 1 )] : null;
 		foreach ( var renderer in new ModelRenderer[] { Renderer, distant } )
 		{
 			if ( !renderer.IsValid() ) continue;
-			if ( int.TryParse( Paint?.Split( ' ' )[^1], out var number ) && Source.Paint.Some( Named, 24 ) is { Count: > 0 } all )
+			if ( chosen is not null )
 				for ( var i = 0; i < PaintNames.Length; i++ )
 				{
-					var colour = Source.Paint.Pick( all[Math.Clamp( number - 1, 0, all.Count - 1 )], i + 1 );
+					var colour = Source.Paint.Pick( chosen, i + 1 );
 					renderer.Attributes.Set( PaintNames[i], new Vector4( colour.X, colour.Y, colour.Z, 1 ) );
 				}
 			if ( Wrecked ) renderer.Attributes.Set( "RageBurnt", 1f );
 		}
 	}
+
+	/// <summary>Whether its lamps are on. They shine from where its model has them.</summary>
+	internal bool Lit
+	{
+		get => lamps.Count > 0;
+		set
+		{
+			if ( value == Lit || !Ready ) return;
+			foreach ( var one in lamps ) if ( one.IsValid() ) one.Destroy();
+			lamps.Clear();
+			if ( !value || Wrecked ) return;
+			foreach ( var bone in Renderer.Model.Bones.AllBones )
+			{
+				var ahead = bone.Name is "headlight_l" or "headlight_r";
+				if ( !ahead && bone.Name is not ("taillight_l" or "taillight_r") ) continue;
+				var lamp = Part( "Lamp" );
+				lamp.LocalPosition = bone.LocalTransform.Position + Vector3.Forward * (ahead ? 4 : -5);
+				if ( ahead )
+				{
+					// A little down, so it's on the road and not in everybody's windows
+					lamp.LocalRotation = Rotation.From( 4, 0, 0 );
+					var beam = lamp.AddComponent<SpotLight>();
+					(beam.LightColor, beam.Radius, beam.ConeInner, beam.ConeOuter) = (new Color( 1f, 0.94f, 0.84f ) * 13, 1800, 22, 42);
+					// One of the two is enough to see by what's in the way
+					beam.Shadows = bone.Name.EndsWith( 'l' );
+				}
+				else
+				{
+					var glow = lamp.AddComponent<PointLight>();
+					(glow.LightColor, glow.Radius, glow.Shadows) = (new Color( 0.9f, 0.05f, 0.03f ) * 1.2f, 90, false);
+				}
+				lamps.Add( lamp );
+			}
+		}
+	}
+	readonly List<GameObject> lamps = [];
 
 	/// <summary>What's seen of it from further away, which is much less work to draw.</summary>
 	ModelRenderer distant;
@@ -262,10 +307,10 @@ public sealed class RageVehicle : RageBody, Component.IPressable, Component.ICol
 
 	Seat Of( BaseChair chair ) => Seats.FirstOrDefault( x => x.Chair == chair );
 	internal Seat Wheel => Seats.Count > 0 ? Seats[0] : null;
-	bool Aboard( PlayerController player ) => Seats.Any( x => x.Chair.IsValid() && x.Chair.GetOccupant() == player );
+	bool Has( PlayerController player ) => Seats.Any( x => x.Chair.IsValid() && x.Chair.GetOccupant() == player );
 
 	/// <summary>The seat somebody would take: the driver's if there's no other player in it, or else the closest.</summary>
-	Seat Free( PlayerController player ) => !Ready || player is null || Aboard( player ) ? null
+	Seat Free( PlayerController player ) => !Ready || player is null || Has( player ) ? null
 		: Seats.Where( x => x.Chair.IsValid() && !x.Chair.IsOccupied ).OrderBy( x => x.Driver ? 0 : 1 + x.Chair.WorldPosition.Distance( player.WorldPosition ) ).FirstOrDefault();
 
 	bool IPressable.CanPress( IPressable.Event e ) => Free( e.Source as PlayerController ) is not null;
@@ -273,7 +318,7 @@ public sealed class RageVehicle : RageBody, Component.IPressable, Component.ICol
 	bool IPressable.Press( IPressable.Event e )
 	{
 		if ( Free( e.Source as PlayerController ) is not { } seat ) return false;
-		if ( seat.Rider.IsValid() ) Empty( seat, thrown: true );
+		if ( seat.Rider.IsValid() ) { RageLaw.Tell( Deed.StealCar, WorldPosition, this ); Empty( seat, thrown: true ); }
 		Loosen();
 		return seat.Chair.Press( e );
 	}
@@ -314,9 +359,43 @@ public sealed class RageVehicle : RageBody, Component.IPressable, Component.ICol
 
 	ChaseCamera ISeating.Open => IsWagon ? camera : null;
 
+	/// <summary>When somebody was last put in or taken out of it, instead of getting in or out.</summary>
+	float moved = -10;
+	bool AtOnce => RealTime.Now - moved < 0.5f;
+
+	/// <summary>Puts the player at the wheel without them having to get in first.</summary>
+	internal void Board( PlayerController player )
+	{
+		if ( !player.IsValid() || Wheel?.Chair is not { } chair || chair.IsOccupied ) return;
+		if ( Wheel.Rider.IsValid() ) Empty( Wheel, thrown: false );
+		moved = RealTime.Now;
+		Loosen();
+		chair.Press( new IPressable.Event( player ) );
+	}
+
+	/// <summary>Takes every player out of it the same way. Nobody should go with it when it does.</summary>
+	internal void Release()
+	{
+		foreach ( var seat in Seats )
+		{
+			if ( !seat.Chair.IsValid() || seat.Chair.GetOccupant() is not { } player ) continue;
+			moved = RealTime.Now;
+			seat.Chair.Eject( player );
+		}
+	}
+
+	/// <summary>Has one of the game's people get out by themselves.</summary>
+	internal void LetOut( Seat seat )
+	{
+		if ( !seat.Rider.IsValid() ) return;
+		var how = ((ISeating)this).GetOut( seat.Chair );
+		if ( Empty( seat, thrown: false ) is { } person ) person.StepOut( this, how );
+	}
+
 	IReadOnlyList<Act> ISeating.GetIn( BaseChair chair )
 	{
 		var result = new List<Act>();
+		if ( AtOnce ) return result;
 		if ( Of( chair ) is not { Moves: { In: { } into } moves } seat || MathF.Abs( Speed ) > 160 ) return result;
 		if ( seat.Door is not null && moves.Open is not null ) result.Add( new( moves.Open, seat.Hips, into, x => seat.Door.Wanted = x > 0.45f ? 1 : 0 ) );
 		result.Add( new( into, seat.Hips, null, _ => { if ( seat.Door is not null ) seat.Door.Wanted = 1; } ) );
@@ -327,6 +406,7 @@ public sealed class RageVehicle : RageBody, Component.IPressable, Component.ICol
 	IReadOnlyList<Act> ISeating.GetOut( BaseChair chair )
 	{
 		var result = new List<Act>();
+		if ( AtOnce ) return result;
 		if ( Of( chair ) is not { Moves: { Out: { } way } moves } seat || MathF.Abs( Speed ) > 260 ) return result;
 		result.Add( new( way, seat.Hips, null, _ => { if ( seat.Door is not null ) seat.Door.Wanted = 1; } ) { Leaving = true } );
 		if ( seat.Door is not null && moves.ShutOut is not null ) result.Add( new( moves.ShutOut, seat.Hips, way, x => seat.Door.Wanted = x > 0.3f ? 0 : 1 ) { Leaving = true, After = true } );
@@ -339,7 +419,7 @@ public sealed class RageVehicle : RageBody, Component.IPressable, Component.ICol
 	float burning;
 	GameObject culprit;
 	bool ready;
-	uint Bang => Core.RageHash.Of( Source.Game == Core.Graphics.RageGame.GtaIv ? "VEHICLE_EXPLOSION" : "DYNAMITE_CLOSE_EXPLOSION_MASTER" );
+	uint Bang => Core.RageHash.Of( Source.Game switch { Core.Graphics.RageGame.GtaIv => "VEHICLE_EXPLOSION", Core.Graphics.RageGame.GtaV => "EXPLOSIONS_CAR_MASTER", _ => "DYNAMITE_CLOSE_EXPLOSION_MASTER" } );
 
 	void IDamageable.OnDamage( in DamageInfo damage )
 	{
@@ -380,8 +460,10 @@ public sealed class RageVehicle : RageBody, Component.IPressable, Component.ICol
 		foreach ( var seat in Seats )
 			if ( !IsWagon && Local( seat.Chair ) is { } player ) seat.Chair.Eject( player );
 			else if ( seat.Rider.IsValid() ) { if ( IsWagon ) Empty( seat, thrown: true ); else seat.Rider.Fall( 0, true ); }
+		if ( Foe.IsPlayer( culprit ) ) RageLaw.Tell( Deed.WreckCar, WorldPosition, this );
 		if ( IsWagon ) { Health = 1000; return; }
 		Wrecked = true;
+		Lit = false;
 		Blacken();
 		var middle = WorldTransform.PointToWorld( Rig.Shell.Center );
 		RageEffects.For( Scene, Source ).Blast( middle, 6.5f, 190, Bang, culprit, GameObject, GameObject );
@@ -452,7 +534,7 @@ public sealed class RageVehicle : RageBody, Component.IPressable, Component.ICol
 	/// <summary>What the player wants of it.</summary>
 	Controls Read( PlayerController driver )
 	{
-		if ( !driver.UseInputControls || ((ISeating)this).Waiting ) return new( 0, 0, true );
+		if ( !driver.UseInputControls || ((ISeating)this).Waiting || RageMission.Holds ) return new( 0, 0, true );
 		var move = Input.AnalogMove;
 		if ( !IsWagon ) return new( move.x, move.y, Input.Down( "jump" ) );
 		return Rein( move.x < -0.1f ? (Speed > 40 ? -900 : -60) : move.x < 0.1f ? 0 : Input.Down( "run" ) ? team?.Top ?? 400 : team?.Trot ?? 190, move.y );

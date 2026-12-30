@@ -13,7 +13,8 @@ internal sealed record RdrPart( string File, string Folder, uint Hash, string[] 
 
 /// <summary>A square of the map and the file that says what grows in it.</summary>
 /// <param name="Size">How many metres it is along each side.</param>
-internal sealed record RdrField( string File, bool Grass, float X, float Z, float Size );
+/// <param name="Deep">The same along its other side, if that's something else.</param>
+internal sealed record RdrField( string File, bool Grass, float X, float Z, float Size, float Deep = 0 );
 
 /// <summary>
 /// Makes one map of all of New Austin, West Elizabeth and Nuevo Paraíso. The ground is squares within bigger squares. On it are
@@ -60,7 +61,7 @@ internal sealed class FrontierMap
 		{
 			Name = "New Austin, West Elizabeth and Nuevo Paraíso",
 			Kinds = [.. kinds],
-			Nodes = [.. nodes],
+			Nodes = nodes.ToArray(),
 			Roots = [.. roots],
 			Places = [.. places.OrderBy( x => x.Name, StringComparer.OrdinalIgnoreCase )],
 			Water = water is null ? [] : [.. water.Pools],
@@ -72,7 +73,7 @@ internal sealed class FrontierMap
 	{
 		var key = (part.File, part.Folder, part.Hash);
 		if ( kindOf.TryGetValue( key, out var known ) ) return known;
-		kinds.Add( new WorldKind { Name = name, Hash = part.Hash, Source = part, Middle = middle, Radius = radius, IsFar = far } );
+		kinds.Add( new WorldKind { Name = name, Hash = part.Hash, Source = part, Middle = middle, Radius = radius, IsFar = far, Door = part.File.EndsWith( ".wft" ) && IsDoor( name ) } );
 		return kindOf[key] = kinds.Count - 1;
 	}
 
@@ -114,6 +115,9 @@ internal sealed class FrontierMap
 			nodes[parent] = nodes[parent] with { First = first, Count = nodes.Count - first, Split = nodes.Count > first ? nodes[parent].Split : 0 };
 		}
 	}
+
+	/// <summary>Its props say what they are in their name only. A bank's vault takes more than a push.</summary>
+	internal static bool IsDoor( string prop ) => (prop.Contains( "door" ) || prop.Contains( "gate" )) && !prop.Contains( "vault" ) && !prop.Contains( "doorframe" );
 
 	IEnumerable<(string Name, RdrSector Sector)> EveryPlace()
 	{

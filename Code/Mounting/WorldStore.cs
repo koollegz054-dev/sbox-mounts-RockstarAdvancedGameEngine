@@ -6,24 +6,82 @@ using RageMounts.Core.World;
 
 namespace RageMounts.Mounting;
 
+/// <summary>
+/// Which way a corner faces and which way its texture runs there, in four bytes instead of 28. s&amp;box's own models have it like
+/// this, and it goes by how many bytes there are which of the two it is. Half of what a map takes up on the graphics card
+/// used to be these.
+/// </summary>
+internal static class CornerFrame
+{
+	/// <summary>Has to be the same as in the engine's shaders (encoding.slangh and math.slangh).</summary>
+	static (Vector3, Vector3) Around( Vector3 n )
+	{
+		var s = n.z >= 0 ? 1f : -1f;
+		var a = -1 / (s + n.z);
+		var b = n.x * n.y * a;
+		return (new( 1 + s * n.x * n.x * a, s * b, -s * n.x ), new( b, s + n.y * n.y * a, -n.y ));
+	}
+
+	static Vector3 Unfold( int x, int y )
+	{
+		float a = x / 255f * 2 - 1, b = y / 255f * 2 - 1;
+		var up = 1 - MathF.Abs( a ) - MathF.Abs( b );
+		var fold = Math.Clamp( -up, 0, 1 );
+		return new Vector3( a + (a >= 0 ? -fold : fold), b + (b >= 0 ? -fold : fold), up ).Normal;
+	}
+
+	public static Color32 Pack( Vector3 normal, Vector4 tangent )
+	{
+		normal = normal.Normal;
+		var sum = MathF.Abs( normal.x ) + MathF.Abs( normal.y ) + MathF.Abs( normal.z );
+		if ( !(sum > 0.0001f) ) (normal, sum) = (new( 0, 0, 1 ), 1);
+		float x = normal.x / sum, y = normal.y / sum;
+		if ( normal.z < 0 ) (x, y) = ((1 - MathF.Abs( y )) * (x >= 0 ? 1 : -1), (1 - MathF.Abs( x )) * (y >= 0 ? 1 : -1));
+		(x, y) = ((x * 0.5f + 0.5f) * 255, (y * 0.5f + 0.5f) * 255);
+		// Whichever of the four around it comes out closest
+		int left = Math.Clamp( (int)x, 0, 254 ), top = Math.Clamp( (int)y, 0, 254 ), across = left, down = top;
+		var most = float.MinValue;
+		for ( var i = 0; i < 4; i++ )
+			if ( Vector3.Dot( Unfold( left + (i & 1), top + (i >> 1) ), normal ) is var close && close > most ) (most, across, down) = (close, left + (i & 1), top + (i >> 1));
+		var (first, second) = Around( Unfold( across, down ) );
+		var along = new Vector3( tangent.x, tangent.y, tangent.z );
+		float p = Vector3.Dot( along, first ), q = Vector3.Dot( along, second );
+		var share = p / MathF.Max( 0.000001f, MathF.Abs( p ) + MathF.Abs( q ) );
+		var side = q >= 0 ? 1 : -1;
+		return new Color32( (byte)across, (byte)down, (byte)Math.Clamp( MathF.Round( (-side * 0.25f * share + 0.5f + side * 0.25f) * 255 ), 0, 255 ), tangent.w < 0 ? (byte)0 : (byte)255 );
+	}
+
+	/// <summary>What the shaders make of it.</summary>
+	public static (Vector3 Normal, Vector4 Tangent) Unpack( Color32 frame )
+	{
+		var normal = Unfold( frame.r, frame.g );
+		var (first, second) = Around( normal );
+		var place = frame.b / 255f;
+		float side = MathF.Sign( place - 0.5f ), x = -side * 4 * place + 1 + side * 2, y = side * (1 - MathF.Abs( x ));
+		var along = (first * x + second * y).Normal;
+		return (normal, new( along.x, along.y, along.z, frame.a > 85 ? 1 : -1 ));
+	}
+}
+
 /// <summary>A corner of something that never moves by itself. Leaves out what only bones need.</summary>
 [StructLayout( LayoutKind.Sequential, Pack = 1 )]
 internal struct WorldVertex
 {
+	public const int Bytes = 28;
 	[VertexLayout.Position] public Vector3 Position;
-	[VertexLayout.Normal] public Vector3 Normal;
-	[VertexLayout.Tangent] public Vector4 Tangent;
+	/// <summary>See <see cref="CornerFrame"/>.</summary>
+	[VertexLayout.Normal] public Color32 Frame;
 	[VertexLayout.TexCoord] public Vector2 TexCoord;
 	[VertexLayout.Color] public Color32 Color;
 }
 
-/// <summary>A corner of RDR1's ground, which has a second set of texture coordinates.</summary>
+/// <summary>A corner of RDR1's or GTA V's ground, which has a second set of texture coordinates.</summary>
 [StructLayout( LayoutKind.Sequential, Pack = 1 )]
 internal struct WorldGroundVertex
 {
+	public const int Bytes = 36;
 	[VertexLayout.Position] public Vector3 Position;
-	[VertexLayout.Normal] public Vector3 Normal;
-	[VertexLayout.Tangent] public Vector4 Tangent;
+	[VertexLayout.Normal] public Color32 Frame;
 	[VertexLayout.TexCoord] public Vector2 TexCoord;
 	[VertexLayout.TexCoord( 1 )] public Vector2 TexCoord2;
 	[VertexLayout.Color] public Color32 Color;
@@ -56,20 +114,39 @@ internal sealed class WorldModel( WorldOrder order )
 		public BBox Bounds;
 		public int Count => Corners.Count + GroundCorners.Count;
 
-		/// <summary>Ones that have been used, whose lists already have room.</summary>
-		static readonly System.Collections.Concurrent.ConcurrentBag<Part> spare = [];
-		const int MostSpare = 48, BiggestKept = 12_000;
+		/// <summary>Ones that have been used, whose lists already have room, and how many corners' worth they hold.</summary>
+		static readonly List<Part> spare = [];
+		static int held;
+		const int MostHeld = 500_000;
+		int Room => Corners.Capacity + GroundCorners.Capacity;
 
-		public static Part Take() => spare.TryTake( out var part ) ? part : new();
+		/// <param name="corners">How many it'll get at least. Lists that have to grow leave their old memory lying around.</param>
+		public static Part Take( int corners )
+		{
+			lock ( spare )
+			{
+				Part best = null;
+				foreach ( var one in spare )
+					if ( best is null || (one.Room >= corners ? best.Room < corners || one.Room < best.Room : one.Room > best.Room) ) best = one;
+				if ( best is null ) return new();
+				spare.Remove( best );
+				held -= best.Room;
+				return best;
+			}
+		}
 		public void Return()
 		{
-			if ( spare.Count >= MostSpare || Corners.Capacity > BiggestKept || GroundCorners.Capacity > BiggestKept || Indices.Capacity > BiggestKept * 3 ) return;
 			Corners.Clear();
 			GroundCorners.Clear();
 			Indices.Clear();
-			spare.Add( this );
+			lock ( spare )
+			{
+				if ( held + Room > MostHeld ) return;
+				spare.Add( this );
+				held += Room;
+			}
 		}
-		public static void DropSpare() => spare.Clear();
+		public static void DropSpare() { lock ( spare ) { spare.Clear(); held = 0; } }
 	}
 
 	/// <summary>Gives back the lists of what it's shaped like, once s&amp;box has them.</summary>
@@ -87,6 +164,10 @@ internal sealed class WorldModel( WorldOrder order )
 	public List<float> Switches { get; } = [];
 	/// <summary>How big it is, in metres from its own origin's side of things.</summary>
 	public float Radius;
+	/// <summary>What contains it, in s&amp;box's space and from its own origin.</summary>
+	public BBox Box;
+	/// <summary>The lights that are part of it.</summary>
+	public List<RageLight> Lights { get; } = [];
 	/// <summary>Memory it takes on the graphics card, without the textures.</summary>
 	public long Bytes;
 
@@ -106,7 +187,6 @@ internal sealed class WorldStore( RageGameMount mount )
 {
 	/// <summary>Decoded textures to keep for the next model that needs the same file.</summary>
 	const long MostDecoded = 48 << 20;
-	const long CornerBytes = 52, GroundCornerBytes = 60;
 	/// <summary>Frames to wait before freeing something that may still be being drawn.</summary>
 	const int Lag = 4;
 
@@ -151,33 +231,61 @@ internal sealed class WorldStore( RageGameMount mount )
 		mount.Try( file.Name, () =>
 		{
 			using var resource = file.OpenResource();
-			if ( file.Extension is ".wdd" or ".wvd" )
+			if ( file.Extension is ".wdd" or ".wvd" or ".ydd" )
 			{
 				var hashes = wanted.Where( x => x.File.Hash != 0 ).Select( x => x.File.Hash ).ToHashSet();
+				// The same one in other colours. Colouring it changes it, so it has to be read again for each.
+				if ( hashes.Count < wanted.Count && wanted.All( x => x.File.Hash != 0 ) )
+				{
+					var again = wanted.GroupBy( x => x.File.Hash ).SelectMany( x => x.Skip( 1 ) ).ToList();
+					Read( file, again, done );
+					wanted = [.. wanted.Except( again )];
+				}
 				var found = DrawableReader.ReadEach( resource, mount.Game, file.Stem, mount.Warn, hashes.Count == wanted.Count ? hashes : null );
 				if ( hashes.Count == wanted.Count )
 				{
 					// Whoever's waiting for one of them needn't wait for the rest
 					foreach ( var (hash, model) in found )
+					{
 						foreach ( var one in wanted ) if ( one.File.Hash == hash && hashes.Remove( hash ) ) Add( one, [model] );
+						GiveBack( model );
+					}
 					return true;
 				}
 				var all = found.ToList();
 				foreach ( var one in wanted )
 					// The simplest version of a place is alone in its file, under a name of its own. If it's in parts, it's all of them.
 					Add( one, one.File.Hash == 0 ? [.. all.Select( x => x.Model )] : [.. all.Where( x => x.Hash == one.File.Hash ).Take( 1 ).Select( x => x.Model )] );
+				foreach ( var (_, model) in all ) GiveBack( model );
 			}
 			else
 				foreach ( var one in wanted )
-					Add( one, [file.Extension == ".wft" ? DrawableReader.ReadFragment( resource, mount.Game, one.Name ) : DrawableReader.ReadDrawable( resource, mount.Game, one.Name )] );
+				{
+					var model = file.Extension is ".wft" or ".yft" ? DrawableReader.ReadFragment( resource, mount.Game, one.Name ) : DrawableReader.ReadDrawable( resource, mount.Game, one.Name );
+					Add( one, [model] );
+					GiveBack( model );
+				}
 			return true;
 		} );
 
 		void Add( WorldOrder one, List<RageModel> parts )
 		{
 			if ( parts.Count == 0 || mount.Try( one.Name, () => Convert( one, parts ) ) is not { } made ) return;
-			mount.Try( one.Name, () => { foreach ( var texture in made.Textures ) Upload( texture ); return true; } );
+			mount.Try( one.Name, () =>
+			{
+				foreach ( var texture in made.Textures ) Upload( texture );
+				// GTA V gives some a colour of their own first, and those aren't among them
+				if ( mount.Game == RageGame.GtaV ) foreach ( var material in made.Materials ) mount.Upload( material.Color );
+				return true;
+			} );
 			done( made );
+		}
+
+		// By now it's all in the shape s&box wants, and the next one can have the memory
+		static void GiveBack( RageModel model )
+		{
+			foreach ( var mesh in model.Lods.SelectMany( x => x ) ) { mesh.Vertices.Return(); mesh.Indices.Return(); }
+			foreach ( var texture in model.Textures.Values ) if ( texture.Lent ) texture.Drop();
 		}
 	}
 
@@ -198,6 +306,7 @@ internal sealed class WorldStore( RageGameMount mount )
 		var result = new WorldModel( one );
 		foreach ( var part in parts )
 		{
+			result.Lights.AddRange( part.Lights );
 			// A version for further away than it's ever seen from is only in the way
 			var last = part.LodDistances.FindIndex( x => x >= one.Reach );
 			if ( last >= 0 && last + 1 < part.Lods.Count ) part.Lods.RemoveRange( last + 1, part.Lods.Count - last - 1 );
@@ -212,7 +321,7 @@ internal sealed class WorldStore( RageGameMount mount )
 		var bounds = default( BBox );
 		try
 		{
-			ModelFactory.Prepare( mount, one.Name, parts, parts.Count == 1 ? parts[0].Skeleton : null, one.File.Textures, Outline.None, find: ( name, model, mask ) => Find( name, model, one.File, mask, result.Textures ), take: Take );
+			ModelFactory.Prepare( mount, one.Name, parts, parts.Count == 1 ? parts[0].Skeleton : null, one.File.Textures, Outline.None, find: ( name, model, mask ) => Find( name, model, one.File, mask, result.Textures ), take: Take, tint: one.File.Tint );
 		}
 		catch { result.ReturnParts(); Abandon( result ); throw; }
 		if ( result.Parts.Count == 0 ) { Abandon( result ); return null; }
@@ -227,8 +336,8 @@ internal sealed class WorldStore( RageGameMount mount )
 			var isNew = part is null;
 			if ( isNew )
 			{
-				part = WorldModel.Part.Take();
-				(part.Clear, part.Material, part.Lod, part.Ground) = (material is { Transparent: true } or { Water: true }, number, lod, material?.Ground is not null);
+				part = WorldModel.Part.Take( mesh.Vertices.Length );
+				(part.Clear, part.Material, part.Lod, part.Ground) = (material is { Transparent: true } or { Water: true }, number, lod, material is { Ground: not null } or { Layers: not null });
 				result.Parts.Add( part );
 			}
 			var start = part.Count;
@@ -237,8 +346,8 @@ internal sealed class WorldStore( RageGameMount mount )
 			for ( var i = 0; i < mesh.Vertices.Length; i++ )
 			{
 				var v = reader.Read( i );
-				if ( part.Ground ) part.GroundCorners.Add( new WorldGroundVertex { Position = v.Position, Normal = v.Normal, Tangent = v.Tangent, TexCoord = v.TexCoord, TexCoord2 = v.TexCoord2, Color = v.Color } );
-				else part.Corners.Add( new WorldVertex { Position = v.Position, Normal = v.Normal, Tangent = v.Tangent, TexCoord = v.TexCoord, Color = v.Color } );
+				if ( part.Ground ) part.GroundCorners.Add( new WorldGroundVertex { Position = v.Position, Frame = CornerFrame.Pack( v.Normal, v.Tangent ), TexCoord = v.TexCoord, TexCoord2 = v.TexCoord2, Color = v.Color } );
+				else part.Corners.Add( new WorldVertex { Position = v.Position, Frame = CornerFrame.Pack( v.Normal, v.Tangent ), TexCoord = v.TexCoord, Color = v.Color } );
 			}
 			part.Indices.EnsureCapacity( part.Indices.Count + mesh.Indices.Length );
 			foreach ( var index in mesh.Indices ) part.Indices.Add( start + index );
@@ -246,11 +355,12 @@ internal sealed class WorldStore( RageGameMount mount )
 			bounds = result.Parts.Count == 1 && isNew ? reader.Bounds : bounds.AddBBox( reader.Bounds );
 		}
 
+		result.Box = bounds;
 		result.Radius = bounds.Size.Length / 2 / RageAxes.InchesPerMetre;
 		var levels = result.Parts.Max( x => x.Lod );
 		for ( var i = 0; i < levels; i++ )
 			result.Switches.Add( one.Plant ? Math.Clamp( result.Radius * 11, 18, 70 ) * (i == 0 ? 1 : 3) : parts[0].LodDistances.ElementAtOrDefault( i ) is > 0 and var distance ? distance : 9999 );
-		result.Bytes = result.Parts.Sum( x => x.Corners.Count * CornerBytes + x.GroundCorners.Count * GroundCornerBytes + x.Indices.Count * 4L );
+		result.Bytes = result.Parts.Sum( x => x.Corners.Count * (long)WorldVertex.Bytes + x.GroundCorners.Count * (long)WorldGroundVertex.Bytes + x.Indices.Count * 4L );
 		return result;
 	}
 
@@ -261,18 +371,20 @@ internal sealed class WorldStore( RageGameMount mount )
 		var own = model.Textures.GetValueOrDefault( name );
 		var from = own is not null ? file.File : file.Textures.FirstOrDefault( x => Names( x ).Contains( name ) );
 		if ( from is null ) { mount.Missing( name, model.Name ); return null; }
-		var key = mask is { } m ? $"{from.Source}|{name.ToLowerInvariant()}|{m.X:0.0},{m.Y:0.0},{m.Z:0.0}" : $"{from.Source}|{name.ToLowerInvariant()}";
+		// Things that are only seen from afar have smaller ones, which others can't use
+		var size = RageTexture.Most > 0 ? $"|{RageTexture.Most}" : "";
+		var key = mask is { } m ? $"{from.Source}|{name.ToLowerInvariant()}{size}|{m.X:0.0},{m.Y:0.0},{m.Z:0.0}" : $"{from.Source}|{name.ToLowerInvariant()}{size}";
 		lock ( gate ) if ( textures.TryGetValue( key, out var known ) ) return Use( known );
 
 		RageTexture made = null;
 		if ( own is not null )
 		{
 			// The one in the model stays as it is, as this one lets go of its pixels once they're on the graphics card
-			if ( own.Data is not null ) made = mask is { } channels ? TextureMask.Extract( own, channels, own.Data ) : own.Borrow( own.Data );
+			if ( own.Data is not null ) made = mask is { } channels ? TextureMask.Extract( own, channels, own.Data ) : own.Borrow( own.Pixels );
 		}
 		else Open( from, ( resource, list ) =>
 		{
-			if ( list.GetValueOrDefault( name ) is not { } found ) return;
+			if ( list.GetValueOrDefault( name )?.Sized() is not { } found ) return;
 			var pixels = resource.Slice( found.Pointer, found.Size, "texture data" );
 			made = mask is { } channels ? TextureMask.Extract( found, channels, pixels.ToArray() ) : found.Borrow( pixels );
 		} );
@@ -315,6 +427,8 @@ internal sealed class WorldStore( RageGameMount mount )
 			if ( entry.Resource is null && entry.Textures is null )
 			{
 				entry.Resource = mount.Try( file.Name, file.OpenResource );
+				// All of each, whoever is asking first
+				using var whole = new RageTexture.Limit( 0 );
 				entry.Textures = entry.Resource is null ? [] : mount.Try( file.Name, () => mount.ListTextures( file, entry.Resource, copy: false ), [] );
 				entry.Bytes = entry.Resource?.Size ?? 0;
 				lock ( gate ) if ( !entry.Closed ) decoded += entry.Bytes;

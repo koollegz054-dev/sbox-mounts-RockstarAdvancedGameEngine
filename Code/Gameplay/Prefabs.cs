@@ -4,7 +4,7 @@ using RageMounts.Mounting;
 namespace RageMounts.Gameplay;
 
 /// <summary>Builds a prefab around one model, with the title and preview the Q menu shows.</summary>
-internal abstract class AssetPrefabLoader( ModelAsset asset ) : ResourceLoader<RageGameMount>
+internal abstract class AssetPrefabLoader( ModelAsset asset ) : LoaderRung1
 {
 	protected ModelAsset Asset => asset;
 	/// <param name="model">Null for what loads it itself once it's spawned.</param>
@@ -121,7 +121,7 @@ internal sealed class CharacterPrefabLoader( ModelAsset asset ) : AssetPrefabLoa
 }
 
 /// <summary>Spawning this from the stock Q menu plays the cutscene. It cleans up after itself.</summary>
-internal sealed class CutscenePrefabLoader( string name ) : ResourceLoader<RageGameMount>
+internal sealed class CutscenePrefabLoader( string name ) : LoaderRung1
 {
 	protected override object Load()
 	{

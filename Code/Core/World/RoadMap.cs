@@ -184,6 +184,65 @@ internal sealed class RoadMap
 		return new RoadMap { Nodes = nodes, First = first, Links = [.. links] }.Sorted();
 	}
 
+	// ---- GTA V
+
+	/// <summary>GTA V's areas are 512 metres, 32 to a side.</summary>
+	public const int StateAreas = 32 * 32;
+
+	/// <summary>Reads GTA V's node files, of which there's one for each area that has any.</summary>
+	/// <param name="read">Gets one by its number, or null.</param>
+	public static RoadMap ReadState( Func<int, RageResource> read )
+	{
+		const int nodeSize = 40, linkSize = 8;
+		var files = new (byte[] Nodes, byte[] Links)[StateAreas];
+		var starts = new int[StateAreas + 1];
+		for ( var area = 0; area < StateAreas; area++ )
+		{
+			using var r = read( area );
+			if ( r is not null )
+			{
+				// Those for people on foot come after the ones for cars, and all of these have links to each other
+				int count = (int)Math.Min( r.U32( r.Root + 0x18, "road nodes" ), 65535 ), many = (int)Math.Min( r.U32( r.Root + 0x30, "road links" ), 65535 );
+				if ( count > 0 ) files[area] = (r.Slice( r.U32( r.Root + 0x10, "road nodes" ), count * nodeSize, "road nodes" ).ToArray(), many == 0 ? [] : r.Slice( r.U32( r.Root + 0x28, "road links" ), many * linkSize, "road links" ).ToArray());
+			}
+			starts[area + 1] = starts[area] + (files[area].Nodes?.Length ?? 0) / nodeSize;
+		}
+		var nodes = new RVec3[starts[StateAreas]];
+		var first = new int[nodes.Length + 1];
+		var links = new List<RoadLink>();
+		// What a node is for, if it isn't just a road: where cars park, people cross, or boats go
+		bool Road( int area, int node )
+		{
+			var one = files[area].Nodes.AsSpan( node * nodeSize, nodeSize );
+			return one[33] >> 3 is not (2 or 10 or 14 or 18) && (one[32] & 128) == 0;
+		}
+		var paved = new bool[nodes.Length];
+		for ( var area = 0; area < StateAreas; area++ )
+		{
+			var count = starts[area + 1] - starts[area];
+			for ( var i = 0; i < count; i++ )
+			{
+				var one = files[area].Nodes.AsSpan( i * nodeSize, nodeSize );
+				var index = starts[area] + i;
+				nodes[index] = new( BitConverter.ToInt16( one[28..] ) / 4f, BitConverter.ToInt16( one[30..] ) / 4f, BitConverter.ToInt16( one[34..] ) / 32f );
+				first[index] = links.Count;
+				paved[index] = (one[32] & 8) == 0;
+				if ( !Road( area, i ) ) continue;
+				int from = BitConverter.ToUInt16( one[26..] ), many = one[37] >> 3;
+				for ( var k = 0; k < many && (from + k + 1) * linkSize <= files[area].Links.Length; k++ )
+				{
+					var link = files[area].Links.AsSpan( (from + k) * linkSize, linkSize );
+					int to = BitConverter.ToUInt16( link ), node = BitConverter.ToUInt16( link[2..] );
+					// The last mark is for ways that are only there to look things up by
+					if ( to >= StateAreas || node >= starts[to + 1] - starts[to] || (link[6] & 1) != 0 || !Road( to, node ) ) continue;
+					links.Add( new( starts[to] + node, (byte)(link[6] >> 5 & 7), (byte)(link[6] >> 2 & 7), 0 ) );
+				}
+			}
+		}
+		first[nodes.Length] = links.Count;
+		return new RoadMap { Nodes = nodes, First = first, Links = [.. links], Paved = x => paved[x] }.Sorted();
+	}
+
 	// ---- Red Dead Redemption
 
 	/// <summary>Cuts Red Dead Redemption's roads into nodes, and joins them where they meet.</summary>

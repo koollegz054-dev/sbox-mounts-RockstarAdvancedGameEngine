@@ -61,7 +61,7 @@ internal readonly record struct CameraShot( RVec3 Position, RVec3 Forward, RVec3
 		if ( clip is null ) return null;
 		var (place, turn, bone) = Tracks( clip );
 		if ( clip.Position( place, bone, time ) is not { } position || clip.Rotation( turn, bone, time ) is not { } rotation ) return null;
-		var (forward, up) = game == RageGame.GtaIv ? (new RVec3( 0, 1, 0 ), new RVec3( 0, 0, 1 )) : (new RVec3( 0, 0, -1 ), new RVec3( 0, 1, 0 ));
+		var (forward, up) = game != RageGame.Rdr1 ? (new RVec3( 0, 1, 0 ), new RVec3( 0, 0, 1 )) : (new RVec3( 0, 0, -1 ), new RVec3( 0, 1, 0 ));
 		float? Fov( byte track ) => clip.Tracks.Where( x => x.Track == track ).Select( x => clip.Value( track, x.Bone, time ) ).FirstOrDefault( x => x is > 1 and < 170 );
 		return new CameraShot( position, rotation.Rotate( forward ), rotation.Rotate( up ), Fov( TrackId.CutsceneCameraFov ) ?? Fov( TrackId.CameraFov ) ?? 45 );
 	}

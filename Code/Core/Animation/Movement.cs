@@ -55,7 +55,7 @@ internal sealed class Stride
 		// When an animation begins with somebody turned, in GTA IV that's part of how they stand: Niko's hips are at an angle
 		// to where he's heading, and half of that is kept with his travel. In RDR1 it's the way they were facing before they
 		// turn to go ahead, so there it's taken off.
-		heading = Degrees.Wrap( YawAt( From ) - (axes == RageAxes.ZUp ? YawAt( 0 ) : 0) );
+		heading = Degrees.Wrap( YawAt( From ) - (axes == RageAxes.ZUp && !clip.Loose ? YawAt( 0 ) : 0) );
 		for ( var i = 0; i < count; i++ ) path[i] = Degrees.Turn( path[i], -heading );
 		Speed = MathF.Sqrt( path[^1].X * path[^1].X + path[^1].Y * path[^1].Y ) / Duration;
 	}
@@ -288,12 +288,16 @@ internal sealed class MoveSet
 	public List<string> Missing { get; } = [];
 
 	/// <summary>Animation files with everything in them, best first, and what the names in each start with.</summary>
-	/// <param name="style">What GTA IV's list of people says this one moves like.</param>
+	/// <param name="style">What GTA IV's or V's list of people says this one moves like.</param>
 	/// <param name="carry">What they have in their hands.</param>
-	public static (string File, string Prefix)[] Files( RageGame game, string style, bool woman, bool lead, Carry carry = Carry.Nothing ) => carry != Carry.Nothing ? Armed( game, style, woman, carry ) : game == RageGame.GtaIv
+	public static (string File, string Prefix)[] Files( RageGame game, string style, bool woman, bool lead, Carry carry = Carry.Nothing ) => game == RageGame.GtaV ? Five( style, woman ) : carry != Carry.Nothing ? Armed( game, style, woman, carry ) : game == RageGame.GtaIv
 		? [.. new[] { style, woman ? "move_f@generic" : null, "move_player", "jump_std", "climb_std", "playidles_std" }.Where( x => !string.IsNullOrEmpty( x ) ).Distinct( StringComparer.OrdinalIgnoreCase ).Select( x => (x, "") )]
 		: woman ? [("fema", "fema_"), ("fema_idl0", "fema_"), ("gent", "gent_")]
 		: lead ? [("gent", "gent_"), ("gent_idl0", "gent_")] : [("gped", "gped_"), ("gped_idl0", "gped_"), ("gent", "gent_")];
+
+	/// <summary>In GTA V a weapon is only something for the arms to do on top of this.</summary>
+	static (string File, string Prefix)[] Five( string style, bool woman ) =>
+		[.. new[] { style, woman ? "move_f@generic" : null, "move_m@generic", "move_jump", "move_fall" }.Where( x => !string.IsNullOrEmpty( x ) ).Distinct( StringComparer.OrdinalIgnoreCase ).Select( x => (x, "") )];
 
 	/// <summary>Those with a weapon in hand come first, and whatever they don't have is done as without one.</summary>
 	static (string File, string Prefix)[] Armed( RageGame game, string style, bool woman, Carry carry ) =>
@@ -304,20 +308,23 @@ internal sealed class MoveSet
 	];
 
 	/// <summary>Whether an animation is one of those that could be used, going by its name. RDR1 keeps hundreds of others with them.</summary>
-	public static bool Wanted( RageGame game, string name, Carry carry = Carry.Nothing ) => game == RageGame.GtaIv
+	public static bool Wanted( RageGame game, string name, Carry carry = Carry.Nothing ) => game != RageGame.Rdr1
 		|| (Is( name, "hnd" ) || carry == Carry.Long && Is( name, "rfl" ) || carry == Carry.Pistol && Is( name, "ptl" ) || carry == Carry.Thrown && Is( name, "dyn" )) && !name.EndsWith( "_sub" ) && !name.EndsWith( "__subtract" ) && !name.EndsWith( "_add" ) && (name.EndsWith( "_stn_mid_for_fir" ) || !Rest.Any( name.Contains ));
 	static bool Is( string name, string what ) => name.Contains( $"_nor_{what}_" ) || name.Contains( $"_crc_{what}_" );
 	/// <summary>Animations with a gun in hand that aren't about getting anywhere.</summary>
 	static readonly string[] Rest = ["_col_", "_coh_", "_rld_", "_fir", "_div", "_dge", "_dor_"];
 
 	/// <param name="read">Gives the animations of a file, or null if the game hasn't got it.</param>
-	public static MoveSet Build( RageGame game, RageAxes axes, RageSkeleton skeleton, Func<string, List<RageClip>> read, string style = null, bool woman = false, bool lead = true, Carry carry = Carry.Nothing )
+	public static MoveSet Build( RageGame game, RageAxes axes, RageSkeleton skeleton, Func<string, List<RageClip>> read, string style = null, bool woman = false, bool lead = true, Carry carry = Carry.Nothing, string held = null )
 	{
 		var legs = new Legs( skeleton, axes );
 		var files = Files( game, style, woman, lead, carry ).Where( x => x.File is not null ).Select( x => (Clips: read( x.File ) ?? [], x.Prefix) ).ToArray();
 		var missing = new List<string>();
 		Finder From( params string[] names ) => new( [.. names.Where( x => x is not null ).Select( x => (read( x ) ?? [], "") )], axes, missing );
-		var set = game == RageGame.GtaIv
+		var set = game == RageGame.GtaV
+			? Five( new Finder( files, axes, missing ), From( style is null ? null : $"{style.Replace( "move_", "move_stealth@" )}@unarmed@core", "move_stealth@generic@core" ), From( style is null ? null : $"{style}_idles@generic", "move_m@generic_idles@std" ),
+				carry == Carry.Nothing ? null : From( "move_strafe@generic" ), carry == Carry.Nothing ? null : From( "move_strafe@stealth", "move_stealth@generic@core" ), Burden.Of( held, read ) )
+			: game == RageGame.GtaIv
 			? Gta( new Finder( files, axes, missing ), From( carry switch { Carry.Long => "move_crouch_rifle", Carry.Heavy => "move_crouch_rpg", Carry.Pistol => "move_crouch_hgun", _ => null }, "move_crouch" ),
 				carry == Carry.Nothing ? null : From( "move_combat_strafe" ), carry == Carry.Nothing ? null : From( "move_combat_strafe_c" ), woman )
 			: Rdr( new Finder( files, axes, missing ), carry );
@@ -329,6 +336,7 @@ internal sealed class MoveSet
 	/// <summary>Finds animations by their exact name. Similar ones are often additions to put on top of another, or someone being shot.</summary>
 	sealed class Finder( (List<RageClip> Clips, string Prefix)[] files, RageAxes axes, List<string> missing )
 	{
+		public RageAxes Axes => axes;
 		public Stride One( string name, float from = 0, float to = float.MaxValue, bool airborne = false )
 		{
 			foreach ( var (clips, prefix) in files )
@@ -353,6 +361,66 @@ internal sealed class MoveSet
 			.Select( x => (x.Item1, on?.One( x.Item2 )) ).Where( x => x.Item2 is not null )];
 		// It holds a whole turn, and a quarter of one is enough at a time
 		return on?.One( "idle" ) is not { } idle ? null : new( idle, Ways( "walk" ), Ways( "run" ), on.One( "turn_360_l", 0, 25 / 30f ), on.One( "turn_360_r", 0, 25 / 30f ) );
+	}
+
+	/// <summary>Whether an animation is of having a weapon in their hands while they get about.</summary>
+	public static bool Carries( string name ) => name is "idle" or "walk" or "run" or "sprint";
+
+	/// <summary>What somebody's arms do with a weapon while they get about, which in GTA V goes on top of any way of doing that.</summary>
+	internal sealed class Burden( RageClip still, RageClip walk, RageClip run, RageClip sprint )
+	{
+		/// <summary>Both arms, by the numbers of their bones. The game leaves out the back too.</summary>
+		internal static readonly HashSet<ushort> Arms = [.. "64729 45509 61163 18905 26610 4089 4090 26611 4169 4170 26612 4185 4186 26613 4137 4138 26614 4153 4154 60309 36029 10706 40269 28252 57005 58866 64016 64017 58867 64096 64097 58868 64112 64113 58869 64064 64065 58870 64080 64081 28422 6286".Split( ' ' ).Select( ushort.Parse )];
+
+		public static Burden Of( string file, Func<string, List<RageClip>> read )
+		{
+			if ( file is null || read( file ) is not { } clips ) return null;
+			RageClip Named( string name ) => clips.FirstOrDefault( x => x.Name == name );
+			return Named( "idle" ) is not { } still ? null : new( still, Named( "walk" ) ?? still, Named( "run" ) ?? still, Named( "sprint" ) ?? Named( "run" ) ?? still );
+		}
+
+		/// <param name="pace">Standing, walking, running or sprinting.</param>
+		public Stride On( Stride stride, int pace, RageAxes axes ) => stride is null ? null
+			: new( stride.Clip.With( pace switch { 0 => still, 1 => walk, 2 => run, _ => sprint }, Arms ), axes, stride.From, stride.From + stride.Duration ) { Airborne = stride.Airborne };
+	}
+
+	static AimMoves FiveAim( Finder on )
+	{
+		if ( on?.One( "idle" ) is not { } idle ) return null;
+		(float, Stride)[] Ways( string pace ) => [.. new[] { "fwd_0", "fwd_45", "fwd_90", "fwd_-45", "bwd_-90", "bwd_-135", "bwd_180", "bwd_135" }.Select( x => on.One( $"{pace}_{x}_loop" ) ).OfType<Stride>()
+			// Which way each goes is measured, as whether that's the way they face or the way they step isn't in the names
+			.Select( x => (x.Moved( 0, x.Duration ) is var (a, l) ? MathF.Atan2( l, a ) * 180 / MathF.PI : 0, x) )];
+		return new( idle, Ways( "walk" ), Ways( "run" ), on.One( "idle_turn_left_fast" ), on.One( "idle_turn_right_fast" ) );
+	}
+
+	static MoveSet Five( Finder on, Finder low, Finder idles, Finder aim, Finder aimLow, Burden burden )
+	{
+		Stride With( Stride stride, int pace ) => burden is null ? stride : burden.On( stride, pace, on.Axes );
+		Stride[] Any( Finder from, int pace, params string[] names ) => [.. from.Any( names ).Select( x => With( x, pace ) )];
+		// They leave the ground a third of a second in, and the rest of it is how they fly
+		const float off = 0.3f;
+		Leap Jump( string foot, string land ) => new( With( on.One( $"jump_launch_{foot}", 0, off ), 0 ), With( on.One( $"jump_launch_{foot}", off, airborne: true ), 0 ), With( on.One( $"{land}_{foot}" ), 1 ), 205 );
+		return new()
+		{
+			Idle = With( on.One( "idle" ), 0 ),
+			Gaits = [.. Any( on, 1, "walk" ), .. Any( on, 2, "run" ), .. Any( on, 3, "sprint" )],
+			Starts = [Any( on, 1, "wstart_l_0", "wstart_l_-90", "wstart_r_90", "wstart_l_-180", "wstart_r_180" ), Any( on, 2, "rstart_l_0", "rstart_l_-90", "rstart_r_90", "rstart_l_-180", "rstart_r_180" )],
+			Stops = [Any( on, 0, "wstop_quick_l_0", "wstop_quick_r_0" ), Any( on, 0, "rstop_quick_l", "rstop_quick_r" ), Any( on, 0, "rstop_l", "rstop_r" )],
+			Turns = [Any( on, 1, "walk_turn_180_l", "walk_turn_180_r" ), Any( on, 2, "run_turn_180_l", "run_turn_180_r" ), Any( on, 2, "run_turn_180_l", "run_turn_180_r" )],
+			Leaps = [Whole( Jump( "l", "land_stop" ) ), Whole( Jump( "l", "jump_land" ), Jump( "r", "jump_land" ) )],
+			Fall = With( on.One( "fall_med", airborne: true ), 0 ),
+			HardLanding = With( on.One( "high_land_stand" ), 0 ),
+			Roll = on.One( "land_roll" ),
+			Fidgets = burden is not null ? [] : idles.Any( "fidget_look_around", "fidget_impatient", "fidget_rub_chin", "fidget_step_around", "fidget_stretch_neck", "idle_a", "idle_b", "idle_c", "idle_d", "idle_e" ),
+			Aim = FiveAim( aim ),
+			// Nobody crouches here, they sneak
+			Crouched = low.One( "idle" ) is not { } sneaking ? null : new()
+			{
+				Idle = With( sneaking, 0 ),
+				Aim = FiveAim( aimLow ),
+				Gaits = [.. Any( low, 1, "walk" ), .. Any( low, 2, "run" )]
+			}
+		};
 	}
 
 	static AimMoves RdrAim( Finder on, string stance, string what )

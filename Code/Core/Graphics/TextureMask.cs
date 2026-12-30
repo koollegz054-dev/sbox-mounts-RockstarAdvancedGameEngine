@@ -40,9 +40,10 @@ internal static class TextureMask
 	}
 
 	/// <summary>Unpacks a DXT picture into blue, green, red and how solid it is.</summary>
-	public static byte[] Unpack( RageTextureFormat format, int width, int height, ReadOnlySpan<byte> data )
+	/// <param name="into">What to put it in if there's something that's big enough, or null for something new.</param>
+	public static byte[] Unpack( RageTextureFormat format, int width, int height, ReadOnlySpan<byte> data, byte[] into = null )
 	{
-		var result = new byte[width * height * 4];
+		var result = into ?? new byte[width * height * 4];
 		var block = new byte[64];
 		var size = format == RageTextureFormat.Dxt1 ? 8 : 16;
 		var at = 0;

@@ -46,6 +46,9 @@ public sealed class RageActor : Component
 	/// <summary>What their arms are doing, if that's more than going along with the rest of them.</summary>
 	internal IArms Arms { get; set; }
 
+	/// <summary>What all of them does instead of standing or walking, and how much of that shows. Taking cover is that.</summary>
+	internal (IReadOnlyList<Layer> What, float Share) Instead { get; set; }
+
 	/// <summary>Both feet are on the ground, whatever they were doing before.</summary>
 	internal void Down() => (down[0], down[1]) = (true, true);
 
@@ -74,6 +77,12 @@ public sealed class RageActor : Component
 	internal void Pose( Transform place, bool planted )
 	{
 		Motion.Collect( layers );
+		if ( Instead is { What.Count: > 0, Share: > 0.001f and var share } other )
+		{
+			for ( var i = 0; i < layers.Count; i++ ) layers[i] = layers[i] with { Weight = layers[i].Weight * (1 - share) };
+			layers.RemoveAll( x => x.Weight < 0.001f );
+			foreach ( var layer in other.What ) layers.Add( layer with { Weight = layer.Weight * share } );
+		}
 		if ( Arms is null ) Rig.Evaluate( layers ); else Arms.Pose( Rig, layers );
 		if ( Rig.Feet == 2 ) Plant( place, planted, Rig.Lift );
 		var at = place with { Position = place.Position + Vector3.Up * (Rig.Lift + sunk) };
@@ -161,7 +170,7 @@ public sealed class RageActor : Component
 			if ( planted )
 			{
 				var from = under.WithZ( place.Position.z + reach );
-				var tr = Scene.Trace.FromTo( from, from - Vector3.Up * reach * 2 ).Radius( 1.5f ).IgnoreGameObjectHierarchy( GameObject.Root ).WithoutTags( "player" ).Run();
+				var tr = Scene.Trace.FromTo( from, from - Vector3.Up * reach * 2 ).Radius( 1.5f ).IgnoreGameObjectHierarchy( GameObject.Root ).WithoutTags( "player", WorldDoors.Tag ).Run();
 				if ( tr.Hit && !tr.StartedSolid )
 				{
 					ground[side] = Math.Clamp( tr.HitPosition.z - place.Position.z, -reach, reach );

@@ -47,6 +47,13 @@ CreateInputTexture2D( TextureStars, Srgb, 8, "", "", "Material", Default4( 0.0, 
 Texture2D g_tMoon < Channel( RGBA, Box( TextureMoon ), Srgb ); OutputFormat( BC7 ); SrgbRead( true ); >;
 Texture2D g_tStars < Channel( RGBA, Box( TextureStars ), Srgb ); OutputFormat( BC7 ); SrgbRead( true ); >;
 
+// For GTA V, whose sky isn't the same all around: all of it, and what's far away fades into in each direction
+CreateInputTextureCube( DomeTexture, Linear, 8, "", "", "Texture", Default3( 0.0, 0.0, 0.0 ) );
+CreateInputTextureCube( FarTexture, Linear, 8, "", "", "Texture", Default3( 0.0, 0.0, 0.0 ) );
+CreateTextureCube( g_tDome ) < Channel( RGB, Box( DomeTexture ), Linear ); OutputFormat( RGBA16161616F ); SrgbRead( false ); >;
+CreateTextureCube( g_tFar ) < Channel( RGB, Box( FarTexture ), Linear ); OutputFormat( RGBA16161616F ); SrgbRead( false ); >;
+float g_flPainted < Default( 0.0 ); >;
+
 // Straight up, by the horizon, and what everything far away fades into
 float3 g_vZenith < Default3( 0.2, 0.4, 0.8 ); >;
 float3 g_vHorizon < Default3( 0.7, 0.8, 0.9 ); >;
@@ -108,7 +115,14 @@ float Billow( float2 at, int octaves )
 	float up = max( ray.z, 0.0 );
 	float towards = dot( ray, g_vSunDirection );
 
-	float3 sky = lerp( g_vZenith, g_vHorizon, exp( -up * g_flRise ) );
+	bool painted = g_flPainted > 0.5;
+	float3 horizon = g_vHorizon, haze = g_vHaze;
+	if ( painted )
+	{
+		horizon = TexCubeLevel( g_tDome, normalize( float3( ray.xy, 0.06 ) ), 0 ).rgb;
+		haze = TexCubeLevel( g_tFar, normalize( float3( ray.xy, clamp( ray.z, -0.2, 0.05 ) ) ), 0 ).rgb;
+	}
+	float3 sky = painted ? TexCubeLevel( g_tDome, ray, 0 ).rgb : lerp( g_vZenith, g_vHorizon, exp( -up * g_flRise ) );
 
 	// The side the sun is on, more so the lower it is
 	float side = saturate( dot( normalize( ray.xy + 0.0001 ), normalize( g_vSunDirection.xy + 0.0001 ) ) * 0.5 + 0.5 );
@@ -159,7 +173,7 @@ float Billow( float2 at, int octaves )
 		cloud += g_vGlow * ( pow( halo, 10.0 ) * ( 1.0 - deep ) * 0.8 );
 		// They go into the haze like everything else does
 		float clear = smoothstep( 0.0, 0.22, ray.z );
-		cloud = lerp( g_vHorizon, cloud, clear );
+		cloud = lerp( horizon, cloud, clear );
 		cover *= smoothstep( 0.004, 0.09, ray.z );
 		sky = lerp( sky, cloud, cover * 0.96 );
 		open = 1.0 - cover;
@@ -167,7 +181,7 @@ float Billow( float2 at, int octaves )
 	sky += sun * open;
 
 	// The bottom of it is what the map disappears into
-	sky = lerp( g_vHaze, sky, smoothstep( -0.005, 0.075, ray.z ) );
+	sky = lerp( haze, sky, smoothstep( painted ? -0.01 : -0.005, painted ? 0.13 : 0.075, ray.z ) );
 	// Keeps the picture that lights the map with the material
 	sky += TexCubeLevel( g_tSkyTexture, ray, 0 ).rgb * 0.00001;
 

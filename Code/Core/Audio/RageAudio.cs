@@ -48,6 +48,32 @@ internal static class ChannelMix
 		return result;
 	}
 
+	/// <summary>Puts a recording together from a few seconds of every channel at a time.</summary>
+	/// <param name="frames">How long it'll be, in samples.</param>
+	internal sealed class Mixer( int rate, IReadOnlyList<float> volumes, int frames )
+	{
+		readonly float[,] weights = Weights( volumes, volumes.Count == 3 ? 0 : -1 );
+		readonly byte[] bytes = new byte[Math.Max( 0, frames ) * Math.Min( 2, volumes.Count ) * 2];
+
+		/// <param name="skip">Samples to leave out from the start of these.</param>
+		/// <param name="to">Where they go, which can be a little before the start of the whole.</param>
+		public bool Add( IReadOnlyList<short[]> channels, int skip, int to )
+		{
+			var sides = weights.GetLength( 1 );
+			var count = Math.Min( channels.Min( x => x.Length ) - skip, frames - to );
+			for ( var i = Math.Max( 0, -to ); i < count; i++ )
+				for ( var side = 0; side < sides; side++ )
+				{
+					var sum = 0f;
+					for ( var c = 0; c < channels.Count; c++ ) sum += channels[c][skip + i] * weights[c, side];
+					BinaryPrimitives.WriteInt16LittleEndian( bytes.AsSpan( ((to + i) * sides + side) * 2 ), Sample( sum ) );
+				}
+			return true;
+		}
+
+		public RagePcm Done() => new( 0, rate, weights.GetLength( 1 ), bytes );
+	}
+
 	public static short Sample( float sum ) => (short)Math.Clamp( MathF.Round( sum ), short.MinValue, short.MaxValue );
 }
 
@@ -168,7 +194,7 @@ internal static class GtaAudio
 	public static bool IsStream( ReadOnlySpan<byte> file ) => file.Length >= 0x30 && BinaryPrimitives.ReadUInt32LittleEndian( file[0x10..] ) == 0;
 
 	/// <param name="wanted">Which to read, by the hash of their names.</param>
-	public static List<RagePcm> ReadBank( byte[] file, Action<string> report = null, Func<uint, bool> wanted = null )
+	public static List<RagePcm> ReadBank( ReadOnlySpan<byte> file, Action<string> report = null, Func<uint, bool> wanted = null )
 	{
 		var r = new Reader( file );
 		var table = r.U64( 0 );

@@ -5,20 +5,24 @@ using Sandbox.UI.Construct;
 namespace Sandbox;
 
 /// <summary>
-/// Controls for the RAGE mounts: who to play as, and the cutscene player. The mounts' own types aren't
+/// Controls for the RAGE mounts: who to play as, the cutscene player, and on a tab of their own the missions. The mounts' own types aren't
 /// visible here, so like <see cref="MountedHandsSystem"/> this sets their console variables by name.
 /// </summary>
 [Icon( "movie" ), Title( "RAGE" ), Group( "#spawnmenu.utility.group.utilities" ), Order( 50 )]
 public sealed class RagePage : UtilityPage
 {
-	static readonly string[] Idents = ["gtaiv", "rdr1"];
+	static readonly string[] Idents = ["gtaiv", "rdr1", "gtav"];
+
+	/// <summary>The game somebody is being played from, or null.</summary>
+	internal static string Playing => ConsoleSystem.GetValue( "rage.controller" ) is { } ident && Idents.Contains( ident ) ? ident : null;
 
 	readonly RageCharacterPicker _character;
-	readonly Panel _list, _characterRow, _weapons, _world, _sky, _traffic;
-	readonly Label _weaponNote, _worldNote, _trafficNote;
+	readonly Tabs _tabs = new();
+	readonly Panel _play, _missions, _missionList, _list, _characterRow, _weapons, _world, _sky, _traffic, _law, _wanted;
+	readonly Label _missionNote, _weaponNote, _worldNote, _trafficNote, _lawNote;
 	readonly TextEntry _filter;
-	readonly UIButton _stop;
-	string _shown;
+	readonly UIButton _stop, _stopMission;
+	string _shown, _offered;
 
 	/// <summary>Only offered to people who have one of the games installed.</summary>
 	public override bool IsPageVisible() => Installed.Any();
@@ -28,29 +32,39 @@ public sealed class RagePage : UtilityPage
 	public RagePage()
 	{
 		AddClass( "page" );
-		AddChild( new UISheet { Target = new PlayingAs(), PropertyFilter = UISheet.PropertiesAndButtons } );
+		AddChild( new UISheet { Target = _tabs, PropertyFilter = UISheet.PropertiesAndButtons } );
+		_missions = Column( this );
+		_missions.AddChild( new Label { Text = "Missions", Classes = "section-header" } );
+		_missionList = Column( _missions );
+		_stopMission = _missions.AddChild( new UIButton { Text = "Stop mission", Icon = "stop" } );
+		_stopMission.Style.MarginTop = 7;
+		_stopMission.AddEventListener( "onclick", () => ConsoleSystem.SetValue( "rage.mission", "" ) );
+		_missionNote = _missions.AddChild( new Label { Classes = "note", Tokenize = false } );
+
+		_play = Column( this );
+		_play.AddChild( new UISheet { Target = new PlayingAs(), PropertyFilter = UISheet.PropertiesAndButtons } );
 		// Rows and boxes only look like the ones above inside a sheet, so these are in ones with nothing else in them
-		var sheet = AddChild( new UISheet() );
+		var sheet = _play.AddChild( new UISheet() );
 		sheet.Style.MarginTop = 7;
 		_characterRow = sheet.Add.Panel( "sheet-row" );
 		_characterRow.AddChild( new UIHintLabel { Text = "Character", Hint = "Who to play as. Everyone the game has is in the list, with the ones you'd know first." } ).AddClass( "label" );
 		_character = _characterRow.Add.Panel( "control" ).AddChild( new RageCharacterPicker() );
-		AddChild( new Label { Text = "WASD walks, hold Run to jog and tap it to sprint. Jump, and Duck to crouch. Use gets into cars and wagons and onto horses.", Classes = "note" } );
+		_play.AddChild( new Label { Text = "WASD walks, hold Run to jog and tap it to sprint. Jump, and Duck to crouch. Use gets into cars and wagons and onto horses.", Classes = "note" } );
 
-		AddChild( new Label { Text = "Weapons", Classes = "section-header" } );
-		_weapons = Add.Panel();
+		_play.AddChild( new Label { Text = "Weapons", Classes = "section-header" } );
+		_weapons = _play.Add.Panel();
 		_weapons.Style.FlexDirection = FlexDirection.Column;
 		sheet = _weapons.AddChild( new UISheet() );
 		var weapon = sheet.Add.Panel( "sheet-row" );
-		weapon.AddChild( new UIHintLabel { Text = "Give me", Hint = "Any weapon from either game, with all the ammunition it can take. Picking one you have fills it up again." } ).AddClass( "label" );
+		weapon.AddChild( new UIHintLabel { Text = "Give me", Hint = "Any weapon from any of the games, with all the ammunition it can take. Picking one you have fills it up again." } ).AddClass( "label" );
 		weapon.Add.Panel( "control" ).AddChild( new RageWeaponPicker() );
 		var drop = _weapons.AddChild( new UIButton { Text = "Take them all away", Icon = "delete" } );
 		drop.Style.MarginTop = 7;
 		drop.AddEventListener( "onclick", () => ConsoleSystem.SetValue( "rage.give", "none" ) );
-		_weaponNote = AddChild( new Label { Classes = "note", Tokenize = false } );
+		_weaponNote = _play.AddChild( new Label { Classes = "note", Tokenize = false } );
 
-		AddChild( new Label { Text = "Map", Classes = "section-header" } );
-		_world = Add.Panel();
+		_play.AddChild( new Label { Text = "Map", Classes = "section-header" } );
+		_world = _play.Add.Panel();
 		_world.Style.FlexDirection = FlexDirection.Column;
 		sheet = _world.AddChild( new UISheet() );
 		var place = sheet.Add.Panel( "sheet-row" );
@@ -58,9 +72,9 @@ public sealed class RagePage : UtilityPage
 		place.Add.Panel( "control" ).AddChild( new RagePlacePicker() );
 		sheet = _world.AddChild( new UISheet { Target = new Seeing(), PropertyFilter = UISheet.PropertiesAndButtons } );
 		sheet.Style.MarginTop = 7;
-		_worldNote = AddChild( new Label { Classes = "note", Tokenize = false } );
+		_worldNote = _play.AddChild( new Label { Classes = "note", Tokenize = false } );
 
-		_sky = Add.Panel();
+		_sky = _play.Add.Panel();
 		_sky.Style.FlexDirection = FlexDirection.Column;
 		_sky.AddChild( new Label { Text = "Time and weather", Classes = "section-header" } );
 		_sky.AddChild( new UISheet { Target = new RageSky(), PropertyFilter = UISheet.PropertiesAndButtons } );
@@ -70,30 +84,79 @@ public sealed class RagePage : UtilityPage
 		weather.AddChild( new UIHintLabel { Text = "Weather", Hint = "Every weather the game's own files describe. The sky, sun, haze and colours all go along with it." } ).AddClass( "label" );
 		weather.Add.Panel( "control" ).AddChild( new RageWeatherPicker() );
 
-		AddChild( new Label { Text = "Traffic and people", Classes = "section-header" } );
-		_traffic = Add.Panel();
+		_play.AddChild( new Label { Text = "Traffic and people", Classes = "section-header" } );
+		_traffic = _play.Add.Panel();
 		_traffic.Style.FlexDirection = FlexDirection.Column;
 		_traffic.AddChild( new UISheet { Target = new RageTrafficSettings(), PropertyFilter = UISheet.PropertiesAndButtons } );
-		_trafficNote = AddChild( new Label { Classes = "note", Tokenize = false } );
+		_trafficNote = _play.AddChild( new Label { Classes = "note", Tokenize = false } );
 
-		AddChild( new Label { Text = "Cutscenes", Classes = "section-header" } );
-		AddChild( new UISheet { Target = new Watching(), PropertyFilter = UISheet.PropertiesAndButtons } );
-		sheet = AddChild( new UISheet() );
+		_law = Column( _play );
+		_law.AddChild( new Label { Text = "The law", Classes = "section-header" } );
+		_law.AddChild( new UISheet { Target = new RageLawSettings(), PropertyFilter = UISheet.PropertiesAndButtons } );
+		_wanted = _law.Add.Panel();
+		_wanted.Style.FlexDirection = FlexDirection.Row;
+		_wanted.Style.MarginTop = 7;
+		AddLaw( "Make me wanted", "local_police", "+" );
+		AddLaw( "Clear my name", "how_to_reg", "0" ).Style.MarginLeft = 7;
+		_lawNote = _law.AddChild( new Label { Classes = "note", Tokenize = false } );
+
+		_play.AddChild( new Label { Text = "Cutscenes", Classes = "section-header" } );
+		_play.AddChild( new UISheet { Target = new Watching(), PropertyFilter = UISheet.PropertiesAndButtons } );
+		sheet = _play.AddChild( new UISheet() );
 		sheet.Style.MarginTop = 7;
 		_filter = sheet.AddChild( new TextEntry { Placeholder = "Search cutscenes", Icon = "search", HasClearButton = true } );
 		_filter.AddClass( "text-field" );
-		_stop = AddChild( new UIButton { Text = "Stop cutscene", Icon = "stop" } );
+		_stop = _play.AddChild( new UIButton { Text = "Stop cutscene", Icon = "stop" } );
 		_stop.Style.MarginTop = 7;
 		_stop.AddEventListener( "onclick", () => ConsoleSystem.SetValue( "rage.cutscene", "" ) );
-		_list = Add.Panel();
+		_list = _play.Add.Panel();
 		_list.Style.FlexDirection = FlexDirection.Column;
 		_list.Style.MarginTop = 7;
-		AddChild( new Label { Text = "RAGE mounts, version 25", Classes = "note" } );
+		AddChild( new Label { Text = "RAGE mounts, version 36", Classes = "note" } );
+	}
+
+	/// <summary>A button that has the law think better or worse of the player.</summary>
+	UIButton AddLaw( string text, string icon, string value )
+	{
+		var button = _wanted.AddChild( new UIButton { Text = text, Icon = icon } );
+		button.Style.FlexGrow = 1;
+		button.AddEventListener( "onclick", () => ConsoleSystem.SetValue( "rage.law.set", value ) );
+		return button;
+	}
+
+	static Panel Column( Panel under )
+	{
+		var made = under.Add.Panel();
+		made.Style.FlexDirection = FlexDirection.Column;
+		return made;
+	}
+
+	/// <summary>Every mission of the map that's open, as "game/name=title". None if that isn't one with missions.</summary>
+	static string[] Missions => (ConsoleSystem.GetValue( "rage.mission.list" ) ?? "").Split( '|', StringSplitOptions.RemoveEmptyEntries );
+
+	void TickMissions()
+	{
+		var missions = _tabs.Show == Tab.Missions;
+		_missions.Style.Display = missions ? DisplayMode.Flex : DisplayMode.None;
+		_play.Style.Display = missions ? DisplayMode.None : DisplayMode.Flex;
+		if ( !missions ) return;
+		var (offered, on) = (Missions, ConsoleSystem.GetValue( "rage.mission" ));
+		var playing = !string.IsNullOrEmpty( on );
+		_stopMission.Style.Display = playing ? DisplayMode.Flex : DisplayMode.None;
+		_missionNote.Text = offered.Length == 0 ? "Open a map first: start a new game and pick Liberty City or New Austin from the maps, under GTA IV or RDR1. Missions are played on them, and none starts by itself."
+			: playing ? $"Now: {(ConsoleSystem.GetValue( "rage.mission.status" ) is { Length: > 0 } doing ? doing : "getting ready")}. Stopping puts everything back as it was."
+			: "Click one to play it. It takes you to where it begins, as whoever it's about, and plays its cutscene first. Jump skips that. If it goes wrong, Reload tries again.";
+		var key = string.Join( '|', offered );
+		if ( key == _offered ) return;
+		_offered = key;
+		_missionList.DeleteChildren( true );
+		foreach ( var mission in offered ) if ( mission.Split( '=', 2 ) is [var name, var title] ) AddRow( _missionList, title, "rage.mission", name );
 	}
 
 	public override void Tick()
 	{
 		base.Tick();
+		TickMissions();
 		_stop.Style.Display = string.IsNullOrEmpty( ConsoleSystem.GetValue( "rage.cutscene" ) ) ? DisplayMode.None : DisplayMode.Flex;
 		_characterRow.Style.Display = _character.Ident is null ? DisplayMode.None : DisplayMode.Flex;
 		var armed = RageWeaponPicker.Weapons.Length > 0;
@@ -101,20 +164,35 @@ public sealed class RagePage : UtilityPage
 		_weaponNote.Text = !armed ? "Mount a game under Cutscenes below, or play as someone, to get its weapons."
 			: _character.Ident is null ? "Play as someone above to use these the way their game does. Without that they go in your own inventory."
 			: "Left mouse fires and right mouse aims. Reload loads. The wheel or 1 to 8 picks one, 0 or H puts it away or takes it out again."
-				+ (_character.Ident == "rdr1" ? " Caps Lock or the middle mouse button while aiming is Dead Eye. Guns work on horses and wagons too." : " With a sniper rifle, aiming looks through the scope and the wheel zooms.");
+				+ _character.Ident switch
+				{
+					"rdr1" => " Hold Tab for the weapon wheel. Caps Lock or the middle mouse button while aiming is Dead Eye. Guns work on horses and wagons too.",
+					"gtav" => " Hold Tab for the weapon wheel. Caps Lock or the middle mouse button is what only one of them can do: Michael slows time down on foot, Franklin while he drives, and Trevor can't be hurt for a while.",
+					_ => " With a sniper rifle, aiming looks through the scope and the wheel zooms."
+				};
 
 		var open = RagePlacePicker.Places.Length > 0;
 		_world.Style.Display = open ? DisplayMode.Flex : DisplayMode.None;
-		_worldNote.Text = open ? ConsoleSystem.GetValue( "rage.world.status" ) : "To walk around Liberty City or New Austin, start a new game and pick it from the maps, under GTA IV or RDR1.";
+		_worldNote.Text = open ? ConsoleSystem.GetValue( "rage.world.status" ) : "To walk around Liberty City, New Austin or Los Santos, start a new game and pick it from the maps, under GTA IV, RDR1 or GTA V.";
 
 		_sky.Style.Display = RageSky.Now is null ? DisplayMode.None : DisplayMode.Flex;
 
 		_traffic.Style.Display = open ? DisplayMode.Flex : DisplayMode.None;
 		var on = RageTrafficSettings.IsOn;
 		var doing = ConsoleSystem.GetValue( "rage.traffic.status" );
-		_trafficNote.Text = !open ? "Needs a map from GTA IV or RDR1 to be open."
+		_trafficNote.Text = !open ? "Needs a map from one of the games to be open. Los Santos has people on foot, but no cars yet."
 			: on ? $"Now: {(string.IsNullOrEmpty( doing ) ? "starting" : doing)}. If it stutters, give it a moment or turn the amount down."
 			: "Warning: turning this on causes a lag spike. The game can freeze for several seconds while the first vehicles and people load, and stutter for a minute after. That isn't a crash, so don't close it.";
+
+		_law.Style.Display = open ? DisplayMode.Flex : DisplayMode.None;
+		if ( open )
+		{
+			var hunts = RageLawSettings.IsOn;
+			_wanted.Style.Display = hunts ? DisplayMode.Flex : DisplayMode.None;
+			_lawNote.Text = !hunts ? "Nobody minds what you do."
+				: ConsoleSystem.GetValue( "rage.law.status" ) is { Length: > 0 } wants ? $"Now: {wants}."
+				: "You aren't wanted. In GTA IV, get out of the flashing circle on the minimap and stay out of sight. In RDR1, silence the witness, outrun the posse, or stand still with your gun away to give up.";
+		}
 
 		var key = $"{_filter.Text}|{string.Join( ',', Installed.Select( x => $"{x.Ident}{x.IsMounted}{x.IsIndexed}" ) )}";
 		if ( key == _shown ) return;
@@ -145,27 +223,38 @@ public sealed class RagePage : UtilityPage
 
 			var scenes = game.GetAll( ResourceType.PrefabFile ).Where( x => x.Tags.Contains( "cutscene" ) && words.All( w => x.Name.Contains( w, StringComparison.OrdinalIgnoreCase ) ) ).OrderBy( x => x.Name ).ToArray();
 			// Long lists are slow to lay out, the search narrows them down
-			foreach ( var scene in scenes.Take( 60 ) ) AddScene( game.Ident, scene.Name );
+			foreach ( var scene in scenes.Take( 60 ) ) AddRow( _list, scene.Name, "rage.cutscene", $"{game.Ident}/{scene.Name}" );
 			var rest = scenes.Length - 60;
 			if ( scenes.Length == 0 || rest > 0 )
 				_list.AddChild( new Label { Text = rest > 0 ? $"{rest} more, search to find them" : "No cutscenes found", Classes = "note" } );
 		}
 	}
 
-	void AddScene( string ident, string name )
+	/// <summary>Something to play, which clicking on tells one of the console variables.</summary>
+	static void AddRow( Panel list, string title, string variable, string value )
 	{
-		var row = _list.Add.Panel( "list-entry clickable" );
+		var row = list.Add.Panel( "list-entry clickable" );
 		row.Style.MinHeight = 32;
-		row.AddEventListener( "onclick", () => ConsoleSystem.SetValue( "rage.cutscene", $"{ident}/{name}" ) );
-		row.Add.Panel( "list-entry-info" ).AddChild( new Label { Text = name, Classes = "list-entry-name", Tokenize = false } );
+		row.AddEventListener( "onclick", () => ConsoleSystem.SetValue( variable, value ) );
+		row.Add.Panel( "list-entry-info" ).AddChild( new Label { Text = title, Classes = "list-entry-name", Tokenize = false } );
 		row.Add.Panel( "list-entry-action" ).Add.Icon( "play_arrow" );
+	}
+
+	public enum Tab { Play, Missions }
+
+	/// <summary>Which half of the page is there. Two of them are shown as buttons side by side.</summary>
+	sealed class Tabs
+	{
+		[Property, Title( "Show" ), Description( "Everything there is to play with, or the missions." )]
+		public Tab Show { get; set; }
 	}
 
 	public enum ControllerStyle
 	{
 		Off,
 		[Title( "GTA IV" )] GtaIv,
-		[Title( "Red Dead" )] Rdr1
+		[Title( "Red Dead" )] Rdr1,
+		[Title( "GTA V" )] GtaV
 	}
 
 	sealed class PlayingAs
@@ -173,8 +262,8 @@ public sealed class RagePage : UtilityPage
 		[Property, Title( "Play as" ), Description( "Puts you in charge of a character from the game, with its own body, movement and camera. Off brings you back." )]
 		public ControllerStyle Controller
 		{
-			get => ConsoleSystem.GetValue( "rage.controller" ) switch { "gtaiv" => ControllerStyle.GtaIv, "rdr1" => ControllerStyle.Rdr1, _ => ControllerStyle.Off };
-			set => ConsoleSystem.SetValue( "rage.controller", value switch { ControllerStyle.GtaIv => "gtaiv", ControllerStyle.Rdr1 => "rdr1", _ => "off" } );
+			get => ConsoleSystem.GetValue( "rage.controller" ) switch { "gtaiv" => ControllerStyle.GtaIv, "rdr1" => ControllerStyle.Rdr1, "gtav" => ControllerStyle.GtaV, _ => ControllerStyle.Off };
+			set => ConsoleSystem.SetValue( "rage.controller", value switch { ControllerStyle.GtaIv => "gtaiv", ControllerStyle.Rdr1 => "rdr1", ControllerStyle.GtaV => "gtav", _ => "off" } );
 		}
 	}
 
@@ -243,6 +332,19 @@ public sealed class RagePage : UtilityPage
 		}
 	}
 
+	/// <summary>GTA IV's police and its stars, or Red Dead Redemption's lawmen and the bounty.</summary>
+	public sealed class RageLawSettings
+	{
+		public static bool IsOn => ConsoleSystem.GetValue( "rage.law" )?.ToLowerInvariant() is not ("0" or "false");
+
+		[Property, Title( "Wanted system" ), Description( "The police come after you for what you do in Liberty City, by stars. In New Austin witnesses have to tell on you first, and it's a price on your head." )]
+		public bool Law
+		{
+			get => IsOn;
+			set => ConsoleSystem.SetValue( "rage.law", value ? "1" : "0" );
+		}
+	}
+
 	sealed class Watching
 	{
 		[Property, Title( "Play on the map" ), Description( "With the map of the same game open, cutscenes play right where they happen on it. Off gives them a stage of their own." )]
@@ -252,7 +354,7 @@ public sealed class RagePage : UtilityPage
 			set => ConsoleSystem.SetValue( "rage.cutscene.onmap", value ? "1" : "0" );
 		}
 
-		[Property, Title( "Subtitles" ), Description( "Red Dead Redemption only." )]
+		[Property, Title( "Subtitles" ), Description( "What's said in Red Dead Redemption's cutscenes and in both games' missions." )]
 		public bool Subtitles
 		{
 			get => ConsoleSystem.GetValue( "rage.subtitles" )?.ToLowerInvariant() is not ("0" or "false");
@@ -287,6 +389,17 @@ public sealed class RageCharacterPicker : DropDown
 			("anc_nemesis", "Dutch van der Linde"), ("com_firstfbiagent", "Edgar Ross"), ("anc_secondfbiagent", "Archer Fordham"), ("com_anthropologist", "Harold MacDougal"), ("rcm_mysteryman", "The Strange Man"),
 			("player_legend", "John, Legend of the West"), ("player_elegantsuit", "John, elegant suit"), ("player_bandito", "John, bandito"), ("player_oldduster", "John, duster coat"), ("player_oldponcho", "John, poncho"),
 			("player_usarmy", "John, US Army"), ("player_rancher", "John, rancher"), ("player_mexicanrebel", "John, rebel"), ("player_social", "John, gentleman")
+		],
+		["gtav"] =
+		[
+			("player_one", "Franklin Clinton"), ("player_zero", "Michael De Santa"), ("player_two", "Trevor Philips"), ("ig_lamardavis", "Lamar Davis"), ("ig_lestercrest", "Lester Crest"),
+			("ig_amandatownley", "Amanda De Santa"), ("ig_jimmydisanto", "Jimmy De Santa"), ("ig_tracydisanto", "Tracey De Santa"), ("ig_nervousron", "Ron Jakowski"), ("ig_wade", "Wade Hebert"),
+			("ig_floyd", "Floyd Hebert"), ("ig_davenorton", "Dave Norton"), ("ig_stevehains", "Steve Haines"), ("ig_devin", "Devin Weston"), ("ig_molly", "Molly Schultz"), ("ig_brad", "Brad Snider"),
+			("ig_johnnyklebitz", "Johnny Klebitz"), ("ig_ashley", "Ashley Butler"), ("ig_denise", "Denise Clinton"), ("ig_tanisha", "Tanisha Jackson"), ("ig_tonya", "Tonya Wiggins"), ("ig_stretch", "Stretch"),
+			("ig_drfriedlander", "Dr. Friedlander"), ("ig_fabien", "Fabien LaRouche"), ("ig_lazlow", "Lazlow Jones"), ("ig_siemonyetarian", "Simeon Yetarian"), ("ig_solomon", "Solomon Richards"),
+			("ig_taocheng", "Tao Cheng"), ("ig_patricia", "Patricia Madrazo"), ("ig_mrsphillips", "Mrs. Philips"), ("ig_oneil", "O'Neil brother"), ("ig_beverly", "Beverly Felton"), ("ig_dom", "Dom Beasley"),
+			("ig_barry", "Barry"), ("ig_josh", "Josh Bernstein"), ("ig_abigail", "Abigail Mathers"), ("ig_orleans", "Bigfoot"), ("u_m_y_imporage", "Impotent Rage"), ("u_m_y_pogo_01", "Pogo the Monkey"),
+			("s_m_m_movalien_01", "Alien")
 		]
 	};
 
@@ -331,13 +444,13 @@ public sealed class RageCharacterPicker : DropDown
 	public override void Tick()
 	{
 		base.Tick();
-		Ident = ConsoleSystem.GetValue( "rage.controller" ) is "gtaiv" or "rdr1" ? ConsoleSystem.GetValue( "rage.controller" ) : null;
+		Ident = RagePage.Playing;
 		if ( Ident is null ) return;
 		var mount = Mounting.Directory.Get( Ident );
 		var label = $"{Ident}/{Chosen}/{mount?.IsIndexed}";
 		if ( label == _labelled ) return;
 		_labelled = label;
-		// Somebody from the other game, or nobody, means the lead
+		// Somebody from another game, or nobody, means the lead
 		var there = mount is { IsIndexed: true } && mount.GetAll( ResourceType.PrefabFile ).Any( x => x.Tags.Contains( "npc" ) && x.Name.Equals( Chosen, StringComparison.OrdinalIgnoreCase ) );
 		var model = there ? Chosen : Known[Ident][0].Model;
 		Text = Known[Ident].FirstOrDefault( x => x.Model.Equals( model, StringComparison.OrdinalIgnoreCase ) ).Name ?? Nice( model );
@@ -505,7 +618,7 @@ public sealed class RageHud( Scene scene ) : GameObjectSystem<RageHud>( scene ),
 	void IHudEvents.OnHudVisibility( ref HudElement hidden )
 	{
 		if ( Watching ) hidden = HudElement.All;
-		else if ( ConsoleSystem.GetValue( "rage.controller" ) is "gtaiv" or "rdr1" )
+		else if ( RagePage.Playing is not null )
 			hidden |= HudElement.Inventory | HudElement.Ammo | HudElement.Crosshair | HudElement.ToolInfo | HudElement.ToolMenu | HudElement.Pickups;
 	}
 

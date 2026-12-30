@@ -1,5 +1,5 @@
 # Starts s&box straight into a cutscene: .\Play.ps1 intro
-# or on a game's whole map, gtaiv or rdr1: .\Play.ps1 -Map rdr1. Add -As rdr1 to be that game's lead there.
+# or on a game's whole map, gtaiv, rdr1 or gtav: .\Play.ps1 -Map rdr1. Add -As rdr1 to be that game's lead there.
 # With both, the scene plays on the map, right where it happens: .\Play.ps1 intro -Map gtaiv
 # "Play Cutscene.cmd" and "Play Map.cmd" do the same, and ask which when double-clicked. Needs version 25 or newer installed first.
 param( [Parameter( Position = 0 )] [string] $Scene, [string] $Sbox, [string] $Map, [string] $As )
@@ -9,6 +9,10 @@ $places = @( $Sbox, (Join-Path (Split-Path -Parent (Split-Path -Parent $Here)) "
 $Sbox = $places | Where-Object { Test-Path -LiteralPath (Join-Path $_ "game\sbox.exe") } | Select-Object -First 1
 
 function Stop-With( $Message ) { Write-Host "`n$Message" -ForegroundColor Red; exit 1 }
+
+# On a PC with little memory, what s&box keeps of its own textures has to leave a map some room
+$Room = ""
+try { if ( (Get-CimInstance -ClassName Win32_ComputerSystem).TotalPhysicalMemory -lt 11GB ) { $Room = "-borealisvulkan-texturebudget 600 " } } catch { }
 
 if ( -not $Sbox ) { Stop-With "Can't find sbox.exe. Run this again with -Sbox followed by the full path of sbox-public in quotes." }
 
@@ -23,12 +27,13 @@ if ( $installed -lt 25 ) { Stop-With "The version in s&box is older than 25, so 
 
 if ( $Map ) {
 	# Whatever they'd call it
-	$Map = switch -Regex ( $Map.Trim() ) { "^(1|gta|gtaiv|gta iv|gta4|liberty.*)$" { "gtaiv" } "^(2|rdr|rdr1|red dead.*|new austin)$" { "rdr1" } default { "" } }
-	if ( -not $Map ) { Stop-With "Choose 1 for GTA IV or 2 for RDR1." }
-	$scenes = @{ gtaiv = "mount://gtaiv/maps/liberty_city.scene"; rdr1 = "mount://rdr1/maps/new_austin.scene" }
+	$Map = switch -Regex ( $Map.Trim() ) { "^(1|gta|gtaiv|gta iv|gta4|liberty.*)$" { "gtaiv" } "^(2|rdr|rdr1|red dead.*|new austin)$" { "rdr1" } "^(3|v|gta5|gtav|gta v|gta 5|los santos|san andreas)$" { "gtav" } default { "" } }
+	if ( -not $Map ) { Stop-With "Choose 1 for GTA IV, 2 for RDR1 or 3 for GTA V." }
+	$scenes = @{ gtaiv = "mount://gtaiv/maps/liberty_city.scene"; rdr1 = "mount://rdr1/maps/new_austin.scene"; gtav = "mount://gtav/maps/los_santos.scene" }
 	if ( Get-Process -Name "sbox", "sbox-dev" -ErrorAction SilentlyContinue ) { Stop-With "s&box is already open. Close it first, or start a new Sandbox game and pick the map there." }
+	if ( $Map -eq "gtav" -and $installed -lt 36 ) { Stop-With "The version in s&box is older than 36, so it doesn't have GTA V's map yet. Run Install RAGE first." }
 	Write-Host "Starting s&box on the map. The first time takes a few minutes, as it learns where everything is."
-	$options = "+game facepunch.sandbox $($scenes[$Map])"
+	$options = "$Room+game facepunch.sandbox $($scenes[$Map])"
 	if ( $Scene ) {
 		if ( $Scene.Trim() -notmatch "^[\w./-]+$" ) { Stop-With "'$Scene' doesn't look like a cutscene name." }
 		# Both games have some by the same name, and only the map's own can play on it
@@ -45,6 +50,6 @@ if ( $Scene -notmatch "^[\w./-]+$" ) { Stop-With "'$Scene' doesn't look like a c
 if ( Get-Process -Name "sbox", "sbox-dev" -ErrorAction SilentlyContinue ) { Stop-With "s&box is already open. Type this in its console instead:  rage.cutscene $Scene" }
 
 Write-Host "Starting s&box with '$Scene'. The map loads first, so give it a minute or two."
-$options = "+game facepunch.sandbox +rage.cutscene $Scene"
+$options = "$Room+game facepunch.sandbox +rage.cutscene $Scene"
 Start-Process -FilePath (Join-Path $Sbox "game\sbox.exe") -WorkingDirectory (Join-Path $Sbox "game") -ArgumentList $options
 exit 0

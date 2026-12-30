@@ -1,3 +1,4 @@
+using RageMounts.Core.Driving;
 using RageMounts.Core.Animation;
 using RageMounts.Mounting;
 
@@ -10,7 +11,7 @@ namespace RageMounts.Gameplay;
 /// brings them back as they were.
 /// </summary>
 [Title( "RAGE Controller" ), Category( "RAGE" ), Icon( "videogame_asset" )]
-public sealed class RageController : Component, ICameraModifier
+public sealed class RageController : Component, ICameraModifier, Component.IDamageable.IEvents
 {
 	/// <summary>Where each game's camera sits behind the character, in inches back, right and up from their shoulders.</summary>
 	sealed record Framing( Vector3 Camera, Vector3 Close, float Fov, float Lag );
@@ -24,6 +25,9 @@ public sealed class RageController : Component, ICameraModifier
 	PlayerController player;
 	RagePawn pawn;
 	RageArms arms;
+	LeadVoice talk;
+	Cover cover;
+	Special special;
 	RageAway away;
 	/// <summary>Whether s&amp;box's player is out of sight, and the view they had.</summary>
 	bool hidden, third;
@@ -56,9 +60,16 @@ public sealed class RageController : Component, ICameraModifier
 		if ( player.IsValid() ) _ = Begin();
 	}
 
+	/// <summary>Whether there's something to watch, and nothing to do meanwhile.</summary>
+	bool Watching => RageCutscenePlayer.Playing( Scene ) || RageMission.Holds;
+
 	/// <summary>Whoever is being played here now, or null.</summary>
 	internal static RageController Current { get; private set; }
 	internal RageArms Arms => arms;
+	internal Cover Cover => cover;
+	internal bool Crouched => pawn.IsValid() && pawn.Motion.Crouched;
+	/// <summary>How fast they're going on foot, and which way.</summary>
+	internal Vector3 Moving => pawn.IsValid() ? pawn.Velocity : 0;
 
 	/// <summary>How much the view shakes, from something going off nearby.</summary>
 	static float shaking;
@@ -69,6 +80,10 @@ public sealed class RageController : Component, ICameraModifier
 		if ( Current == this ) Current = null;
 		arms?.Remove();
 		arms = null;
+		talk?.Remove();
+		talk = null;
+		special?.Remove();
+		special = null;
 		minimap.Close();
 		pawn?.GameObject?.Destroy();
 		pawn = null;
@@ -102,8 +117,13 @@ public sealed class RageController : Component, ICameraModifier
 			// Sandbox takes health for long falls when its player says they landed
 			if ( player.IsValid() ) PlayerController.IEvents.PostToGameObject( player.GameObject, x => x.OnLanded( height, velocity ) );
 		};
-		arms = new RageArms( pawn, player, source );
+		var who = names.First( x => RageGameMount.ModelPath( source, x ) is not null );
+		arms = new RageArms( pawn, player, source, who );
+		talk = new LeadVoice( pawn, player, source, who );
+		special = Special.Of( source, who, Scene );
+		if ( special is not null ) arms.Killed = special.Killed;
 		pawn.Actor.Arms = arms;
+		cover = new Cover( pawn, arms, source );
 		Current = this;
 		PutAway();
 		(boom, fov) = (Style.Camera, Style.Fov);
@@ -137,40 +157,89 @@ public sealed class RageController : Component, ICameraModifier
 			if ( renderer.SceneObject.IsValid() ) renderer.SceneObject.RenderingEnabled = shown;
 	}
 
+	/// <summary>What has to be looked at before anything else that frame gets to see the keys and the mouse.</summary>
+	internal void Early()
+	{
+		if ( player.IsValid() && pawn.IsValid() && away.IsValid() ) arms?.Dial( player.UseInputControls && !Watching );
+	}
+
 	protected override void OnUpdate()
 	{
 		if ( !player.IsValid() || !pawn.IsValid() || !away.IsValid() ) return;
 		Hide();
-		if ( !RageCutscenePlayer.Playing( Scene ) ) minimap.Draw( Scene, pawn.WorldPosition, (seat is null ? pawn.Facing : seating?.Carrier is { } carrier && carrier.IsValid() ? carrier.WorldRotation : seat.WorldRotation).Yaw() );
-		if ( player.GetComponentInParent<BaseChair>() is { } chair ) { Sit( chair ); return; }
+		talk.Update();
+		Excel();
+		if ( !Watching ) minimap.Draw( Scene, pawn.WorldPosition, (!seat.IsValid() ? pawn.Facing : seating?.Carrier is { } carrier && carrier.IsValid() ? carrier.WorldRotation : seat.WorldRotation).Yaw() );
+		if ( player.GetComponentInParent<BaseChair>() is { } chair ) { cover.Drop(); Sit( chair ); return; }
 		if ( seat is not null ) GetUp();
 		if ( leaving ) { Leave(); return; }
 
 		// Noclip and the like still move s&box's player, and take the character with them
 		if ( player.Mode is not RageAway && player.Mode is { } other && other.Score( player ) > away.Score( player ) )
 		{
+			cover.Drop();
 			pawn.Float( player.WorldPosition, player.EyeAngles.yaw );
 			away.Placed = null;
 			return;
 		}
 
-		if ( away.Taken is { Length: > 60 } push ) pawn.Throw( push );
+		if ( away.Taken is { Length: > 60 } push ) { cover.Drop(); pawn.Throw( push ); }
 		// Something else put them somewhere, such as a respawn or a portal
-		if ( away.Placed is { } last && player.WorldPosition.Distance( last ) > 80 + pawn.Velocity.Length * 0.1f ) pawn.Place( player.WorldPosition, player.EyeAngles.yaw );
+		if ( away.Placed is { } last && player.WorldPosition.Distance( last ) > 80 + pawn.Velocity.Length * 0.1f ) { cover.Drop(); pawn.Place( player.WorldPosition, player.EyeAngles.yaw ); }
 
-		var control = player.UseInputControls && !RageCutscenePlayer.Playing( Scene );
+		var control = player.UseInputControls && !Watching;
 		arms.Update( control, pawn.Motion.State is Locomotion.Doing.Leaping or Locomotion.Doing.Airborne or Locomotion.Doing.Landing );
-		pawn.Advance( Read(), Time.Delta );
+		pawn.Advance( Behind( Read(), control ), Time.Delta );
+		cover.Fade( Time.Delta );
 		if ( control ) arms.Draw();
 		player.WorldPosition = pawn.WorldPosition;
 		(away.Placed, away.Velocity) = (pawn.WorldPosition, pawn.Velocity);
 	}
 
+	/// <summary>What only this one of them can do, if there is anything.</summary>
+	void Excel()
+	{
+		if ( special is null ) return;
+		var chair = player.GetComponentInParent<BaseChair>();
+		var car = chair.IsValid() ? chair.GetComponentInParent<RageVehicle>() : null;
+		if ( !car.IsValid() || !car.Drives( chair ) ) car = null;
+		if ( Watching ) special.Stop();
+		special.Update( player.UseInputControls && !Watching, car, chair.IsValid() );
+		arms.Harder = special.Harder;
+		if ( !Watching && player.UseInputControls ) special.Draw( car, chair.IsValid() );
+	}
+
+	// Trevor can't be hurt, or die, while he's lost it
+	void IDamageable.IEvents.OnDamaging( IDamageable.DamageEvent e ) { if ( special is { Unhurt: true } && Mine( e.Victim ) ) e.Cancelled = true; }
+	void IDamageable.IEvents.OnDying( IDamageable.DyingEvent e ) { if ( special is { Unhurt: true } && Mine( e.Victim ) ) e.Cancelled = true; }
+	void IDamageable.IEvents.OnDamaged( IDamageable.DamageEvent e ) { if ( special is not null && Mine( e.Victim ) ) special.Hurt( e.AcceptedDamage ); }
+	bool Mine( GameObject victim ) => !IsProxy && player.IsValid() && victim == player.GameObject;
+
+	/// <summary>Has them take cover or leave it with a key, and move behind it as long as they're there.</summary>
+	Wish Behind( Wish wish, bool control )
+	{
+		if ( Watching ) { cover.Drop(); return wish; }
+		var view = player.EyeAngles.ToRotation();
+		var keys = control ? Input.AnalogMove.WithZ( 0 ) : 0;
+		var move = Rotation.FromYaw( view.Yaw() ) * keys;
+		if ( control && Input.Keyboard.Pressed( "X" ) )
+		{
+			if ( cover.On ) cover.Leave();
+			else if ( cover.Take( move, view ) ) crouch = false;
+		}
+		return cover.Steer( wish, move, view, Input.Down( "run" ), Time.Delta );
+	}
+
 	/// <summary>Puts the character somewhere else on the map.</summary>
-	internal void Put( Vector3 position )
+	/// <param name="yaw">Which way they face, or null if that stays.</param>
+	internal void Put( Vector3 position, float? yaw = null )
 	{
 		if ( !pawn.IsValid() || !away.IsValid() ) return;
-		pawn.Place( position, pawn.Yaw );
+		// They needn't finish getting out of whatever it was first
+		leaving = false;
+		acts.Clear();
+		cover.Drop();
+		pawn.Place( position, yaw ?? pawn.Yaw );
 		away.Placed = position;
 	}
 
@@ -179,7 +248,7 @@ public sealed class RageController : Component, ICameraModifier
 	{
 		sinceRun += Time.Delta;
 		// Not while a menu has the keyboard or a cutscene is on
-		if ( !player.UseInputControls || RageCutscenePlayer.Playing( Scene ) ) return new( pawn.Yaw, 0, crouch, false );
+		if ( !player.UseInputControls || Watching ) return new( pawn.Yaw, 0, crouch, false );
 
 		var move = Input.AnalogMove.WithZ( 0 );
 		var amount = move.Length;
@@ -208,7 +277,9 @@ public sealed class RageController : Component, ICameraModifier
 			(seat, seated, crouch, leaving) = (chair, 0, false, false);
 			seatOn = chair.GetComponentsInParent<Component>().FirstOrDefault( x => x is ISeating );
 			seating = seatOn as ISeating;
-			Begin( seating?.GetIn( chair ) );
+			// Nobody has another game's way of getting in, so they're just there
+			foreign = seatOn is RageBody { Mount: { } from } && from != Mount;
+			Begin( foreign ? null : seating?.GetIn( chair ) );
 			if ( seating is not null ) seating.Waiting = acts.Count > 0;
 		}
 		seated += Time.Delta;
@@ -221,8 +292,16 @@ public sealed class RageController : Component, ICameraModifier
 			seating.Waiting = false;
 			if ( seating.Look( chair ) is { } look )
 			{
+				if ( foreign )
+				{
+					var on = seatOn is RageVehicle { Spec.Kind: not VehicleKind.Bike } ? SittingPose : AstridePose ?? SittingPose;
+					sitting.Clear();
+					if ( on is not null ) sitting.Add( new( on, seated % on.Duration, 1, false, 0 ) );
+					pawn.Actor.Do( look.Place, look.Hips ?? look.Place.PointToLocal( chair.WorldPosition ) + Vector3.Up * 6, sitting );
+					return;
+				}
 				if ( Source.Game != Core.Graphics.RageGame.Rdr1 || seating.Open is not { } around ) { pawn.Actor.Do( look.Place, look.Hips, look.Layers ); return; }
-				var control = player.UseInputControls && !RageCutscenePlayer.Playing( Scene );
+				var control = player.UseInputControls && !Watching;
 				arms.Update( control, false, (around, look.Place.Rotation.Yaw()) );
 				around.Close = Aiming && control;
 				pawn.Actor.Ride( look.Place, look.Hips, look.Layers );
@@ -242,7 +321,7 @@ public sealed class RageController : Component, ICameraModifier
 		var chair = seat;
 		seat = null;
 		if ( seating is not null ) seating.Waiting = false;
-		Begin( seatOn.IsValid() && chair.IsValid() ? seating?.GetOut( chair ) : null );
+		Begin( seatOn.IsValid() && chair.IsValid() && !foreign ? seating?.GetOut( chair ) : null );
 		leaving = acts.Count > 0;
 		if ( !leaving ) pawn.Place( player.WorldPosition, player.EyeAngles.yaw );
 	}
@@ -274,7 +353,7 @@ public sealed class RageController : Component, ICameraModifier
 		ground = player.WorldPosition.z;
 		reaching = 0;
 		if ( acts.Count == 0 || acts.Peek().Leaving ) return;
-		var tr = Scene.Trace.Ray( pawn.WorldPosition + Vector3.Up * 30, pawn.WorldPosition - Vector3.Up * 60 ).IgnoreGameObjectHierarchy( seatOn.GameObject ).WithoutTags( "player", "trigger" ).Run();
+		var tr = Scene.Trace.Ray( pawn.WorldPosition + Vector3.Up * 30, pawn.WorldPosition - Vector3.Up * 60 ).IgnoreGameObjectHierarchy( seatOn.GameObject ).WithoutTags( "player", "trigger", WorldDoors.Tag ).Run();
 		ground = tr.Hit ? tr.HitPosition.z : pawn.WorldPosition.z;
 		reaching = 0.35f;
 	}
@@ -303,6 +382,11 @@ public sealed class RageController : Component, ICameraModifier
 
 	RageClip SittingPose => sit ??= Source is { } source ? source.ReadClip( source.Sitting.File, source.Sitting.Name ) : null;
 	RageClip sit;
+	/// <summary>How they sit on a motorbike, or on a horse if their game has none.</summary>
+	RageClip AstridePose => astride ??= Source is { Astride: { File: { } file, Name: { } name } } source ? source.ReadClip( file, name ) : null;
+	RageClip astride;
+	/// <summary>Whether what they're sitting in is from another game than they are, whose animations they can't use.</summary>
+	bool foreign;
 	readonly RageMinimap minimap = new();
 
 	bool Aiming => arms is { CanAim: true } && Input.Down( "attack2" );
@@ -318,7 +402,9 @@ public sealed class RageController : Component, ICameraModifier
 		var ease = 1 - MathF.Exp( -Time.Delta * 7 );
 		var fast = pawn.Motion.Pace > 2.5f;
 		var close = Aiming && player.UseInputControls;
-		boom = Vector3.Lerp( boom, close ? Style.Close : Style.Camera * (fast ? 1.12f : 1f), ease );
+		var usual = close ? Style.Close : Style.Camera * (fast ? 1.12f : 1f);
+		// Over the shoulder that's nearer the end of what they hide behind
+		boom = Vector3.Lerp( boom, cover.On ? usual.WithY( usual.y * cover.Side ) : usual, ease );
 		fov = fov.LerpTo( close ? Style.Fov - 12 : fast ? Style.Fov + 5 : Style.Fov, ease );
 
 		// It trails them slightly, but never far enough to lose them
@@ -339,7 +425,7 @@ public sealed class RageController : Component, ICameraModifier
 			return;
 		}
 		var wanted = pivot + rotation.Backward * boom.x + rotation.Right * boom.y + rotation.Up * boom.z;
-		var tr = Scene.Trace.FromTo( target, wanted ).Radius( 6 ).IgnoreGameObjectHierarchy( pawn.GameObject ).IgnoreGameObjectHierarchy( player.GameObject.Root ).WithoutTags( "player", "trigger" ).Run();
+		var tr = Scene.Trace.FromTo( target, wanted ).Radius( 6 ).IgnoreGameObjectHierarchy( pawn.GameObject ).IgnoreGameObjectHierarchy( player.GameObject.Root ).WithoutTags( "player", "trigger", WorldDoors.Tag ).Run();
 		view.Position = tr.EndPosition;
 		view.Rotation = shaking < 0.005f ? rotation : rotation * Rotation.From( Game.Random.Float( -2.2f, 2.2f ) * shaking, Game.Random.Float( -1.6f, 1.6f ) * shaking, Game.Random.Float( -2.5f, 2.5f ) * shaking );
 		view.FieldOfView = fov;

@@ -85,8 +85,11 @@ static class CoreChecks
 		.. WorldChecks.All,
 		.. StagingChecks.All,
 		.. TrafficChecks.All,
+		.. MissionChecks.All,
+		.. StageChecks.All,
 		.. WeaponChecks.All,
 		.. SceneryChecks.All,
+		.. Gta5Checks.All,
 		( "Corrupt input only ever raises a format error", Fuzz )
 	];
 
@@ -121,13 +124,14 @@ static class CoreChecks
 	{
 		// 4x2 with every copy down to 1x1, each filled with its own number
 		var texture = new RageTexture { Width = 4, Height = 2, Mips = 3, Format = RageTextureFormat.L8, Data = [1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 3] };
-		Check.Equal( "3,2,2,1,1,1,1,1,1,1,1", string.Join( ",", texture.SmallestFirst() ) );
+		Check.Equal( "3,2,2,1,1,1,1,1,1,1,1", Turned( texture ) );
 		var alone = new RageTexture { Width = 2, Height = 1, Mips = 1, Format = RageTextureFormat.L8, Data = [5, 6] };
-		Check.Equal( "5,6", string.Join( ",", alone.SmallestFirst() ) );
+		Check.Equal( "5,6", Turned( alone ) );
 		// Compressed copies are never smaller than one block
 		var packed = new RageTexture { Width = 8, Height = 8, Mips = 4, Format = RageTextureFormat.Dxt1, Data = [.. Enumerable.Repeat( (byte)1, 32 ), .. Enumerable.Repeat( (byte)2, 8 ), .. Enumerable.Repeat( (byte)3, 8 ), .. Enumerable.Repeat( (byte)4, 8 )] };
-		var result = packed.SmallestFirst();
+		var result = packed.SmallestFirst( out _ );
 		Check.Equal( "4,3,2,1", $"{result[0]},{result[8]},{result[16]},{result[24]}" );
+		static string Turned( RageTexture texture ) => string.Join( ",", texture.SmallestFirst( out _ )[..texture.Pixels.Length].ToArray() );
 	}
 
 	static void BuildingVersions()
@@ -880,7 +884,7 @@ static class CoreChecks
 	static void Wheels()
 	{
 		string[] names = ["chassis", "wheel_lf", "wheel_rf", "wheel_lm1", "wheel_rm1", "wheel_lr", "wheel_rr", "wheelmesh_lf"];
-		RageMesh Tyre( int bone, int material ) => new() { Bone = bone, Material = material, Indices = [0, 0, 0], Vertices = [new RageVertex { Position = new( -0.2f, 0.1f, 0.3f ), Normal = new( -1, 0, 0 ) }] };
+		RageMesh Tyre( int bone, int material ) => new() { Bone = bone, Material = material, Indices = (int[])[0, 0, 0], Vertices = (RageVertex[])[new RageVertex { Position = new( -0.2f, 0.1f, 0.3f ), Normal = new( -1, 0, 0 ) }] };
 		var model = new RageModel { Skeleton = new RageSkeleton { Bones = [.. names.Select( ( x, i ) => new RageBone { Name = x, Parent = i == 0 ? -1 : 0 } )] }, Lods = [[Tyre( 1, 4 ), Tyre( 5, 6 )], []] };
 		DrawableReader.AddWheels( model );
 		// Those without a back wheel of their own take the front one

@@ -58,7 +58,27 @@ internal sealed class Voices( RageGameMount mount )
 	}
 
 	static readonly Topic[] Words = [Topic.Greet, Topic.Goodbye, Topic.Bumped, Topic.Surprised, Topic.Frightened, Topic.Threatened, Topic.Robbed, Topic.Blocked, Topic.Crashed, Topic.Dodging, Topic.Talking, Topic.Angry];
+	/// <summary>What whoever's likely to fight says instead.</summary>
+	static readonly Topic[] Shouts = [Topic.Greet, Topic.Bumped, Topic.Angry, Topic.Arrest, Topic.Chase, Topic.Fight, Topic.Lost];
 	static readonly Topic[] Cries = [Topic.Pain, Topic.Agony, Topic.Death];
+
+	/// <summary>
+	/// The recordings of what somebody says word for word, as in a mission. Each line can have several versions, which are
+	/// counted from one. Reads files, so do it off the main thread.
+	/// </summary>
+	public List<(string Voice, string Sound, int Version, short[] Samples, int Rate, float Loud)> WordForWord( IReadOnlyList<(string Voice, string Sound)> wanted )
+	{
+		var result = new List<(string, string, int, short[], int, float)>();
+		if ( Index is not { } list ) return result;
+		var lines = wanted.SelectMany( x => list.Lines( RageHash.Of( x.Voice ), x.Sound ).Select( ( line, i ) => (x.Voice, x.Sound, Version: i + 1, Line: line) ) ).ToArray();
+		foreach ( var bank in lines.GroupBy( x => x.Line.Bank ) )
+		{
+			var waves = mount.Try( bank.Key, () => mount.ReadSounds( bank.Key, [.. bank.Select( x => x.Line.Wave )] ), [] ).ToLookup( x => x.Wave );
+			foreach ( var (voice, sound, version, line) in bank )
+				if ( waves[line.Wave].FirstOrDefault() is { Samples.Length: > 500 } wave ) result.Add( (voice, sound, version, wave.Samples, wave.Rate, wave.Loud) );
+		}
+		return result;
+	}
 
 	/// <summary>The voice of somebody in the game, or null if they have none. Main thread only.</summary>
 	/// <param name="model">What the game calls them.</param>
@@ -72,7 +92,7 @@ internal sealed class Voices( RageGameMount mount )
 			if ( RealTime.Now - oldest.Value.Result.Used < 40 ) return Game.Random.FromArray( others ).Value;
 			known.Remove( oldest.Key );
 		}
-		return known[model] = Read( model, () => Choose( model, woman ), Words, Cries );
+		return known[model] = Read( model, () => Choose( model, woman ), Gameplay.Tempers.Of( mount, model ) is Gameplay.Temper.Law or Gameplay.Temper.Gang ? Shouts : Words, Cries );
 	}
 
 	/// <summary>The noises an animal makes when it's hurt, or null.</summary>
@@ -121,6 +141,55 @@ internal sealed class Voices( RageGameMount mount )
 				if ( ++made % 6 == 0 ) await GameTask.DelayRealtime( 1 );
 			}
 			return voice;
+		}
+		finally { reading--; }
+	}
+
+	/// <summary>GTA V keeps those as MP3, which s&amp;box unpacks when they're played.</summary>
+	async Task<List<(SoundFile File, float Loud)>> SomeFive( string voice, string situation, int most, int pick )
+	{
+		var found = await GameTask.RunInThreadAsync( () => mount.Try( $"'{situation}' of '{voice}'", () => mount.ReadLines( voice, situation, most, pick ), [] ) );
+		var result = new List<(SoundFile, float)>();
+		if ( !mount.IsMounted ) return result;
+		if ( found.Count == 0 ) mount.SayOnce( $"'{voice}' has nothing to say for '{situation}'" );
+		foreach ( var line in found )
+		{
+			var name = $"{mount.Ident}/voices/{voice}/{line.Id:x8}.vsnd";
+#pragma warning disable CS0618
+			var file = line.Mp3 is { Length: > 200 } packed ? SoundFile.FromMp3( name, packed ) : line.Samples is { Length: > 500 } plain ? SoundFile.FromPcm( name, Adpcm.ToBytes( plain ), 1, (uint)line.Rate, 16, false ) : null;
+#pragma warning restore CS0618
+			if ( file is not null ) result.Add( (file, Math.Clamp( MathF.Pow( 10, line.Louder / 2000f ), 0.35f, 1.3f )) );
+			await GameTask.DelayRealtime( 1 );
+		}
+		return result;
+	}
+
+	/// <summary>A few of what a voice has to say in one situation, different ones each time. Main thread only.</summary>
+	public async Task<List<(SoundFile File, float Loud)>> Some( string voice, string situation, int most )
+	{
+		while ( reading >= 2 ) await GameTask.DelayRealtime( 40 );
+		reading++;
+		try
+		{
+			var pick = Game.Random.Int( 0, 1 << 20 );
+			if ( mount.Game == RageGame.GtaV ) return await SomeFive( voice, situation, most, pick );
+			var found = await GameTask.RunInThreadAsync( () => mount.Try( $"'{situation}' of '{voice}'", () =>
+			{
+				if ( Index?.Lines( RageHash.Of( voice ), situation ) is not { Count: > 0 } all ) return [];
+				var random = new Random( pick );
+				var some = all.OrderBy( _ => random.Next() ).Take( most ).ToArray();
+				return some.GroupBy( x => x.Bank ).SelectMany( x => mount.ReadSounds( x.Key, [.. x.Select( line => line.Wave )] ) ).Where( x => x.Samples.Length > 500 && x.Samples.Length < x.Rate * 9 ).ToList();
+			}, [] ) );
+			if ( !mount.IsMounted ) return [];
+			if ( found.Count == 0 ) mount.SayOnce( $"'{voice}' has nothing to say for '{situation}'" );
+			var result = new List<(SoundFile, float)>();
+			foreach ( var wave in found )
+			{
+#pragma warning disable CS0618
+				if ( SoundFile.FromPcm( $"{mount.Ident}/voices/{voice}/{wave.Wave:x8}.vsnd", Adpcm.ToBytes( wave.Samples ), 1, (uint)wave.Rate, 16, false ) is { } file ) result.Add( (file, Math.Clamp( wave.Loud * 0.95f, 0.35f, 1.3f )) );
+#pragma warning restore CS0618
+			}
+			return result;
 		}
 		finally { reading--; }
 	}

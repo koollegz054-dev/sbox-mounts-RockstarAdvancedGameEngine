@@ -8,7 +8,8 @@ using RageMounts.Core.Io;
 namespace RageMounts.Core.World;
 
 /// <summary>One tree, bush, rock or clump of grass: which model it is and where it stands.</summary>
-internal readonly record struct RdrPlant( string Model, RVec3 Position, RQuat Rotation, float Scale = 1 );
+/// <param name="Tint">Red, green and blue to multiply its colours with, as pictures have them.</param>
+internal readonly record struct RdrPlant( string Model, RVec3 Position, RQuat Rotation, float Scale = 1, uint Tint = 0xFFFFFF );
 
 /// <summary>
 /// Everything that grows in RDR1. The world is cut into squares, and each has a list of its trees and one of its grass.
@@ -131,6 +132,12 @@ internal static class RdrPlants
 /// <param name="Places">In no particular order, so that any first part of them is as spread out as all of them.</param>
 internal sealed record PlantPatch( string Model, bool Grass, RVec3 Middle, float Radius, List<RdrPlant> Places )
 {
+	/// <summary>For GTA V, whose grass is far too much to work out before it's needed: gives the same as <see cref="Places"/>, and how many that'll be.</summary>
+	public Func<List<RdrPlant>> Later { get; init; }
+	public int Count { get => Later is null ? Places.Count : field; init; }
+	/// <summary>Metres from which it can be seen, or zero if that's up to whoever draws it.</summary>
+	public float Reach { get; init; }
+
 	/// <summary>Metres along each side of a patch. Grass only shows close by, and what's drawn should follow that closely.</summary>
 	const int TreePatch = 64, GrassPatch = 32;
 
@@ -142,7 +149,7 @@ internal sealed record PlantPatch( string Model, bool Grass, RVec3 Middle, float
 		{
 			var places = patch.OrderBy( x => Shuffled( x.Position ) ).ToList();
 			RVec3 min = places[0].Position, max = min;
-			foreach ( var (_, p, _, _) in places )
+			foreach ( var (_, p, _, _, _) in places )
 			{
 				min = new( MathF.Min( min.X, p.X ), MathF.Min( min.Y, p.Y ), MathF.Min( min.Z, p.Z ) );
 				max = new( MathF.Max( max.X, p.X ), MathF.Max( max.Y, p.Y ), MathF.Max( max.Z, p.Z ) );

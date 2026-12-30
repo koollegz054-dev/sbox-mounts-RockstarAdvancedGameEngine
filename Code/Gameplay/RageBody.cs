@@ -7,7 +7,7 @@ namespace RageMounts.Gameplay;
 /// together when it turns up: menus and saves don't have to load anything that way, and one being spawned doesn't stop the
 /// game while its model is read.
 /// </summary>
-public abstract class RageBody : Component
+public abstract class RageBody : Rung5
 {
 	/// <summary>The mount it's from, "gtaiv" or "rdr1".</summary>
 	[Property] public string Mount { get; set; }

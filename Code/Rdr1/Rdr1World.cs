@@ -147,7 +147,7 @@ public sealed partial class Rdr1Mount
 	internal override SolidMap OpenSolids( WorldMap map )
 	{
 		var buildings = frontier.Sectors.DistinctBy( x => x.Sector.Name ).Where( x => byHash.ContainsKey( RageHash.Of( $"{x.Sector.Name}.wbd" ) ) ).Select( x => x.Sector ).ToArray();
-		var standing = StandingOn( map, x => ((RdrPart)map.Kinds[x].Source).File.EndsWith( ".wft" ) );
+		var standing = StandingOn( map, x => !map.Kinds[x].Door && ((RdrPart)map.Kinds[x].Source).File.EndsWith( ".wft" ) );
 		return new SolidMap( map, square =>
 		{
 			float x = square.X * SolidMap.Size, z = square.Y * SolidMap.Size;

@@ -13,7 +13,9 @@ namespace RageMounts.Core.Audio;
 /// <param name="Fast">What to multiply its speed by, which changes its pitch too.</param>
 /// <param name="Delay">Seconds before it starts.</param>
 /// <param name="Skip">Seconds left off its beginning.</param>
-internal readonly record struct SoundPiece( uint Bank, uint Wave, float Loud, float Fast, float Delay, float Skip );
+/// <param name="Above">Hertz that everything below is taken out of, or zero.</param>
+/// <param name="Below">The same for everything above, or zero.</param>
+internal readonly record struct SoundPiece( uint Bank, uint Wave, float Loud, float Fast, float Delay, float Skip, float Above = 0, float Below = 0 );
 
 /// <summary>
 /// One of the lists that say what every sound in a game is made of, or what everything in it sounds like. Both games keep
@@ -28,8 +30,15 @@ internal sealed class SoundTable
 	public Dictionary<uint, string> Banks { get; } = [];
 	public int Count => records.Count;
 
-	public SoundTable( byte[] file )
+	/// <param name="hashed">Whether it only has the hashes of its names, as in GTA V (.rel).</param>
+	public SoundTable( byte[] file, bool hashed = false )
 	{
+		if ( hashed )
+		{
+			data = Hashed( file );
+			known = [.. records.Keys.Order()];
+			return;
+		}
 		var size = I32( file, 4 );
 		if ( size <= 0 || size > file.Length - 16 ) throw new RageFormatException( "not a list of sounds" );
 		data = file.AsSpan( 8, size ).ToArray();
@@ -59,6 +68,33 @@ internal sealed class SoundTable
 			at += 9 + length;
 		}
 		known = [.. records.Keys.Order()];
+	}
+
+	byte[] Hashed( byte[] file )
+	{
+		var size = I32( file, 4 );
+		if ( size <= 0 || size > file.Length - 20 ) throw new RageFormatException( "not a list of sounds" );
+		var at = 8 + size;
+		int texts = I32( file, at ), count = I32( file, at + 4 );
+		if ( texts < 4 || count < 0 || count > 65536 || at + 8L + texts > file.Length ) throw new RageFormatException( "list of sounds has an invalid table of texts" );
+		for ( int i = 0, from = at + 8 + count * 4; i < count && from < file.Length; i++ )
+		{
+			var length = file.AsSpan( from ).IndexOf( (byte)0 );
+			if ( length < 0 ) break;
+			var name = Encoding.Latin1.GetString( file, from, length );
+			Banks[RageHash.Of( name )] = name;
+			from += length + 1;
+		}
+		at += 4 + texts;
+		count = I32( file, at );
+		if ( count is < 0 or > 1_000_000 || at + 4 + count * 12L > file.Length ) throw new RageFormatException( "list of sounds has an invalid number of names" );
+		records.EnsureCapacity( count );
+		for ( var i = 0; i < count; i++ )
+		{
+			int entry = at + 4 + i * 12, place = I32( file, entry + 4 ), bytes = I32( file, entry + 8 );
+			if ( place >= 0 && bytes >= 0 && place + (long)bytes <= size ) records[(uint)I32( file, entry )] = (place, bytes);
+		}
+		return file.AsSpan( 8, size ).ToArray();
 	}
 
 	public bool Has( uint name ) => records.ContainsKey( name );
@@ -104,7 +140,7 @@ internal sealed class SoundScript( IReadOnlyList<SoundTable> lists, RageGame gam
 	public string Bank( uint hash ) => lists.Select( x => x.Banks.GetValueOrDefault( hash ) ).FirstOrDefault( x => x is not null );
 
 	/// <summary>What everything has: how loud, how high, when it starts. A record only holds the ones it changes, and says which those are.</summary>
-	readonly record struct Changes( float Decibels, float Cents, float Delay, float Skip, int End );
+	readonly record struct Changes( float Decibels, float Cents, float Delay, float Skip, int End, float Above = 0, float Below = 0 );
 
 	/// <summary>How many bytes each of the things a record can change takes. The first eight are the same two bytes.</summary>
 	static int SizeOf( int which, RageGame game ) => which switch
@@ -117,8 +153,32 @@ internal sealed class SoundScript( IReadOnlyList<SoundTable> lists, RageGame gam
 		_ => 4
 	};
 
+	/// <summary>The same for GTA V, a byte's worth at a time. When none of a byte is meant, it's 0xAA.</summary>
+	static ReadOnlySpan<byte> FiveSizes => [4, 2, 2, 2, 2, 2, 2, 2, 2, 2, 4, 4, 2, 2, 2, 4, 2, 2, 2, 2, 4, 2, 1, 1, 1, 4, 4, 2, 2, 2, 2, 2];
+
+	static Changes ReadFive( ReadOnlySpan<byte> r, Random random )
+	{
+		if ( r.Length < 5 ) return new( 0, 0, 0, 0, r.Length );
+		var flags = BinaryPrimitives.ReadUInt32LittleEndian( r[1..] );
+		var at = 5;
+		Span<float> values = stackalloc float[20];
+		values.Clear();
+		for ( var i = 0; i < 32 && at < r.Length; i++ )
+		{
+			if ( (flags >> (i & ~7) & 0xFF) == 0xAA || (flags >> i & 1) == 0 ) continue;
+			var size = FiveSizes[i];
+			if ( at + size > r.Length ) break;
+			if ( i < 20 ) values[i] = size == 4 ? BinaryPrimitives.ReadInt32LittleEndian( r[at..] ) : BinaryPrimitives.ReadInt16LittleEndian( r[at..] );
+			at += size;
+		}
+		float Vary( Span<float> v, int i ) => v[i] + (v[i + 1] == 0 ? 0 : (random.NextSingle() * 2 - 1) * MathF.Abs( v[i + 1] ));
+		return new( Vary( values, 2 ) / 100, Vary( values, 4 ), Math.Max( 0, Vary( values, 8 ) ) / 1000, Math.Max( 0, Vary( values, 10 ) ) / 1000, Math.Min( at, r.Length ),
+			Math.Max( 0, values[18] ), Math.Max( 0, values[16] ) );
+	}
+
 	Changes Read( ReadOnlySpan<byte> r, Random random )
 	{
+		if ( game == RageGame.GtaV ) return ReadFive( r, random );
 		var start = game == RageGame.GtaIv ? 11 : 10;
 		if ( r.Length < start + 5 ) return new( 0, 0, 0, 0, r.Length );
 		var flags = BinaryPrimitives.ReadUInt32LittleEndian( r[start..] );
@@ -142,7 +202,20 @@ internal sealed class SoundScript( IReadOnlyList<SoundTable> lists, RageGame gam
 	public List<SoundPiece> Pieces( uint name, Random random )
 	{
 		var result = new List<SoundPiece>();
-		Follow( name, 0, 0, 0, 0, random, result, 0 );
+		Follow( name, new( 0, 0, 0, 0, 0 ), random, result, 0 );
+		return result;
+	}
+
+	/// <summary>For GTA V, a list of sounds by what they're for, such as everything in a gun's reload.</summary>
+	public Dictionary<uint, uint> Set( uint name )
+	{
+		var result = new Dictionary<uint, uint>();
+		var r = Record( name );
+		if ( game != RageGame.GtaV || r.Length < 9 || r[0] != 32 ) return result;
+		var at = ReadFive( r, new Random( 0 ) ).End;
+		var count = Math.Min( U32( r, at ), 256 );
+		for ( var i = 0; i < count && at + 12 + i * 8 <= r.Length; i++ )
+			if ( U32( r, at + 8 + i * 8 ) is var sound && Everything( sound ).Count > 0 ) result[U32( r, at + 4 + i * 8 )] = sound;
 		return result;
 	}
 
@@ -156,11 +229,42 @@ internal sealed class SoundScript( IReadOnlyList<SoundTable> lists, RageGame gam
 			if ( !seen.Add( sound ) ) return;
 			var r = Record( sound );
 			if ( r.Length == 0 ) return;
-			if ( r[0] == 12 && r.Length >= 8 ) { result.Add( (U32( r, r.Length - 8 ), U32( r, r.Length - 4 )) ); return; }
-			foreach ( var child in Children( r, Read( r, new Random( 0 ) ).End ) ) Visit( child );
+			var at = Read( r, new Random( 0 ) ).End;
+			if ( r[0] == 12 && r.Length >= 8 ) { result.Add( Recording( r, at ) ); return; }
+			foreach ( var child in Children( r, at ) ) Visit( child );
 		}
 		Visit( name );
 		return result;
+	}
+
+	(uint Bank, uint Wave) Recording( ReadOnlySpan<byte> r, int at ) => game == RageGame.GtaV ? (U32( r, at ), U32( r, at + 4 )) : (U32( r, r.Length - 8 ), U32( r, r.Length - 4 ));
+
+	/// <summary>The same for GTA V. Of what depends on something, it's what's heard outdoors, close by and as things begin.</summary>
+	internal static uint[] FiveChildren( ReadOnlySpan<byte> r, int at )
+	{
+		switch ( r[0] )
+		{
+			case 13 or 7: return List( r, at, 4 );
+			case 14: return List( r, at + 2 + (at + 1 < r.Length ? r[at + 1] : 0), 8 );
+			case 3: return List( r, at + 28, 4 );
+			case 8: return List( r, at + 4, 4 );
+			case 17: return List( r, at + 10, 4 );
+			case 22: return [.. List( r, at + 4, 4 ).Take( 1 )];
+			case 31: return List( r, at, 4 );
+			case 11: return [U32( r, at ), U32( r, at + 4 )];
+			case 5 or 6 or 10 or 20 or 21 or 23 or 25 or 26 or 27 or 28 or 29: return [U32( r, at )];
+			case 9: return [U32( r, at + 16 ) is var first and not 0 ? first : U32( r, at + 20 )];
+			case 1: return [U32( r, at + 6 )];
+			case 2: return [U32( r, at + 56 )];
+			default: return [];
+		}
+		static uint[] List( ReadOnlySpan<byte> r, int at, int step )
+		{
+			var count = at < r.Length ? r[at] : 0;
+			var result = new uint[Math.Min( count, Math.Max( 0, r.Length - at - 1 ) / step )];
+			for ( var i = 0; i < result.Length; i++ ) result[i] = U32( r, at + 1 + i * step );
+			return result;
+		}
 	}
 
 	static uint U32( ReadOnlySpan<byte> r, int at ) => at >= 0 && at + 4 <= r.Length ? BinaryPrimitives.ReadUInt32LittleEndian( r[at..] ) : 0;
@@ -169,6 +273,7 @@ internal sealed class SoundScript( IReadOnlyList<SoundTable> lists, RageGame gam
 	/// <param name="at">Where what's special about its kind begins.</param>
 	uint[] Children( ReadOnlySpan<byte> r, int at )
 	{
+		if ( game == RageGame.GtaV ) return FiveChildren( r, at );
 		switch ( r[0] )
 		{
 			case 13 or 7: return Pairs( r, at );
@@ -192,22 +297,24 @@ internal sealed class SoundScript( IReadOnlyList<SoundTable> lists, RageGame gam
 		}
 	}
 
-	void Follow( uint name, float decibels, float cents, float delay, float skip, Random random, List<SoundPiece> into, int depth )
+	void Follow( uint name, Changes so, Random random, List<SoundPiece> into, int depth )
 	{
 		var r = Record( name );
-		if ( r.Length < 16 || depth > Deepest || into.Count >= Most ) return;
+		if ( r.Length < (game == RageGame.GtaV ? 9 : 16) || depth > Deepest || into.Count >= Most ) return;
 		var change = Read( r, random );
-		(decibels, cents, delay, skip) = (decibels + change.Decibels, cents + change.Cents, delay + change.Delay, skip + change.Skip);
+		so = new( so.Decibels + change.Decibels, so.Cents + change.Cents, so.Delay + change.Delay, so.Skip + change.Skip, 0, Math.Max( so.Above, change.Above ),
+			so.Below <= 0 || change.Below <= 0 ? Math.Max( so.Below, change.Below ) : Math.Min( so.Below, change.Below ) );
 		if ( r[0] == 12 )
 		{
 			// Some are turned all the way down until the game wants them
-			if ( decibels > -60 ) into.Add( new( U32( r, r.Length - 8 ), U32( r, r.Length - 4 ), MathF.Pow( 10, Math.Min( decibels, 24 ) / 20 ), MathF.Pow( 2, Math.Clamp( cents, -2400, 2400 ) / 1200 ), delay, skip ) );
+			var (bank, wave) = Recording( r, change.End );
+			if ( so.Decibels > -60 ) into.Add( new( bank, wave, MathF.Pow( 10, Math.Min( so.Decibels, 24 ) / 20 ), MathF.Pow( 2, Math.Clamp( so.Cents, -2400, 2400 ) / 1200 ), so.Delay, so.Skip, so.Above, so.Below ) );
 			return;
 		}
 		var children = Children( r, change.End );
 		if ( children.Length == 0 ) return;
-		if ( r[0] is 14 or 7 ) { Follow( children[random.Next( children.Length )], decibels, cents, delay, skip, random, into, depth + 1 ); return; }
-		foreach ( var child in children ) Follow( child, decibels, cents, delay, skip, random, into, depth + 1 );
+		if ( r[0] is 14 or 7 ) { Follow( children[random.Next( children.Length )], so, random, into, depth + 1 ); return; }
+		foreach ( var child in children ) Follow( child, so, random, into, depth + 1 );
 	}
 }
 
@@ -230,6 +337,42 @@ internal static class SoundMixer
 			var share = i / (float)over;
 			result[i] = (short)Math.Clamp( result[i] * MathF.Sqrt( share ) + samples[samples.Length - over + i] * MathF.Sqrt( 1 - share ), -32768, 32767 );
 		}
+		return result;
+	}
+
+	/// <summary>Takes out what's too low or too high, twice as much for every octave as one resistor would.</summary>
+	/// <param name="above">Hertz to keep everything above of, or zero for all of it. The same for <paramref name="below"/>.</param>
+	public static void Filter( Span<float> samples, int rate, float above, float below )
+	{
+		if ( above > 25 ) Pass( samples, above / rate, high: true );
+		if ( below > 0 && below < rate * 0.45f ) Pass( samples, below / rate, high: false );
+
+		static void Pass( Span<float> x, float at, bool high )
+		{
+			var turn = MathF.Tau * Math.Min( at, 0.49f );
+			var (cos, alpha) = (MathF.Cos( turn ), MathF.Sin( turn ) * 0.7071f);
+			var all = 1 + alpha;
+			var (b0, b1) = high ? ((1 + cos) / 2 / all, -(1 + cos) / all) : ((1 - cos) / 2 / all, (1 - cos) / all);
+			var (a1, a2) = (-2 * cos / all, (1 - alpha) / all);
+			float x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+			for ( var i = 0; i < x.Length; i++ )
+			{
+				var y = b0 * x[i] + b1 * x1 + b0 * x2 - a1 * y1 - a2 * y2;
+				(x2, x1, y2, y1) = (x1, x[i], y1, y);
+				x[i] = y;
+			}
+		}
+	}
+
+	/// <summary>The same for something that goes round, so that its end still fits its start.</summary>
+	public static short[] FilterRound( short[] samples, int rate, float above, float below )
+	{
+		if ( above <= 25 && below <= 0 ) return samples;
+		var twice = new float[samples.Length * 2];
+		for ( var i = 0; i < twice.Length; i++ ) twice[i] = samples[i % samples.Length];
+		Filter( twice, rate, above, below );
+		var result = new short[samples.Length];
+		for ( var i = 0; i < result.Length; i++ ) result[i] = (short)Math.Clamp( twice[samples.Length + i], -32768, 32767 );
 		return result;
 	}
 
@@ -257,14 +400,22 @@ internal static class SoundMixer
 		if ( length == 0 ) return null;
 		var sum = new float[length];
 		foreach ( var (piece, samples, step, loud, from, count) in parts )
+		{
+			// One that's filtered needs a place of its own for that
+			var own = piece.Above > 25 || piece.Below > 0 ? new float[count] : null;
+			var into = own is null ? sum.AsSpan( from, count ) : own;
 			for ( var i = 0; i < count; i++ )
 			{
 				var at = piece.Skip + i * step;
 				var k = (int)at;
 				if ( k >= samples.Length ) break;
 				var next = k + 1 < samples.Length ? samples[k + 1] : samples[k];
-				sum[from + i] += (samples[k] + (next - samples[k]) * (at - k)) * loud;
+				into[i] += (samples[k] + (next - samples[k]) * (at - k)) * loud;
 			}
+			if ( own is null ) continue;
+			Filter( own, Rate, piece.Above, piece.Below );
+			for ( var i = 0; i < count; i++ ) sum[from + i] += own[i];
+		}
 		var peak = 0f;
 		foreach ( var x in sum ) peak = Math.Max( peak, MathF.Abs( x ) );
 		if ( peak < 1 ) return null;

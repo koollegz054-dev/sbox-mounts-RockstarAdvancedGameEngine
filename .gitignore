@@ -21,4 +21,17 @@ launchSettings.json
 *.wdr
 *.wft
 *.wvd
+*.ytd
+*.ydr
+*.ydd
+*.yft
+*.ymap
+*.ytyp
+*.ybn
+*.ynd
+*.ynv
+*.ycd
+*.awc
+*.gxt2
+magic.dat
 !tests/fixtures/*

@@ -4,8 +4,8 @@ using System.Linq;
 
 namespace RageMounts.Core.Graphics;
 
-/// <summary>Where the two games' otherwise shared drawable structures differ.</summary>
-internal enum RageGame { GtaIv, Rdr1 }
+/// <summary>Which game something is from. The first two share most of their formats, and the third has its own.</summary>
+internal enum RageGame { GtaIv, Rdr1, GtaV }
 
 internal sealed class RageBone
 {
@@ -26,6 +26,25 @@ internal sealed class RageSkeleton
 	/// each still says where in it that was.
 	/// </summary>
 	public RageSkeleton AtOrigin() => Bones.Length == 0 ? this : new() { Bones = [new() { Name = Bones[0].Name, Id = Bones[0].Id, Rotation = Bones[0].Rotation }, .. Bones.Skip( 1 )] };
+
+	/// <summary>
+	/// The same bones with those that hold something first, and what they hang from. A model only has room for the numbers
+	/// of 256, and GTA V's leads have a hundred more than that.
+	/// </summary>
+	/// <param name="holds">Whether something's on a bone, by its id.</param>
+	public RageSkeleton WornFirst( Func<ushort, bool> holds )
+	{
+		var worn = new bool[Bones.Length];
+		for ( var i = Bones.Length - 1; i >= 0; i-- )
+		{
+			worn[i] |= holds( Bones[i].Id );
+			if ( worn[i] && Bones[i].Parent >= 0 ) worn[Bones[i].Parent] = true;
+		}
+		var order = Enumerable.Range( 0, Bones.Length ).OrderBy( i => worn[i] ? 0 : 1 ).ThenBy( i => i ).ToArray();
+		var place = new int[order.Length];
+		for ( var i = 0; i < order.Length; i++ ) place[order[i]] = i;
+		return new() { Bones = [.. order.Select( i => Bones[i] ).Select( x => new RageBone { Name = x.Name, Id = x.Id, Parent = x.Parent < 0 ? -1 : place[x.Parent], Position = x.Position, Rotation = x.Rotation } )] };
+	}
 
 	/// <summary>Model-space bind transform of every bone. Parents always come first.</summary>
 	public (RVec3 Position, RQuat Rotation)[] BindPose()
@@ -94,20 +113,28 @@ internal struct RageVertex
 	public float U, V;
 	/// <summary>Where cliffs and roads take their texture from on RDR1's ground, and how much of it shows over the ground.</summary>
 	public float U2, V2;
+	/// <summary>For GTA V, how much light from all around gets to it instead.</summary>
 	public byte Over;
 	public byte R, G, B, A;
+	/// <summary>Two parts of the second colour GTA V's ground and leaves have: which of its textures the ground has here, and which colour leaves are.</summary>
+	public byte Green2, Blue2;
 	public byte Bone0, Bone1, Bone2, Bone3;
 	public byte Weight0, Weight1, Weight2, Weight3;
 }
 
+/// <summary>A corner of some cloth, between three points of its net.</summary>
+internal readonly record struct NetCorner( int Corner, byte First, byte Second, byte Third, byte ByFirst, byte BySecond, byte ByThird );
+
 internal sealed class RageMesh
 {
-	public RageVertex[] Vertices = [];
-	public int[] Indices = [];
+	public Io.Run<RageVertex> Vertices = Io.Run<RageVertex>.Empty;
+	public Io.Run<int> Indices = Io.Run<int>.Empty;
 	public int Material;
 	/// <summary>True when vertices carry weights. Otherwise the whole mesh follows <see cref="Bone"/>.</summary>
 	public bool Skinned;
 	public int Bone;
+	/// <summary>For GTA V's clothes, the corners that hang on a net and not on bones. See <see cref="Cloth7"/>.</summary>
+	public List<NetCorner> Loose = [];
 	/// <summary>Which of its level of detail's models this came from. <see cref="RageModel.Wardrobe"/> refers to them.</summary>
 	public int Part;
 }
@@ -116,6 +143,13 @@ internal sealed class RageMaterial
 {
 	public string Shader = "";
 	public string Diffuse, Normal, Specular;
+	/// <summary>
+	/// For GTA V, the picture that has the colours for its texture, which is grey, or for its corners, which only say which
+	/// one they have. See <see cref="Palettes7"/>.
+	/// </summary>
+	public string Palette, Tints;
+	/// <summary>Whether the corners have the colours now.</summary>
+	public bool Tinted;
 	public bool Transparent, AlphaTest;
 	/// <summary>Lamps and screens, which are lit up whatever the room is like.</summary>
 	public bool Glows;
@@ -127,6 +161,8 @@ internal sealed class RageMaterial
 	public bool TwoSided;
 	/// <summary>With <see cref="AlphaTest"/>, how solid its texture has to be somewhere for it not to be a hole.</summary>
 	public float CutAt = 0.5f;
+	/// <summary>Whether it's hair that shouldn't shine like one smooth thing.</summary>
+	public bool Hair;
 	/// <summary>With <see cref="AlphaTest"/>, how many times more solid than its texture it is where it softens out past the cut. Zero if it ends there.</summary>
 	public float Soft;
 	/// <summary>With <see cref="Transparent"/>, whether its corners say how much of it there is too.</summary>
@@ -139,6 +175,16 @@ internal sealed class RageMaterial
 	public bool Water;
 	/// <summary>For RDR1's ground, which is painted from several textures. Null for everything else.</summary>
 	public RageGround Ground;
+	/// <summary>The same for GTA V's.</summary>
+	public RageLayers Layers;
+	/// <summary>For GTA V, whether its corners say how much light from all around gets there, and whether that's in their fourth number.</summary>
+	public bool Shaded, ShadedByFourth;
+	/// <summary>Glows only once it's dark.</summary>
+	public bool AtNight;
+	/// <summary>How much brighter than its texture it glows, as the game has it, or zero if it doesn't say.</summary>
+	public float Glow;
+	/// <summary>For GTA V's furthest trees, which always face whoever's looking: how wide and tall they are at most.</summary>
+	public RVec3? Stands;
 }
 
 /// <summary>
@@ -153,6 +199,18 @@ internal sealed class RageGround
 	/// <summary>How the texture coordinates turn into those of the textures and of each picture: two scales, then two offsets.</summary>
 	public RVec4 Repeat = new( 1, 1, 0, 0 );
 	public RVec4[] MaskPlaces = [new( 1, 1, 0, 0 ), new( 1, 1, 0, 0 )];
+}
+
+/// <summary>
+/// What a piece of GTA V's ground is painted with: up to four textures, each with its own bumps. How much there is of each is
+/// said by its corners, by a picture, or by both.
+/// </summary>
+internal sealed class RageLayers
+{
+	public string[] Colours = new string[4], Bumps = new string[4];
+	public string Picture;
+	/// <summary>Whether only the picture says.</summary>
+	public bool ByPicture;
 }
 
 internal sealed class RageModel
@@ -172,9 +230,12 @@ internal sealed class RageModel
 	public Dictionary<string, (RVec3 Position, RQuat Rotation)> Marks = new( StringComparer.OrdinalIgnoreCase );
 	/// <summary>What an RDR1 character wears that's in a file of its own, and what it is, such as "hat".</summary>
 	public List<(string File, string Kind)> Extras = [];
+	/// <summary>The lights that are part of it. Only GTA IV's models have any.</summary>
+	public List<RageLight> Lights = [];
 }
 
-internal enum RageTextureFormat { Dxt1, Dxt3, Dxt5, Bgra8, L8 }
+/// <summary>The last five are only in GTA V. <c>Bc4</c> and <c>Bc5</c> have one and two channels, <c>Bc7</c> is the best of them.</summary>
+internal enum RageTextureFormat { Dxt1, Dxt3, Dxt5, Bgra8, L8, Rgba8, A8, Bc4, Bc5, Bc7 }
 
 internal sealed class RageTexture
 {
@@ -188,14 +249,59 @@ internal sealed class RageTexture
 	public uint Pointer;
 	/// <summary>Whether <see cref="Data"/> is already in the order s&amp;box wants, and has to go back to <see cref="Io.RagePool"/>.</summary>
 	public bool Borrowed;
+	/// <summary>Whether <see cref="Data"/> is in the game's order, but in a block that has to go back there too.</summary>
+	public bool Lent;
+	/// <summary>Its pixels, without whatever else is in the block they're in.</summary>
+	public ReadOnlySpan<byte> Pixels => Data is null ? default : Borrowed || Lent ? Data.AsSpan( 0, Size ) : Data;
 	/// <summary>What it became on the graphics card.</summary>
 	public object Uploaded;
 
 	/// <summary>Whether much of it is clear, looking only at formats with real transparency.</summary>
-	public bool MostlyClear() => (clear ??= Data is null ? null : LooksClear()) ?? false;
+	public bool MostlyClear() { lock ( this ) return (clear ??= Data is null ? null : LooksClear()) ?? false; }
 	bool? clear;
 
-	bool LooksClear() => LooksClear( Data );
+	bool LooksClear() => LooksClear( Pixels );
+
+	/// <summary>How many pixels across a texture that's read on this thread may be, or 0 for as many as it has. Bigger ones start with a smaller copy.</summary>
+	[ThreadStatic] static int most;
+	public static int Most => most;
+	/// <summary>Has every texture that's read until this is disposed of be no bigger than it has to be.</summary>
+	public readonly struct Limit : IDisposable
+	{
+		readonly int before;
+		public Limit( int across ) { before = most; most = before > 0 && before < across ? before : across; }
+		public void Dispose() => most = before;
+	}
+
+	/// <summary>Leaves out the copies that are bigger than <see cref="Most"/>. Only before its pixels are taken.</summary>
+	public RageTexture Limited()
+	{
+		while ( most > 0 && Mips > 1 && Math.Max( Width, Height ) > most )
+		{
+			var size = MipBytes( Format, Width, Height );
+			(Pointer, Size, Mips, Width, Height) = (Pointer + (uint)size, Size - size, Mips - 1, Math.Max( 1, Width / 2 ), Math.Max( 1, Height / 2 ));
+		}
+		return this;
+	}
+
+	/// <summary>The same as <see cref="Limited"/>, without changing this one.</summary>
+	public RageTexture Sized() => most <= 0 || Math.Max( Width, Height ) <= most ? this
+		: new RageTexture { Name = Name, Width = Width, Height = Height, Mips = Mips, Format = Format, Pointer = Pointer, Size = Size }.Limited();
+
+	/// <summary>Takes a copy of its pixels, in a borrowed block that whoever is done with it gives back with <see cref="Drop"/>.</summary>
+	public RageTexture Lend( ReadOnlySpan<byte> pixels )
+	{
+		(Data, Size, Lent) = (Io.RagePool.Rent( pixels.Length ), pixels.Length, true);
+		pixels.CopyTo( Data );
+		return this;
+	}
+
+	/// <summary>Lets go of its pixels. Nothing may be looking at them any more.</summary>
+	public void Drop()
+	{
+		if ( Borrowed || Lent ) Io.RagePool.Return( Data );
+		(Data, Lent) = (null, false);
+	}
 
 	/// <summary>A copy of this that's ready for the graphics card, in a borrowed block.</summary>
 	/// <param name="pixels">Its pixels as the game keeps them.</param>
@@ -224,19 +330,21 @@ internal sealed class RageTexture
 		int skip = 0, from = 0;
 		if ( Data is not null && !Borrowed )
 			while ( skip < Mips - 1 && Math.Max( Width, Height ) >> skip > most ) { from += MipBytes( Format, Math.Max( 1, Width >> skip ), Math.Max( 1, Height >> skip ) ); skip++; }
-		return skip == 0 ? this : new RageTexture { Name = Name, Width = Math.Max( 1, Width >> skip ), Height = Math.Max( 1, Height >> skip ), Mips = Mips - skip, Format = Format, Data = Data[from..], clear = MostlyClear() };
+		return skip == 0 ? this : new RageTexture { Name = Name, Width = Math.Max( 1, Width >> skip ), Height = Math.Max( 1, Height >> skip ), Mips = Mips - skip, Format = Format, Data = Pixels[from..].ToArray(), clear = MostlyClear() };
 	}
 
 	/// <summary>
 	/// The pixels with the smallest copy first, which is how s&amp;box wants them. The games keep the full size one first, and
 	/// passed on like that everything is drawn from the wrong part of its texture.
 	/// </summary>
-	public byte[] SmallestFirst()
+	/// <param name="extra">A block to give back once they're no longer needed, or null.</param>
+	public byte[] SmallestFirst( out byte[] extra )
 	{
+		extra = null;
 		if ( Mips <= 1 || Data is null || Borrowed ) return Data;
-		var result = new byte[Data.Length];
-		SmallestFirst( Data, result );
-		return result;
+		extra = Io.RagePool.Rent( Pixels.Length );
+		SmallestFirst( Pixels, extra );
+		return extra;
 	}
 
 	void SmallestFirst( ReadOnlySpan<byte> data, Span<byte> result )
@@ -253,9 +361,9 @@ internal sealed class RageTexture
 
 	public static int MipBytes( RageTextureFormat format, int width, int height ) => format switch
 	{
-		RageTextureFormat.Dxt1 => Math.Max( 1, (width + 3) / 4 ) * Math.Max( 1, (height + 3) / 4 ) * 8,
-		RageTextureFormat.Dxt3 or RageTextureFormat.Dxt5 => Math.Max( 1, (width + 3) / 4 ) * Math.Max( 1, (height + 3) / 4 ) * 16,
-		RageTextureFormat.Bgra8 => width * height * 4,
+		RageTextureFormat.Dxt1 or RageTextureFormat.Bc4 => Math.Max( 1, (width + 3) / 4 ) * Math.Max( 1, (height + 3) / 4 ) * 8,
+		RageTextureFormat.Dxt3 or RageTextureFormat.Dxt5 or RageTextureFormat.Bc5 or RageTextureFormat.Bc7 => Math.Max( 1, (width + 3) / 4 ) * Math.Max( 1, (height + 3) / 4 ) * 16,
+		RageTextureFormat.Bgra8 or RageTextureFormat.Rgba8 => width * height * 4,
 		_ => width * height
 	};
 }

@@ -44,7 +44,7 @@ internal sealed class RageSolid
 /// Reads the shapes both games keep for collision. They're the same but for sixteen bytes more at the start of RDR1's,
 /// and how its triangles are packed.
 /// </summary>
-internal sealed class RageBounds
+internal sealed partial class RageBounds
 {
 	const int Sphere = 0, Capsule = 1, Box = 3, Geometry = 4, Curved = 5, Tree = 10, Group = 12;
 	const int MaxDepth = 4, MaxParts = 4096, MaxCorners = 65536, MaxTriangles = 200_000;

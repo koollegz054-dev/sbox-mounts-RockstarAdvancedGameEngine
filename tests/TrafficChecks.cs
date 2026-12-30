@@ -50,7 +50,7 @@ static class TrafficChecks
 	}
 
 	/// <summary>A road file with nodes at places, and links of which each is from a node to an area's node, with lanes and lights.</summary>
-	static byte[] Area( (float X, float Y, (int Area, int Node, int Out, int Back, int Light)[] Links)[] nodes )
+	internal static byte[] Area( (float X, float Y, (int Area, int Node, int Out, int Back, int Light)[] Links)[] nodes )
 	{
 		var links = nodes.SelectMany( x => x.Links ).ToArray();
 		var data = new byte[16 + nodes.Length * 32 + links.Length * 8];

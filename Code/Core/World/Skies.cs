@@ -27,14 +27,37 @@ internal sealed record Mood
 	/// <summary>What it does to the picture after that.</summary>
 	public RVec3 Tint = new( 1, 1, 1 );
 	public float Saturation = 1, Contrast, Gamma = 1;
+	/// <summary>The six numbers of a camera's curve, for the game that has one, or null.</summary>
+	public float[] Film;
+
+	/// <summary>
+	/// For GTA V, whose sky and fog aren't the same colour all around: what the sky is like in a direction, what's far away
+	/// fades into there, and what's close by does. Null for the others, which go by the colours above.
+	/// </summary>
+	public Func<RVec3, RVec3> Dome, FarFog;
+	public RVec3 NearFog;
+	/// <summary>How much of what's behind it a metre of fog and of haze takes away, and how much less fog there is a metre up from where it starts.</summary>
+	public float FogThick, HazeThick, FogFalls, FogFrom;
+	/// <summary>How bright a lamp is that the game says is as bright as one.</summary>
+	public float Lamps = 1;
+
+	/// <summary>How much of what's behind it a metre of air takes away, for someone at a height, who mostly looks at what's lower.</summary>
+	public float ThickFrom( float height )
+	{
+		var above = MathF.Max( 0, height - FogFrom ) * FogFalls;
+		return HazeThick + FogThick * (above < 0.001f ? 1 : (1 - MathF.Exp( -above )) / above);
+	}
 
 	/// <summary>On the way from one weather to another.</summary>
 	public static Mood Between( Mood a, Mood b, float share )
 	{
 		RVec3 C( RVec3 x, RVec3 y ) => x + (y - x) * share;
 		float F( float x, float y ) => x + (y - x) * share;
+		Func<RVec3, RVec3> W( Func<RVec3, RVec3> x, Func<RVec3, RVec3> y ) => x is null || y is null ? y : way => C( x( way ), y( way ) );
 		return new()
 		{
+			Dome = W( a.Dome, b.Dome ), FarFog = W( a.FarFog, b.FarFog ), NearFog = C( a.NearFog, b.NearFog ), FogThick = F( a.FogThick, b.FogThick ), HazeThick = F( a.HazeThick, b.HazeThick ), FogFalls = F( a.FogFalls, b.FogFalls ), FogFrom = F( a.FogFrom, b.FogFrom ),
+			Film = b.Film, Lamps = F( a.Lamps, b.Lamps ),
 			Zenith = C( a.Zenith, b.Zenith ), Horizon = C( a.Horizon, b.Horizon ), Haze = C( a.Haze, b.Haze ), Sun = C( a.Sun, b.Sun ), Glow = C( a.Glow, b.Glow ), Sunset = C( a.Sunset, b.Sunset ),
 			CloudLit = C( a.CloudLit, b.CloudLit ), CloudDark = C( a.CloudDark, b.CloudDark ), Rise = F( a.Rise, b.Rise ), SunSize = F( a.SunSize, b.SunSize ), Cover = F( a.Cover, b.Cover ), Soft = F( a.Soft, b.Soft ),
 			CloudSize = F( a.CloudSize, b.CloudSize ), Wind = a.Wind, Moon = F( a.Moon, b.Moon ), Stars = F( a.Stars, b.Stars ), SunWay = b.SunWay, MoonWay = b.MoonWay, Light = C( a.Light, b.Light ), LightWay = b.LightWay,
@@ -376,6 +399,170 @@ internal sealed class FrontierSkies : Skies
 		mood.Below = bounce * 0.55f + new RVec3( 0.3f, 0.34f, 0.4f ) * (0.1f * (1 - day)) + fill * 0.18f;
 		mood.HazeStart = 40 + haze.Z * 400;
 		mood.HazeBend = dull > 0.5f ? 0.8f : 1.5f;
+		return mood;
+	}
+}
+
+/// <summary>
+/// GTA V's, from the file each of its weathers has: almost four hundred numbers at thirteen times of the day. They're as bright
+/// as things really are next to each other, so noon is a thousand times brighter than midnight, and the game's camera gets
+/// used to that. Here that's worked out beforehand, and everything is made that much darker or brighter together.
+/// </summary>
+internal sealed class StateSkies : Skies
+{
+	static readonly float[] Hours = [0, 5, 6, 7, 10, 12, 16, 17, 18, 19, 20, 21, 22, 24];
+	/// <summary>The ones worth picking. The others are for snow, which this map doesn't get, and for making the game.</summary>
+	public static readonly string[] Files = ["extrasunny", "clear", "clouds", "smog", "overcast", "clearing", "foggy", "rain", "thunder", "halloween"];
+	const float Rises = 5.2f, Sets = 20.8f, Tilt = 32;
+	/// <summary>How dark it still looks once the camera is used to it: nought for not at all, one for as dark as it is.</summary>
+	const float Dimming = 0.2f;
+	/// <summary>What the brightest of a sunny day comes to, and what makes that of the game's own numbers.</summary>
+	const float Noon = 2.9f;
+	/// <summary>How much of what's behind it a metre of fog or haze takes away, for each of the game's numbers for how thick they are.</summary>
+	const float FogPerMetre = 1.8e-5f, HazePerMetre = 1.5e-5f;
+	/// <summary>Metres that count as as far away as anything gets, and as close by.</summary>
+	const float FarOff = 9000;
+	/// <summary>How much of the sky behind it is in what the furthest things fade into.</summary>
+	const float Tinged = 0.45f;
+
+	readonly Dictionary<string, Dictionary<string, float[]>> weathers = new( StringComparer.OrdinalIgnoreCase );
+	readonly List<string> order = [];
+
+	public override IReadOnlyList<string> Weathers => order;
+	public override (float, string) Usual => (10.4f, order[0]);
+
+	/// <summary>All that's used of each file.</summary>
+	static readonly HashSet<string> used =
+	[
+		.. Three( "light_dir_col", "light_directional_amb_col", "light_natural_amb_down_col", "light_natural_amb_up_col", "sky_zenith_col", "sky_zenith_transition_col", "sky_azimuth_east_col", "sky_azimuth_transition_col", "sky_azimuth_west_col",
+			"sky_sun_col", "sky_sun_disc_col", "sky_moon_col", "fog_near_col", "fog_col", "fog_moon_col", "fog_east_col", "fog_haze_col", "postfx_correct_col" ),
+		"light_dir_mult", "light_directional_amb_intensity", "light_natural_amb_down_intensity", "light_natural_amb_up_intensity", "sky_zenith_transition_position", "sky_zenith_transition_east_blend", "sky_zenith_transition_west_blend",
+		"sky_zenith_blend_start", "sky_zenith_col_inten", "sky_zenith_transition_col_inten", "sky_azimuth_transition_position", "sky_azimuth_east_col_inten", "sky_azimuth_transition_col_inten", "sky_azimuth_west_col_inten", "sky_hdr", "sky_sun_hdr",
+		"sky_sun_scatter_inten", "sky_moon_iten", "sky_stars_iten", "fog_sun_lighting_calc_pow", "fog_moon_lighting_calc_pow", "fog_density", "fog_falloff", "fog_base_height", "fog_hdr", "fog_haze_density", "fog_haze_hdr", "fog_haze_start",
+		"postfx_desaturation", "postfx_tonemap_filmic_a", "postfx_tonemap_filmic_b", "postfx_tonemap_filmic_c", "postfx_tonemap_filmic_d", "postfx_tonemap_filmic_e", "postfx_tonemap_filmic_f", "postfx_tonemap_filmic_w"
+	];
+	static IEnumerable<string> Three( params string[] names ) => names.SelectMany( x => new[] { x + "_r", x + "_g", x + "_b" } );
+
+	/// <param name="read">Gives the text of one of those, or null.</param>
+	public static StateSkies Read( Func<string, string> read )
+	{
+		var made = new StateSkies();
+		foreach ( var name in Files )
+		{
+			if ( read( name ) is not { } text || ReadCycle( text ) is not { Count: > 40 } cycle ) continue;
+			made.weathers[name] = cycle;
+			made.order.Add( name );
+		}
+		return made.order.Count == 0 ? null : made;
+	}
+
+	/// <summary>Everything in one of them that's used: a tag for each number, with what it is at each time of the day.</summary>
+	static Dictionary<string, float[]> ReadCycle( string text )
+	{
+		var result = new Dictionary<string, float[]>();
+		// It's all in there again for the middle of the city, where hardly any of it is different
+		var end = text.IndexOf( "</region>", StringComparison.Ordinal );
+		if ( end > 0 ) text = text[..end];
+		for ( var at = 0; (at = text.IndexOf( '<', at )) >= 0; )
+		{
+			var close = text.IndexOf( '>', at );
+			if ( close < 0 ) break;
+			var tag = text[(at + 1)..close];
+			at = close + 1;
+			if ( !used.Contains( tag ) || text.IndexOf( '<', at ) is not (> 0 and var stop) ) continue;
+			var values = text[at..stop].Split( (char[])null, StringSplitOptions.RemoveEmptyEntries ).Select( x => float.TryParse( x, NumberStyles.Float, CultureInfo.InvariantCulture, out var v ) && float.IsFinite( v ) ? v : 0 ).ToArray();
+			if ( values.Length >= Hours.Length - 1 ) result.TryAdd( tag, values );
+		}
+		return result;
+	}
+
+	public override Mood At( string weather, float hour )
+	{
+		var called = weather is not null && weathers.ContainsKey( weather ) ? weather.ToLowerInvariant() : order[0];
+		var cycle = weathers[called];
+		hour = (hour % 24 + 24) % 24;
+		var next = 1;
+		while ( Hours[next] < hour ) next++;
+		var share = (hour - Hours[next - 1]) / (Hours[next] - Hours[next - 1]);
+		float Get( string name, float without = 0 ) => cycle.TryGetValue( name, out var v ) ? Mix( v[next - 1], v[next % (Hours.Length - 1)], share ) : without;
+		RVec3 Colour( string name ) => new( Get( name + "_r" ), Get( name + "_g" ), Get( name + "_b" ) );
+
+		// Only a third of what falls on something from one direction comes back towards any other
+		var direct = Colour( "light_dir_col" ) * (Get( "light_dir_mult" ) / MathF.PI);
+		var above = Colour( "light_natural_amb_down_col" ) * Get( "light_natural_amb_down_intensity" );
+		var bounce = Colour( "light_directional_amb_col" ) * (Get( "light_directional_amb_intensity" ) * 0.35f);
+		var below = Colour( "light_natural_amb_up_col" ) * Get( "light_natural_amb_up_intensity" ) + bounce;
+		var way = SunAt( hour, Rises, Sets, Tilt );
+		var moonWay = SunAt( (hour + 12.6f) % 24, Rises, Sets, Tilt - 12 );
+		var night = way.Z < 0;
+
+		float hdr = Get( "sky_hdr" ), turnsAt = Math.Clamp( Get( "sky_azimuth_transition_position" ), 0.02f, 0.98f ), risesAt = Math.Clamp( Get( "sky_zenith_transition_position" ), 0.02f, 0.98f ), startsAt = Math.Clamp( Get( "sky_zenith_blend_start" ), 0, 0.9f );
+		float eastern = Get( "sky_zenith_transition_east_blend" ), western = Get( "sky_zenith_transition_west_blend" );
+		var day = Ease( -0.1f, 0.18f, way.Z );
+		RVec3 Sky( string name ) => Colour( name ) * (Get( name + "_inten", 1 ) * hdr);
+		RVec3 zenith = Sky( "sky_zenith_col" ), upper = Sky( "sky_zenith_transition_col" ), east = Sky( "sky_azimuth_east_col" ), middle = Sky( "sky_azimuth_transition_col" ), west = Sky( "sky_azimuth_west_col" );
+
+		// What a camera would see on average, and how much of that is left once it's used to it
+		var seen = Bright( direct ) * MathF.Max( 0.3f, MathF.Abs( night ? moonWay.Z : way.Z ) ) + Bright( above ) * 0.7f + Bright( below ) * 0.3f + (Bright( east ) + Bright( west ) + Bright( upper )) * 0.11f;
+		const float bright = 21;
+		var unit = Noon / bright * MathF.Pow( Math.Clamp( seen / bright, 0.0005f, 1.2f ), Dimming - 1 );
+
+		// Its lamps are what matters at night, and the sky mustn't be brighter than what they light
+		var glare = unit * Mix( 0.4f, 1, day );
+		(zenith, upper, east, middle, west) = (zenith * glare, upper * glare, east * glare, middle * glare, west * glare);
+		// The game's own is close to black there at noon, which only looks right through its own camera
+		zenith += upper * 0.12f;
+
+		// The same way, but just over the horizon
+		static RVec3 Level( RVec3 ray ) => new RVec3( ray.X, ray.Y, 0.04f ) * (1 / MathF.Sqrt( MathF.Max( 0.01f, ray.X * ray.X + ray.Y * ray.Y + 0.0016f ) ));
+
+		RVec3 Dome( RVec3 ray )
+		{
+			// The west is the other way from where the sun comes up
+			var across = Math.Clamp( ray.Y * 0.5f + 0.5f, 0, 1 );
+			var around = across < turnsAt ? Mix( east, middle, across / turnsAt ) : Mix( middle, west, (across - turnsAt) / (1 - turnsAt) );
+			var up = Math.Clamp( ray.Z, 0, 1 );
+			var half = Mix( around, upper, Math.Clamp( Mix( eastern, western, across ), 0, 1 ) );
+			return up < risesAt ? Mix( around, half, up / risesAt ) : Mix( half, zenith, Math.Clamp( ((up - risesAt) / (1 - risesAt) - startsAt) / (1 - startsAt), 0, 1 ) );
+		}
+
+		float fogHdr = Get( "fog_hdr" ) * unit, hazeHdr = Get( "fog_haze_hdr" ) * unit;
+		RVec3 near = Colour( "fog_near_col" ) * fogHdr, lit = Colour( "fog_col" ) * fogHdr, moonlit = Colour( "fog_moon_col" ) * fogHdr, away = Colour( "fog_east_col" ) * fogHdr, haze = Colour( "fog_haze_col" ) * hazeHdr;
+		float sunPower = MathF.Max( 1, Get( "fog_sun_lighting_calc_pow", 8 ) ), moonPower = MathF.Max( 1, Get( "fog_moon_lighting_calc_pow", 18 ) );
+		float fogThick = MathF.Max( 0, Get( "fog_density" ) ) * FogPerMetre, hazeThick = Math.Clamp( Get( "fog_haze_density" ), 0, 60 ) * HazePerMetre;
+		RVec3 Fog( RVec3 ray )
+		{
+			var colour = Mix( away, lit, MathF.Pow( MathF.Max( 0, ray.X * way.X + ray.Y * way.Y + ray.Z * way.Z ), sunPower ) );
+			return Mix( colour, moonlit, MathF.Pow( MathF.Max( 0, ray.X * moonWay.X + ray.Y * moonWay.Y + ray.Z * moonWay.Z ), moonPower ) );
+		}
+		// Haze is behind the fog, so there's less to see of it the more fog there is
+		float fogged = 1 - MathF.Exp( -FarOff * fogThick ), hazed = (1 - MathF.Exp( -FarOff * hazeThick )) * (1 - fogged), all = MathF.Max( 0.0001f, fogged + hazed );
+		var close = (near * fogThick + haze * hazeThick) * (1 / MathF.Max( 1e-9f, fogThick + hazeThick ));
+		var cover = called switch { "extrasunny" => 0.22f, "clear" => 0.32f, "smog" => 0.34f, "clouds" => 0.62f, "clearing" => 0.72f, "foggy" => 0.95f, "halloween" => 0.7f, _ => 0.97f };
+		var dull = Ease( 0.6f, 0.97f, cover );
+		var sunlight = direct * unit;
+		var sky = above * unit;
+		var disc = Colour( "sky_sun_disc_col" );
+		var mood = new Mood
+		{
+			// The last of it is lost in the sky right above the horizon, so there's no line where one ends and the other starts
+			Dome = Dome, FarFog = x => Mix( (Fog( x ) * fogged + haze * hazed) * (1 / all), Dome( Level( x ) ), Tinged ), NearFog = close,
+			FogThick = fogThick, HazeThick = hazeThick, FogFalls = MathF.Max( 0.0002f, Get( "fog_falloff" ) * 0.001f ), FogFrom = Get( "fog_base_height" ),
+			Zenith = zenith, Horizon = Mix( east, west, 0.5f ), Haze = Mix( Mix( away, lit, 0.3f ), Mix( east, west, 0.5f ), Tinged ),
+			Sun = disc * (MathF.Min( 26, Get( "sky_sun_hdr" ) * unit ) * day * MathF.Max( 0, 1 - dull )), SunSize = 0.013f,
+			Glow = Colour( "sky_sun_col" ) * (MathF.Min( 1.4f, hdr * unit * 0.22f ) * day * MathF.Max( 0.1f, 1 - dull )),
+			CloudLit = sunlight * (0.34f * (1 - dull * 0.6f)) + sky * 0.75f + Mix( east, west, 0.5f ) * 0.12f,
+			CloudDark = sky * 0.55f + Mix( east, west, 0.5f ) * 0.1f,
+			Cover = cover, Soft = Mix( 0.4f, 0.9f, dull ), CloudSize = 1.3f, Wind = called == "thunder" ? 2.2f : 1,
+			Stars = Get( "sky_stars_iten", 0.8f ) * (1 - day) * (1 - dull) * 0.8f,
+			Above = sky, Below = below * unit, Lamps = MathF.Min( unit, 5 ),
+			Exposure = 0.74f, Tint = new( 0.5f, 0.5f, 0.5f ), White = MathF.Max( 0.5f, Get( "postfx_tonemap_filmic_w", 4 ) ),
+			Film = [Get( "postfx_tonemap_filmic_a", 0.22f ), Get( "postfx_tonemap_filmic_b", 0.3f ), Get( "postfx_tonemap_filmic_c", 0.1f ), Get( "postfx_tonemap_filmic_d", 0.2f ), Get( "postfx_tonemap_filmic_e", 0.01f ), Get( "postfx_tonemap_filmic_f", 0.3f )],
+			Saturation = Math.Clamp( Get( "postfx_desaturation", 1 ), 0, 1.5f ), Contrast = 0.35f,
+			SunWay = way, MoonWay = moonWay, Light = sunlight, Moon = night ? Math.Clamp( Get( "sky_moon_iten", 2 ) * 0.5f, 0, 1.2f ) * (1 - dull) * Ease( 0, 0.12f, -way.Z ) : 0
+		};
+		mood.LightWay = night ? new RVec3( moonWay.X, moonWay.Y, MathF.Max( 0.35f, MathF.Abs( moonWay.Z ) ) ) : new RVec3( way.X, way.Y, MathF.Max( 0.16f, way.Z ) );
+		mood.LightWay *= 1 / MathF.Sqrt( mood.LightWay.LengthSquared );
 		return mood;
 	}
 }

@@ -112,12 +112,13 @@ internal sealed class Gunplay
 	{
 		(Spec, Set, Loaded, Spare) = (spec, set, loaded, spare);
 		(cooled, lingers, strike, eager, loads) = (0, 0, 0, 0, 0);
-		parts.Clear();
+		// Whatever they were doing goes over into this
+		if ( up <= 0.01f ) parts.Clear();
 		shown = false;
 		State = Doing.Ready;
 		if ( spec is null ) return;
 		shown = fast || set?.Draw is null;
-		if ( !shown ) Begin( Doing.Drawing, Now.Draw, 0.1f, Math.Max( 1, set.Draw.Duration / 0.65f ) );
+		if ( !shown ) Begin( Doing.Drawing, Now.Draw, 0.16f, Math.Max( 1, set.Draw.Duration / 0.65f ) );
 	}
 
 	/// <summary>Has them put it away. True once it is.</summary>
@@ -134,7 +135,7 @@ internal sealed class Gunplay
 	/// <summary>Lets go of everything at once, such as when they're thrown off their feet.</summary>
 	public void Drop() { parts.Clear(); (State, up, Steady) = (Spec is null ? Doing.Away : Doing.Ready, 0, 0); shown = Spec is not null; }
 
-	bool CanLoad => Spec is { Gun: true } && Loaded < Spec.Clip && Spare > 0 && Now?.Load is not null | Now?.Before is not null | Now?.After is not null;
+	bool CanLoad => Spec is { Gun: true, Endless: false } && Loaded < Spec.Clip && Spare > 0 && Now?.Load is not null | Now?.Before is not null | Now?.After is not null;
 
 	/// <summary>Moves on by a little.</summary>
 	/// <param name="delta">Seconds. While they're seeing everything slowed down, theirs go by faster than anyone else's.</param>
@@ -237,7 +238,7 @@ internal sealed class Gunplay
 		{
 			if ( State is Doing.Drawing or Doing.Striking or Doing.Holstering )
 			{
-				if ( State is Doing.Holstering ) { if ( done ) { State = Doing.Away; parts.Clear(); } return; }
+				if ( State is Doing.Holstering ) { if ( done ) State = Doing.Away; return; }
 				// The next blow can start as soon as this one has landed
 				if ( !done && !(State is Doing.Striking && moment && order.Pressed && Current.Time > Current.What.Moment + 0.12f) ) return;
 				State = Doing.Ready;
@@ -259,7 +260,7 @@ internal sealed class Gunplay
 				break;
 
 			case Doing.Holstering:
-				if ( done ) { State = Doing.Away; parts.Clear(); }
+				if ( done ) State = Doing.Away;
 				break;
 
 			case Doing.Away:
@@ -285,6 +286,7 @@ internal sealed class Gunplay
 				if ( hip != (!order.Aim && Now.HipHold is not null) && State is Doing.Aiming ) { hip = !hip; Aim( 0.15f ); }
 				if ( (wants || eager > 0) && cooled <= 0 )
 				{
+					if ( Loaded == 0 && Spec.Endless ) Fill( Spec.Clip, happenings );
 					if ( Loaded > 0 ) { Shoot( happenings ); break; }
 					if ( CanLoad ) { Load( happenings ); break; }
 					if ( order.Pressed ) { happenings.Add( new( Happens.Click ) ); cooled = 0.25f; }
@@ -360,7 +362,7 @@ internal sealed class Gunplay
 				break;
 
 			case Doing.Holstering:
-				if ( done ) { State = Doing.Away; parts.Clear(); }
+				if ( done ) State = Doing.Away;
 				break;
 
 			case Doing.Away:
