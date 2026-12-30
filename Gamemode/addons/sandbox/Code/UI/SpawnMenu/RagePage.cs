@@ -11,7 +11,7 @@ namespace Sandbox;
 [Icon( "movie" ), Title( "RAGE" ), Group( "#spawnmenu.utility.group.utilities" ), Order( 50 )]
 public sealed class RagePage : UtilityPage
 {
-	static readonly string[] Idents = ["gtaiv", "rdr1", "gtav"];
+	static readonly string[] Idents = ["gtaiv", "rdr1", "gtav", "rdr2"];
 
 	/// <summary>The game somebody is being played from, or null.</summary>
 	internal static string Playing => ConsoleSystem.GetValue( "rage.controller" ) is { } ident && Idents.Contains( ident ) ? ident : null;
@@ -112,7 +112,7 @@ public sealed class RagePage : UtilityPage
 		_list = _play.Add.Panel();
 		_list.Style.FlexDirection = FlexDirection.Column;
 		_list.Style.MarginTop = 7;
-		AddChild( new Label { Text = "RAGE mounts, version 36", Classes = "note" } );
+		AddChild( new Label { Text = "RAGE mounts, version 39", Classes = "note" } );
 	}
 
 	/// <summary>A button that has the law think better or worse of the player.</summary>
@@ -168,12 +168,13 @@ public sealed class RagePage : UtilityPage
 				{
 					"rdr1" => " Hold Tab for the weapon wheel. Caps Lock or the middle mouse button while aiming is Dead Eye. Guns work on horses and wagons too.",
 					"gtav" => " Hold Tab for the weapon wheel. Caps Lock or the middle mouse button is what only one of them can do: Michael slows time down on foot, Franklin while he drives, and Trevor can't be hurt for a while.",
+					"rdr2" => " Hold Tab for the weapon wheel, and turn the mouse wheel there for others of the same kind. Caps Lock or the middle mouse button while aiming is Dead Eye. The three cores in the corner are health, breath for sprinting, and Dead Eye.",
 					_ => " With a sniper rifle, aiming looks through the scope and the wheel zooms."
 				};
 
 		var open = RagePlacePicker.Places.Length > 0;
 		_world.Style.Display = open ? DisplayMode.Flex : DisplayMode.None;
-		_worldNote.Text = open ? ConsoleSystem.GetValue( "rage.world.status" ) : "To walk around Liberty City, New Austin or Los Santos, start a new game and pick it from the maps, under GTA IV, RDR1 or GTA V.";
+		_worldNote.Text = open ? ConsoleSystem.GetValue( "rage.world.status" ) : "To walk around Liberty City, New Austin, Los Santos or North Yankton, start a new game and pick it from the maps, under GTA IV, RDR1 or GTA V. Red Dead Redemption 2 has no map here yet.";
 
 		_sky.Style.Display = RageSky.Now is null ? DisplayMode.None : DisplayMode.Flex;
 
@@ -254,7 +255,8 @@ public sealed class RagePage : UtilityPage
 		Off,
 		[Title( "GTA IV" )] GtaIv,
 		[Title( "Red Dead" )] Rdr1,
-		[Title( "GTA V" )] GtaV
+		[Title( "GTA V" )] GtaV,
+		[Title( "Red Dead 2" )] Rdr2
 	}
 
 	sealed class PlayingAs
@@ -262,8 +264,8 @@ public sealed class RagePage : UtilityPage
 		[Property, Title( "Play as" ), Description( "Puts you in charge of a character from the game, with its own body, movement and camera. Off brings you back." )]
 		public ControllerStyle Controller
 		{
-			get => ConsoleSystem.GetValue( "rage.controller" ) switch { "gtaiv" => ControllerStyle.GtaIv, "rdr1" => ControllerStyle.Rdr1, "gtav" => ControllerStyle.GtaV, _ => ControllerStyle.Off };
-			set => ConsoleSystem.SetValue( "rage.controller", value switch { ControllerStyle.GtaIv => "gtaiv", ControllerStyle.Rdr1 => "rdr1", ControllerStyle.GtaV => "gtav", _ => "off" } );
+			get => ConsoleSystem.GetValue( "rage.controller" ) switch { "gtaiv" => ControllerStyle.GtaIv, "rdr1" => ControllerStyle.Rdr1, "gtav" => ControllerStyle.GtaV, "rdr2" => ControllerStyle.Rdr2, _ => ControllerStyle.Off };
+			set => ConsoleSystem.SetValue( "rage.controller", value switch { ControllerStyle.GtaIv => "gtaiv", ControllerStyle.Rdr1 => "rdr1", ControllerStyle.GtaV => "gtav", ControllerStyle.Rdr2 => "rdr2", _ => "off" } );
 		}
 	}
 
@@ -400,6 +402,19 @@ public sealed class RageCharacterPicker : DropDown
 			("ig_taocheng", "Tao Cheng"), ("ig_patricia", "Patricia Madrazo"), ("ig_mrsphillips", "Mrs. Philips"), ("ig_oneil", "O'Neil brother"), ("ig_beverly", "Beverly Felton"), ("ig_dom", "Dom Beasley"),
 			("ig_barry", "Barry"), ("ig_josh", "Josh Bernstein"), ("ig_abigail", "Abigail Mathers"), ("ig_orleans", "Bigfoot"), ("u_m_y_imporage", "Impotent Rage"), ("u_m_y_pogo_01", "Pogo the Monkey"),
 			("s_m_m_movalien_01", "Alien")
+		],
+		["rdr2"] =
+		[
+			("player_zero", "Arthur Morgan"), ("player_three", "John Marston"), ("cs_dutch", "Dutch van der Linde"), ("cs_hoseamatthews", "Hosea Matthews"), ("cs_micahbell", "Micah Bell"),
+			("cs_mrsadler", "Sadie Adler"), ("cs_charlessmith", "Charles Smith"), ("cs_javierescuella", "Javier Escuella"), ("cs_billwilliamson", "Bill Williamson"), ("cs_lenny", "Lenny Summers"),
+			("cs_sean", "Sean MacGuire"), ("cs_kieran", "Kieran Duffy"), ("cs_abigailroberts", "Abigail Roberts"), ("cs_jackmarston", "Jack Marston"), ("cs_jackmarston_teen", "Jack Marston, older"),
+			("cs_johnmarston", "John Marston, in cutscenes"), ("cs_uncle", "Uncle"), ("cs_susangrimshaw", "Susan Grimshaw"), ("cs_karen", "Karen Jones"), ("cs_marybeth", "Mary-Beth Gaskill"),
+			("cs_tilly", "Tilly Jackson"), ("cs_mollyoshea", "Molly O'Shea"), ("cs_mrpearson", "Simon Pearson"), ("cs_leostrauss", "Leopold Strauss"), ("cs_revswanson", "Reverend Swanson"),
+			("cs_josiahtrelawny", "Josiah Trelawny"), ("cs_marylinton", "Mary Linton"), ("cs_miltonandrews", "Agent Milton"), ("cs_edgarross", "Edgar Ross"), ("cs_colmodriscoll", "Colm O'Driscoll"),
+			("cs_leviticuscornwall", "Leviticus Cornwall"), ("cs_bronte", "Angelo Bronte"), ("cs_eagleflies", "Eagle Flies"), ("cs_rainsfall", "Rains Fall"), ("cs_catherinebraithwaite", "Catherine Braithwaite"),
+			("cs_penelopebraithwaite", "Penelope Braithwaite"), ("cs_beaugray", "Beau Gray"), ("cs_tavishgray", "Tavish Gray"), ("cs_evelynmiller", "Evelyn Miller"), ("cs_albertmason", "Albert Mason"),
+			("cs_sistercalderon", "Sister Calderon"), ("cs_brotherdorkins", "Brother Dorkins"), ("cs_colfavours", "Colonel Favours"), ("cs_captainmonroe", "Captain Monroe"), ("cs_hamish", "Hamish Sinclair"),
+			("cs_francis_sinclair", "Francis Sinclair"), ("cs_professorbell", "Professor Bell"), ("cs_mysteriousstranger", "The Strange Man"), ("cs_vampire", "The Vampire"), ("cs_crackpotrobot", "The Robot")
 		]
 	};
 
@@ -611,15 +626,27 @@ public sealed class RageWeatherPicker : DropDown
 /// Hides what doesn't belong to the character being played, who has none of the player's weapons or tools, and
 /// everything while a cutscene is on. Nobody can walk about during those either.
 /// </summary>
-public sealed class RageHud( Scene scene ) : GameObjectSystem<RageHud>( scene ), IHudEvents, Local.IPlayerEvents
+public sealed class RageHud : GameObjectSystem<RageHud>, IHudEvents, Local.IPlayerEvents
 {
+	public RageHud( Scene scene ) : base( scene ) => Listen( Stage.StartUpdate, 0, Tell, "RAGE vitals" );
+
+	string _told;
+
+	/// <summary>Whoever's being played has their game's own display of how they are, which has to know.</summary>
+	void Tell()
+	{
+		if ( RagePage.Playing is null || Player.FindLocalPlayer() is not { } player || !player.IsValid() ) return;
+		var now = System.FormattableString.Invariant( $"{player.Health:0.#}|{player.MaxHealth:0.#}|{player.Armour:0.#}|{player.MaxArmour:0.#}" );
+		if ( now != _told ) ConsoleSystem.SetValue( "rage.vitals", _told = now );
+	}
+
 	static bool Watching => !string.IsNullOrEmpty( ConsoleSystem.GetValue( "rage.cutscene" ) );
 
 	void IHudEvents.OnHudVisibility( ref HudElement hidden )
 	{
 		if ( Watching ) hidden = HudElement.All;
 		else if ( RagePage.Playing is not null )
-			hidden |= HudElement.Inventory | HudElement.Ammo | HudElement.Crosshair | HudElement.ToolInfo | HudElement.ToolMenu | HudElement.Pickups;
+			hidden |= HudElement.Vitals | HudElement.Inventory | HudElement.Ammo | HudElement.Crosshair | HudElement.ToolInfo | HudElement.ToolMenu | HudElement.Pickups;
 	}
 
 	void Local.IPlayerEvents.OnMove( ref bool allowMovement )

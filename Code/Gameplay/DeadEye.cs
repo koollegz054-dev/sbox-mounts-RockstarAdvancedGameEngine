@@ -5,7 +5,7 @@ using RageMounts.Mounting;
 namespace RageMounts.Gameplay;
 
 /// <summary>
-/// Red Dead's Dead Eye: everything slows down, marks can be put on anybody, and then a shot goes to each of them. What it
+/// Dead Eye, in either Red Dead: everything slows down, marks can be put on anybody, and then a shot goes to each of them. What it
 /// costs, how slow things get, its sounds and its marks are all the game's own. It knows nothing of guns, which is up to
 /// <see cref="RageArms"/>.
 /// </summary>
@@ -20,8 +20,12 @@ internal sealed class DeadEye
 	public const float Slowness = 0.1f;
 	const float Between = 0.4f;
 
-	const string Start = "DEAD_EYE_START_MASTER", Stop = "DEAD_EYE_STOP_MASTER", Marked = "DEADEYE_TARGET_MASTER", Bang = "DEADEYE_GUN_SWEETNER_MASTER", Beat = "HUD_SPECIAL_DEADEYE_HEART_BEAT_MULTI_01";
-	static readonly (string Name, float Loud)[] Hums = [("STATIC_DEADEYE_DEADEYE_LOOP_LEFT", 0.5f), ("STATIC_DEADEYE_DEADEYE_NOISE_LOOP_01", 0.35f)];
+	/// <summary>What's heard as it starts and stops, for each mark, for each shot at one, and for their heart. The second game's list has the first three as what its own set for this calls them, and no heart.</summary>
+	readonly record struct Noises( uint Start, uint Stop, uint Marked, uint Bang, uint Beat, (uint Name, float Loud)[] Hums );
+	static readonly Noises First = new( RageHash.Of( "DEAD_EYE_START_MASTER" ), RageHash.Of( "DEAD_EYE_STOP_MASTER" ), RageHash.Of( "DEADEYE_TARGET_MASTER" ), RageHash.Of( "DEADEYE_GUN_SWEETNER_MASTER" ), RageHash.Of( "HUD_SPECIAL_DEADEYE_HEART_BEAT_MULTI_01" ),
+		[(RageHash.Of( "STATIC_DEADEYE_DEADEYE_LOOP_LEFT" ), 0.5f), (RageHash.Of( "STATIC_DEADEYE_DEADEYE_NOISE_LOOP_01" ), 0.35f)]);
+	static readonly Noises Second = new( 0xea724c37, 0x4dcda745, 0x0e4adc5e, 0x0c1c7fa4, 0, [] );
+	readonly Noises noises;
 	/// <summary>Seconds from one beat of their heart to the next.</summary>
 	const float BeatEvery = 1.05f;
 
@@ -57,6 +61,8 @@ internal sealed class DeadEye
 	readonly List<Mark> marks = [];
 	readonly List<SoundHandle> humming = [];
 	Texture[] crosses = [];
+	/// <summary>What to draw those with. Red Dead Redemption 2's are white with a black edge, and stay that way until they're on the screen.</summary>
+	Color ink = Color.White;
 	int made;
 	float marked, beat, eased;
 
@@ -73,18 +79,21 @@ internal sealed class DeadEye
 	public DeadEye( RageGameMount game )
 	{
 		this.game = game;
-		if ( game.Game == RageGame.Rdr1 ) _ = Learn();
+		noises = game.Game == RageGame.Rdr2 ? Second : First;
+		if ( game.Game == RageGame.Rdr2 ) ink = new Color( 0.82f, 0.05f, 0.04f );
+		if ( game.Game is RageGame.Rdr1 or RageGame.Rdr2 ) _ = Learn();
 	}
 
 	/// <summary>Gets its sounds and marks from the game, on other threads.</summary>
 	async Task Learn()
 	{
-		var pictures = await GameTask.RunInThreadAsync( () => game.ReadMarks().Select( x => new PreparedTexture( Reddened( x ) ) ).ToArray() );
+		var pictures = await GameTask.RunInThreadAsync( () => game.ReadMarks().Select( x => new PreparedTexture( Second == noises ? x : Reddened( x ) ) ).ToArray() );
 		if ( !game.IsMounted ) return;
 		crosses = [.. pictures.Select( game.Upload ).Where( x => x is not null )];
-		await game.Sounds.Fetch( new[] { Start, Stop, Marked, Bang, Beat }.Select( x => RageHash.Of( x ) ) );
-		await game.Sounds.FetchLoops( Hums.Select( x => RageHash.Of( x.Name ) ), hidden: true );
-		game.SayOnce( $"Dead Eye has {crosses.Length} marks and {new[] { Start, Stop, Marked, Bang, Beat }.Count( x => game.Sounds.Has( RageHash.Of( x ) ) )} of 5 sounds" );
+		var all = new[] { noises.Start, noises.Stop, noises.Marked, noises.Bang, noises.Beat }.Where( x => x != 0 ).ToArray();
+		await game.Sounds.Fetch( all );
+		if ( noises.Hums.Length > 0 ) await game.Sounds.FetchLoops( noises.Hums.Select( x => x.Name ), hidden: true );
+		game.SayOnce( $"Dead Eye has {crosses.Length} marks and {all.Count( game.Sounds.Has )} of {all.Length} sounds" );
 	}
 
 	/// <summary>The game keeps its marks in white, and has them red on the screen.</summary>
@@ -104,10 +113,10 @@ internal sealed class DeadEye
 		if ( !CanStart ) return;
 		(On, Firing, beat, marked, downed) = (true, false, 0.4f, 0, 0);
 		marks.Clear();
-		Hear( Start );
-		foreach ( var (name, loud) in Hums )
+		Hear( noises.Start );
+		foreach ( var (name, loud) in noises.Hums )
 		{
-			if ( game.Sounds.Loop( RageHash.Of( name ) ) is not { } round || Sound.PlayFile( round.File ) is not { } handle || !handle.IsValid() ) continue;
+			if ( game.Sounds.Loop( name ) is not { } round || Sound.PlayFile( round.File ) is not { } handle || !handle.IsValid() ) continue;
 			Inside( handle );
 			(handle.Volume, handle.Pitch) = (round.Loud * loud, round.Fast);
 			humming.Add( handle );
@@ -123,7 +132,7 @@ internal sealed class DeadEye
 		foreach ( var hum in humming ) if ( hum.IsValid() ) hum.Stop( 0.3f );
 		humming.Clear();
 		if ( quietly ) return;
-		Hear( Stop );
+		Hear( noises.Stop );
 		LeadVoice.Current?.Refocused( downed );
 	}
 	/// <summary>How many died in it.</summary>
@@ -147,7 +156,7 @@ internal sealed class DeadEye
 		(marked, Known) = (RealTime.Now, true);
 		Left = Math.Max( 0, Left - PerMark );
 		marks.Add( new Mark( who, place, made++ ) );
-		Hear( Marked );
+		Hear( noises.Marked );
 		return true;
 	}
 
@@ -155,7 +164,7 @@ internal sealed class DeadEye
 	public void Done()
 	{
 		if ( marks.Count > 0 ) marks.RemoveAt( 0 );
-		Hear( Bang );
+		Hear( noises.Bang );
 	}
 
 	/// <summary>Somebody died of their shots, which gives some of it back.</summary>
@@ -174,7 +183,7 @@ internal sealed class DeadEye
 		WorldAir.Eye = eased * eased * (3 - 2 * eased);
 		if ( !On || (beat -= delta) > 0 ) return;
 		beat = BeatEvery;
-		Hear( Beat, 1.2f );
+		Hear( noises.Beat, 1.2f );
 	}
 
 	/// <summary>Takes back what it does to the picture and the sound, for when nobody is playing any more.</summary>
@@ -184,9 +193,9 @@ internal sealed class DeadEye
 		WorldAir.Eye = 0;
 	}
 
-	void Hear( string name, float volume = 1 )
+	void Hear( uint name, float volume = 1 )
 	{
-		if ( game.Sounds.Play( RageHash.Of( name ), 0, volume ) is { } handle ) Inside( handle );
+		if ( name != 0 && game.Sounds.Play( name, 0, volume ) is { } handle ) Inside( handle );
 	}
 
 	/// <summary>It's in their head, and not somewhere around them.</summary>
@@ -207,8 +216,8 @@ internal sealed class DeadEye
 			if ( behind ) continue;
 			// Each lands on them, rather than being there
 			var landed = Math.Clamp( (RealTime.Now - mark.Since) / 0.14f, 0, 1 );
-			var size = 46 * scale * (1.9f - 0.9f * landed);
-			if ( crosses.Length > 0 ) { painter.Texture( crosses[mark.Look % crosses.Length], new Rect( at.x - size / 2, at.y - size / 2, size, size ) ); continue; }
+			var size = (noises == Second ? 33 : 46) * scale * (1.9f - 0.9f * landed);
+			if ( crosses.Length > 0 ) { painter.Texture( crosses[mark.Look % crosses.Length], new Rect( at.x - size / 2, at.y - size / 2, size, size ), ink ); continue; }
 			var arm = size * 0.3f;
 			var red = new Color( 0.8f, 0.07f, 0.05f );
 			foreach ( var way in new[] { new Vector2( 1, 1 ), new Vector2( 1, -1 ) } )

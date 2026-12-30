@@ -7,6 +7,7 @@ internal readonly record struct RVec3( float X, float Y, float Z )
 {
 	public static readonly RVec3 Zero = new( 0, 0, 0 );
 	public float LengthSquared => X * X + Y * Y + Z * Z;
+	public float Length => MathF.Sqrt( LengthSquared );
 	public bool IsFinite => float.IsFinite( X ) && float.IsFinite( Y ) && float.IsFinite( Z );
 	public static RVec3 operator +( RVec3 a, RVec3 b ) => new( a.X + b.X, a.Y + b.Y, a.Z + b.Z );
 	public static RVec3 operator -( RVec3 a, RVec3 b ) => new( a.X - b.X, a.Y - b.Y, a.Z - b.Z );
@@ -28,6 +29,32 @@ internal readonly record struct RQuat( float X, float Y, float Z, float W )
 	{
 		var length = MathF.Sqrt( X * X + Y * Y + Z * Z + W * W );
 		return length > 1e-6f && float.IsFinite( length ) ? new( X / length, Y / length, Z / length, W / length ) : Identity;
+	}
+
+	/// <summary>The turn that takes X, Y and Z to these. They have to be at right angles to each other and as long as one.</summary>
+	public static RQuat FromAxes( RVec3 x, RVec3 y, RVec3 z )
+	{
+		var trace = x.X + y.Y + z.Z;
+		if ( trace > 0 )
+		{
+			var s = MathF.Sqrt( trace + 1 ) * 2;
+			return new( (y.Z - z.Y) / s, (z.X - x.Z) / s, (x.Y - y.X) / s, s / 4 );
+		}
+		if ( x.X > y.Y && x.X > z.Z )
+		{
+			var s = MathF.Sqrt( 1 + x.X - y.Y - z.Z ) * 2;
+			return new( s / 4, (y.X + x.Y) / s, (z.X + x.Z) / s, (y.Z - z.Y) / s );
+		}
+		if ( y.Y > z.Z )
+		{
+			var s = MathF.Sqrt( 1 + y.Y - x.X - z.Z ) * 2;
+			return new( (y.X + x.Y) / s, s / 4, (z.Y + y.Z) / s, (z.X - x.Z) / s );
+		}
+		else
+		{
+			var s = MathF.Sqrt( 1 + z.Z - x.X - y.Y ) * 2;
+			return new( (z.X + x.Z) / s, (z.Y + y.Z) / s, s / 4, (x.Y - y.X) / s );
+		}
 	}
 
 	/// <summary>The opposite turn. Only for normalised rotations.</summary>
@@ -91,6 +118,21 @@ internal sealed class RageAxes
 /// <summary>RAGE's case-insensitive one-at-a-time name hash.</summary>
 internal static class RageHash
 {
+	/// <summary>The same for one that's in small letters already, a byte each.</summary>
+	public static uint Of( ReadOnlySpan<byte> text )
+	{
+		uint hash = 0;
+		foreach ( var b in text )
+		{
+			hash += b;
+			hash += hash << 10;
+			hash ^= hash >> 6;
+		}
+		hash += hash << 3;
+		hash ^= hash >> 11;
+		return hash + (hash << 15);
+	}
+
 	public static uint Of( string text )
 	{
 		uint hash = 0;
@@ -105,5 +147,26 @@ internal static class RageHash
 		hash ^= hash >> 11;
 		hash += hash << 15;
 		return hash;
+	}
+
+	/// <summary>The hash of a name with something after it, from the hash of the name alone. The last steps can be taken back.</summary>
+	/// <param name="more">In small letters.</param>
+	public static uint Then( uint hash, string more )
+	{
+		unchecked
+		{
+			hash *= 0x3FFF8001;
+			hash ^= hash >> 11 ^ hash >> 22;
+			hash *= 0x38E38E39;
+			foreach ( var c in more )
+			{
+				hash += (byte)c;
+				hash += hash << 10;
+				hash ^= hash >> 6;
+			}
+			hash += hash << 3;
+			hash ^= hash >> 11;
+			return hash + (hash << 15);
+		}
 	}
 }

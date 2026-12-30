@@ -24,7 +24,7 @@ internal sealed class DrawableReader
 	/// <summary>A single drawable (.wdr).</summary>
 	public static RageModel ReadDrawable( RageResource resource, RageGame game, string name )
 	{
-		if ( game == RageGame.GtaV ) return Drawable7Reader.ReadDrawable( resource, name );
+		if ( game is RageGame.GtaV or RageGame.Rdr2 ) return Drawable7Reader.ReadDrawable( resource, name );
 		var reader = new DrawableReader( resource, game );
 		var model = reader.Drawable( resource.Root, name );
 		if ( game == RageGame.GtaIv ) reader.Lights( resource.Root + 0x80, model );
@@ -69,7 +69,7 @@ internal sealed class DrawableReader
 
 	/// <summary>The same, but each is only read once whoever's asking gets to it.</summary>
 	public static IEnumerable<(uint Hash, RageModel Model)> ReadEach( RageResource resource, RageGame game, string name, Action<string> report = null, IReadOnlySet<uint> only = null ) =>
-		game == RageGame.GtaV ? Drawable7Reader.ReadEach( resource, name, report, only ) : Each( resource, game, name, report, only );
+		game is RageGame.GtaV or RageGame.Rdr2 ? Drawable7Reader.ReadEach( resource, name, report, only ) : Each( resource, game, name, report, only );
 
 	static IEnumerable<(uint Hash, RageModel Model)> Each( RageResource resource, RageGame game, string name, Action<string> report, IReadOnlySet<uint> only )
 	{
@@ -132,7 +132,7 @@ internal sealed class DrawableReader
 	/// </summary>
 	public static RageModel ReadFragment( RageResource resource, RageGame game, string name )
 	{
-		if ( game == RageGame.GtaV ) return Drawable7Reader.ReadFragment( resource, name );
+		if ( game is RageGame.GtaV or RageGame.Rdr2 ) return Drawable7Reader.ReadFragment( resource, name );
 		var reader = new DrawableReader( resource, game );
 		var root = resource.Root;
 		var drawable = resource.U32( root + 0xB4, "fragment drawable" );

@@ -101,7 +101,14 @@ internal sealed class Locomotion( MoveSet moves, float gravity = 800, int seed =
 		}
 		void Add( Stride stride, float time, float weight )
 		{
-			if ( stride is not null && weight > 0.001f ) layers.Add( new( stride.Clip, stride.From + time, weight, stride.Airborne, stride.Heading( time ) ) );
+			if ( stride is null || weight <= 0.001f ) return;
+			if ( time < stride.Seam )
+			{
+				var before = weight * (1 - Smooth( time / stride.Seam ));
+				if ( before > 0.001f ) layers.Add( new( stride.Clip, stride.From + stride.Duration + time, before, stride.Airborne, stride.Heading( time ) ) );
+				weight -= before;
+			}
+			if ( weight > 0.001f ) layers.Add( new( stride.Clip, stride.From + time, weight, stride.Airborne, stride.Heading( time ) ) );
 		}
 	}
 
@@ -135,7 +142,7 @@ internal sealed class Locomotion( MoveSet moves, float gravity = 800, int seed =
 	void Stand( float fade )
 	{
 		Begin( Doing.Standing, new Part { Loop = Now.Idle }, fade );
-		nextFidget = 9 + random.NextSingle() * 14;
+		nextFidget = moves.Restless * (9 + random.NextSingle() * 14);
 		waiting = 0;
 	}
 

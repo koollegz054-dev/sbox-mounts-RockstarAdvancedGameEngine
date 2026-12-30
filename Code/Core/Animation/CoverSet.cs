@@ -35,6 +35,7 @@ internal sealed class CoverSet
 	static (string Hold, string Blind) Hands( RageGame game, WeaponSpec spec )
 	{
 		if ( game == RageGame.GtaV ) return spec is null || !spec.Gun && spec.Kind != WeaponKind.Launcher ? ("core", null) : spec.Kind == WeaponKind.Launcher ? ("rpg", "rpg") : spec.Long ? ("2h", "2h") : ("1h", "1h");
+		if ( game == RageGame.Rdr2 ) return spec is null || !spec.Gun ? ("core", null) : spec.Long ? ("longarms", null) : ("shortarms", null);
 		if ( game == RageGame.Rdr1 ) return spec is null || !spec.Gun ? ("hnd", null) : spec.Long ? ("rfl", "rfl") : ("ptl", "ptl");
 		if ( spec is null || spec.Melee ) return ("unarmed", null);
 		if ( spec.Thrown ) return ("unarmed", null);
@@ -63,13 +64,19 @@ internal sealed class CoverSet
 			return ([$"cover@move@base@{hold}", $"cover@weapon@{blind ?? hold}"], idle, kind.Edge || !kind.High ? $"{idle}_peek" : null,
 				blind is null || kind.High && !kind.Edge ? null : $"blindfire_{(kind.High ? "hi" : "low")}_{side}_aim_med{(kind.Edge && !kind.High ? "_edge" : "")}");
 		}
+		if ( game == RageGame.Rdr2 )
+		{
+			// Each of its files has one thing to do in it, and its name says all there is to say. Nobody fires blind in this one.
+			var way = $"mech_cover@loco@arthur@{hold}@base@{(kind.High ? "high" : "low")}@{(kind.Left ? "left" : "right")}{(hold == "core" ? "" : "@righthand")}@no_lean";
+			return ([$"{way}@idle", way], "idle", kind.Edge ? "peek_side_loop" : kind.High ? null : "peek_up_loop", null);
+		}
 		var name = $"gent_{(kind.High ? "coh" : "col")}_{hold}_{(kind.Left ? "lft" : "rgt")}";
 		var look = $"{name}_stn_{(kind.High ? "look_around" : "look_alert")}";
 		return ([hold == "hnd" ? "gent_cov" : $"{hold}_cov", "gent_cov"], look, look, blind is not null && (kind.Edge || !kind.High) ? $"{name}_bln_mid_aim" : null);
 	}
 
 	/// <summary>Whether an animation in those files is one of them. They have many more, for every way in and out.</summary>
-	public static bool Wanted( string name ) => name.EndsWith( "_idle" ) || name.Contains( "_idle_" ) || name.EndsWith( "_aim_med" ) || name.EndsWith( "_aim_med_edge" ) || name.EndsWith( "_peek" ) || name.EndsWith( "_blindfire" ) || name.EndsWith( "_stn_look_around" ) || name.EndsWith( "_stn_look_alert" ) || name.EndsWith( "_bln_mid_aim" );
+	public static bool Wanted( string name ) => name == "idle" || name.StartsWith( "peek_" ) || name.EndsWith( "_idle" ) || name.Contains( "_idle_" ) || name.EndsWith( "_aim_med" ) || name.EndsWith( "_aim_med_edge" ) || name.EndsWith( "_peek" ) || name.EndsWith( "_blindfire" ) || name.EndsWith( "_stn_look_around" ) || name.EndsWith( "_stn_look_alert" ) || name.EndsWith( "_bln_mid_aim" );
 
 	/// <summary>Finds everything there is for what's in their hands.</summary>
 	/// <param name="read">Finds an animation by its name in one of those files, or null.</param>
@@ -93,7 +100,9 @@ internal sealed class CoverSet
 					}
 					var found = read( rest, files ) ?? read( bare, barely );
 					if ( found is null ) continue;
-					set.moves[kind] = new( found, game == RageGame.Rdr1, look is null ? null : read( look, files ), blind is null ? null : read( blind, files ), game == RageGame.Rdr1 ? 0.4f : 0.5f );
+					// There's no looking round with a pistol, so that's bare hands' with the pistol where it is while waiting
+					var looks = look is null ? null : read( look, files ) ?? (game == RageGame.Rdr2 && read( look, barely ) is { } round ? round.With( found, MoveSet.Burden.Arms ) : null);
+					set.moves[kind] = new( found, game == RageGame.Rdr1, looks, blind is null ? null : read( blind, files ), game == RageGame.Rdr1 ? 0.4f : 0.5f );
 				}
 		return set;
 	}

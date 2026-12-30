@@ -51,7 +51,7 @@ internal sealed class Voices( RageGameMount mount )
 				if ( looked ) return index;
 				looked = true;
 				index = mount.Try( "its list of voices", () => mount.ReadSpeechList() is { } file ? new SpeechIndex( file ) : null );
-				if ( index is null ) mount.SayOnce( "its list of voices wasn't found, so nobody has anything to say" );
+				if ( index is null && mount.Game != RageGame.Rdr2 ) mount.SayOnce( "its list of voices wasn't found, so nobody has anything to say" );
 				return index;
 			}
 		}
@@ -145,7 +145,7 @@ internal sealed class Voices( RageGameMount mount )
 		finally { reading--; }
 	}
 
-	/// <summary>GTA V keeps those as MP3, which s&amp;box unpacks when they're played.</summary>
+	/// <summary>GTA V keeps those as MP3, which s&amp;box unpacks when they're played. Red Dead Redemption 2's are unpacked already by then.</summary>
 	async Task<List<(SoundFile File, float Loud)>> SomeFive( string voice, string situation, int most, int pick )
 	{
 		var found = await GameTask.RunInThreadAsync( () => mount.Try( $"'{situation}' of '{voice}'", () => mount.ReadLines( voice, situation, most, pick ), [] ) );
@@ -172,7 +172,7 @@ internal sealed class Voices( RageGameMount mount )
 		try
 		{
 			var pick = Game.Random.Int( 0, 1 << 20 );
-			if ( mount.Game == RageGame.GtaV ) return await SomeFive( voice, situation, most, pick );
+			if ( mount.Game is RageGame.GtaV or RageGame.Rdr2 ) return await SomeFive( voice, situation, most, pick );
 			var found = await GameTask.RunInThreadAsync( () => mount.Try( $"'{situation}' of '{voice}'", () =>
 			{
 				if ( Index?.Lines( RageHash.Of( voice ), situation ) is not { Count: > 0 } all ) return [];

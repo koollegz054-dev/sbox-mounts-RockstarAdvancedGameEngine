@@ -14,17 +14,30 @@ internal sealed class RageResource : IDisposable
 {
 	public const uint VirtualBase = 0x50000000;
 	public const uint PhysicalBase = 0x60000000;
-	const uint Rsc5 = 0x05435352, Rsc6 = 0x06435352, Rsc85 = 0x85435352, Rsc86 = 0x86435352, Rsc7 = 0x37435352;
+	const uint Rsc5 = 0x05435352, Rsc6 = 0x06435352, Rsc85 = 0x85435352, Rsc86 = 0x86435352, Rsc7 = 0x37435352, Rsc8 = 0x38435352;
 	const int MaxSegmentBytes = 256 * 1024 * 1024;
 
 	byte[] data;
-	readonly int virtualSize, length;
+	readonly int virtualSize, length, start;
 	readonly bool pooled;
+
+	/// <summary>Whether it's one of Red Dead Redemption 2's, whose types of files have numbers of their own.</summary>
+	public bool IsRed { get; }
 
 	public uint Type { get; }
 
 	/// <summary>Pointer to the root object. RDR1 can place it on a page other than the first.</summary>
 	public uint Root { get; }
+
+	/// <summary>One that's unpacked already, in a block that has a header of 16 bytes in front of it.</summary>
+	RageResource( byte[] block, int size, bool pooled )
+	{
+		Type = BinaryPrimitives.ReadUInt32LittleEndian( block.AsSpan( 4 ) );
+		long first = BinaryPrimitives.ReadUInt32LittleEndian( block.AsSpan( 8 ) ), second = BinaryPrimitives.ReadUInt32LittleEndian( block.AsSpan( 12 ) );
+		if ( first <= 0 || first > size - 16 ) throw new RageFormatException( $"RSC declares an unreasonable size ({first}+{second})" );
+		// Only the front of it may have been read
+		(data, start, virtualSize, length, this.pooled, IsRed, Root) = (block, 16, (int)first, (int)Math.Min( first + second, size - 16 ), pooled, true, VirtualBase);
+	}
 
 	RageResource( uint type, byte[] data, int length, int virtualSize, int rootOffset, bool pooled )
 	{
@@ -37,7 +50,7 @@ internal sealed class RageResource : IDisposable
 	}
 
 	public static bool HasMagic( ReadOnlySpan<byte> bytes ) =>
-		bytes.Length >= 12 && BinaryPrimitives.ReadUInt32LittleEndian( bytes ) is Rsc5 or Rsc6 or Rsc85 or Rsc86 or Rsc7;
+		bytes.Length >= 12 && BinaryPrimitives.ReadUInt32LittleEndian( bytes ) is Rsc5 or Rsc6 or Rsc85 or Rsc86 or Rsc7 or Rsc8;
 
 	/// <summary>
 	/// What GTA V's resources begin with. Its archives have that in their list, and something else in the file. The top of
@@ -58,6 +71,9 @@ internal sealed class RageResource : IDisposable
 			+ ((flags >> 11 & 0x3F) << 5) + ((flags >> 7 & 0xF) << 6) + ((flags >> 5 & 3) << 7) + ((flags >> 4 & 1) << 8);
 		return pages * (512L << (int)(flags & 0xF));
 	}
+
+	/// <summary>Whether that's the block it reads from.</summary>
+	public bool IsIn( byte[] block ) => data == block;
 
 	/// <summary>How much memory it takes.</summary>
 	public int Size => length;
@@ -80,6 +96,7 @@ internal sealed class RageResource : IDisposable
 			throw new RageFormatException( "not an RSC resource" );
 
 		var magic = BinaryPrimitives.ReadUInt32LittleEndian( file );
+		if ( magic == Rsc8 ) return new( block, size, pooled );
 		var type = BinaryPrimitives.ReadUInt32LittleEndian( file[4..] );
 		var flags = BinaryPrimitives.ReadUInt32LittleEndian( file[8..] );
 		long virtualBytes, physicalBytes;
@@ -204,7 +221,7 @@ internal sealed class RageResource : IDisposable
 
 		if ( size < 0 || offset + size > limit )
 			throw new RageFormatException( $"{what}: 0x{pointer:x8}+{size} is outside the resource" );
-		return data.AsSpan( (int)offset, size );
+		return data.AsSpan( start + (int)offset, size );
 	}
 
 	/// <summary>Bytes from a pointer to the end of its segment.</summary>

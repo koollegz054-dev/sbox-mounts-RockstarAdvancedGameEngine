@@ -11,7 +11,7 @@ namespace RageMounts.Core.Animation;
 /// a face, from a hundred controls that its animations have instead of bones. Each piece of what somebody has on brings a
 /// small program for it, that takes numbers off a stack and puts them back.
 /// </summary>
-internal sealed class Expressions7
+internal sealed class Expressions7 : IExpressions
 {
 	const int Most = 65536, Deepest = 256;
 	const int End = 0, Pop = 1, Again = 2, Nought = 3, One = 4, Number = 5, Get = 6, GetPart = 7, GetChange = 8, GetChangePart = 9, Numbers = 11, Spring = 14, Abs = 15, Minus = 16, Over = 17, Root = 18, Minus3 = 27, Square = 28,
@@ -162,8 +162,9 @@ internal sealed class Expressions7
 	/// <param name="clip">Where the controls of the face are, or null to have it at rest.</param>
 	/// <param name="local">Each bone from the one it hangs from, which is changed.</param>
 	/// <param name="face">Whether to do the face too, which takes much longer than the rest.</param>
-	public void Work( RageSkeleton skeleton, RageClip clip, float time, (RVec3 Position, RQuat Rotation)[] local, bool face = true )
+	public void Work( RageSkeleton skeleton, RageClip clip, float time, (RVec3 Position, RQuat Rotation)[] local, bool face = true, RageClip controls = null )
 	{
+		clip = controls ?? clip;
 		if ( whose != skeleton ) Meet( skeleton );
 		for ( var i = 0; i < values.Length; i++ )
 		{

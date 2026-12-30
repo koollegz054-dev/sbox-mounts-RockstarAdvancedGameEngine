@@ -51,7 +51,7 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 	/// <summary>Milliseconds a frame to spend on the next section. Less once the scene is playing, so it stays smooth.</summary>
 	double Budget => started ? 2 : 6;
 
-	internal static readonly string[] Games = ["gtaiv", "rdr1", "gtav"];
+	internal static readonly string[] Games = ["gtaiv", "rdr1", "gtav", "rdr2"];
 
 	/// <summary>Whether the next one is only to get ready, as there's something else to see until then.</summary>
 	internal static bool Held { get; set; }
@@ -237,7 +237,7 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 		if ( scene is null || scene.Duration <= 0 ) { Fail( $"'{SceneName}' couldn't be read" ); return; }
 		await ReadScore();
 		if ( !this.IsValid() ) return;
-		if ( RageSystem.CutsceneOnMap && RageWorld.Current is { } open && open.IsValid() && open.Ready && open.Host == source && scene.Sections.All( x => IsPlace( x.Offset ) ) ) map = open;
+		if ( RageSystem.CutsceneOnMap && RageWorld.Current is { } open && open.IsValid() && open.Ready && open.Host == source && scene.Sections.All( x => IsPlace( x.Offset ) && source.Covers( x.Offset, SceneName ) ) ) map = open;
 
 		var first = await Load( scene.Sections[0] );
 		if ( !this.IsValid() ) { Strike( first ); return; }
@@ -533,7 +533,7 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 	/// <summary>The same person in the same clothes is one model, however many sections they're in. So is a car in one colour.</summary>
 	string ActorPath( CutsceneActor info, Dictionary<int, PedPiece> outfit ) => $"{Mount}/cutscene/{scene.Episode}{info.Model}{(info.Bandana ? "_masked" : "")}{(info.Bareheaded ? "_nohat" : "")}"
 		+ string.Concat( outfit.OrderBy( x => x.Key ).Select( x => $"_{x.Key}-{x.Value.Drawable}-{x.Value.Texture}" ) ) + string.Concat( info.Props.Select( x => $"_prop{x.Where}-{x.Which}" ) )
-		+ (info.Paint is null ? "" : $"_paint{string.Join( '-', info.Paint )}") + ".vmdl";
+		+ (info.Paint is null ? "" : $"_paint{string.Join( '-', info.Paint )}") + (info.Wears == 0 ? "" : $"_wears{info.Wears:x}") + (info.Face == 0 ? "" : $"_face{info.Face:x}") + ".vmdl";
 
 	PreparedModel ReadActor( CutsceneActor info, Dictionary<int, PedPiece> outfit )
 	{
@@ -592,7 +592,7 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 	{
 		at.LocalPosition = turn * ModelFactory.ToVector( source.Axes.Position( light.Position ) );
 		if ( light.Direction.LengthSquared > 0.01f ) at.LocalRotation = turn * Rotation.LookAt( ModelFactory.ToVector( source.Axes.Direction( light.Direction ) ) );
-		var color = new Color( light.Colour.X, light.Colour.Y, light.Colour.Z ) * (source.Game == RageGame.GtaV ? Math.Min( light.Strength, 8 ) : light.Strength) * (source.Game == RageGame.GtaIv ? 0.35f : 1f);
+		var color = new Color( light.Colour.X, light.Colour.Y, light.Colour.Z ) * (source.Game == RageGame.GtaV ? Math.Min( light.Strength, 8 ) : light.Strength) * source.Game switch { RageGame.GtaIv => 0.35f, RageGame.Rdr2 => 0.7f, _ => 1 };
 		var radius = Math.Clamp( light.Range * RageAxes.InchesPerMetre, 1, 4000 );
 		if ( spot.IsValid() ) { spot.LightColor = color; spot.Radius = radius; spot.ConeOuter = Math.Clamp( light.Cone / 2, 1, 88 ); spot.ConeInner = spot.ConeOuter * 0.6f; }
 		if ( point.IsValid() ) { point.LightColor = color; point.Radius = radius; }
@@ -763,7 +763,7 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 	void End()
 	{
 		if ( map is null || !map.IsValid() ) { GameObject.Destroy(); return; }
-		sound?.Stop( 0.2f );
+		sound?.Stop( source?.Game == RageGame.Rdr2 ? 0.9f : 0.2f );
 		sound = null;
 		if ( Conducts ) Score.Stop( 1 );
 		WorldAir.Ending = false;

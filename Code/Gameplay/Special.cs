@@ -305,6 +305,9 @@ internal sealed class Special
 
 	static readonly Color Yellow = new( 0.94f, 0.78f, 0.31f );
 
+	/// <summary>Whether to show how much is left here, for when it isn't next to their health.</summary>
+	public bool ShowsLeft { get; set; } = true;
+
 	/// <summary>How much of it is left, and how to use it for whoever hasn't.</summary>
 	public void Draw( RageVehicle driving, bool seated )
 	{
@@ -317,9 +320,12 @@ internal sealed class Special
 		// Without its picture there has to be something to see it by
 		if ( broken && eased > 0 ) Block( painter, new Rect( 0, 0, size.x, size.y ), new Color( kind.Day.Dark.x, kind.Day.Dark.y, kind.Day.Dark.z, 0.22f * eased ) );
 		var bar = new Rect( size.x / 2 - 90 * scale, size.y - 46 * scale, 180 * scale, 7 * scale );
-		Block( painter, bar, Color.Black.WithAlpha( 0.5f ) );
-		var glow = On ? 0.75f + 0.25f * MathF.Sin( RealTime.Now * 9 ) : 1;
-		Block( painter, new Rect( bar.Left, bar.Top, bar.Width * Left, bar.Height ), Yellow.WithAlpha( glow ) );
+		if ( ShowsLeft )
+		{
+			Block( painter, bar, Color.Black.WithAlpha( 0.5f ) );
+			var glow = On ? 0.75f + 0.25f * MathF.Sin( RealTime.Now * 9 ) : 1;
+			Block( painter, new Rect( bar.Left, bar.Top, bar.Width * Left, bar.Height ), Yellow.WithAlpha( glow ) );
+		}
 		var says = wrong > 0 ? kind.Wrong : known || On || !can ? null : $"CAPS LOCK: {kind.Does}";
 		if ( says is null ) return;
 		var style = TextStyle.Default.WithSize( 18 * scale ).WithBold().WithAlignment( TextFlag.Center );

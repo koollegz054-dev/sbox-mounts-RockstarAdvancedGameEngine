@@ -6,7 +6,7 @@ namespace RageMounts.Gameplay;
 
 /// <summary>
 /// Which weapon they have and how much there is for it, as each game shows that: GTA IV with a picture in the upper right
-/// corner, and Red Dead with a number over its map. That one and GTA V have a wheel to pick from while a key is held.
+/// corner, and Red Dead with a number over its map. All but GTA IV have a wheel to pick from while a key is held.
 /// </summary>
 internal sealed partial class RageArms
 {
@@ -23,9 +23,12 @@ internal sealed partial class RageArms
 	/// <summary>What they last had from each of its places.</summary>
 	readonly Arm[] picked = new Arm[WeaponDial.Slots];
 
-	/// <summary>Both games have eight places, but not for the same things.</summary>
+	/// <summary>Each game's wheel has other places, and not for the same things.</summary>
 	bool Five => body.Game == RageGame.GtaV;
-	int PlaceOf( WeaponSpec spec ) => Five ? FiveDial.Of( spec ) : (int)WeaponDial.Of( spec );
+	bool Second => body.Game == RageGame.Rdr2;
+	int PlaceOf( WeaponSpec spec ) => Five ? FiveDial.Of( spec ) : Second ? RedDial.Of( spec ) : (int)WeaponDial.Of( spec );
+	(float X, float Y) WayTo( int place ) => Five ? FiveDial.Place( place ) : Second ? RedDial.Place( place ) : WeaponDial.Place( (DialSlot)place );
+	int Towards( Vector2 way ) => Five ? FiveDial.Towards( way.x, way.y ) : Second ? RedDial.Towards( way.x, way.y ) : (int)WeaponDial.Towards( way.x, way.y );
 	/// <summary>What they have for one of its places. Bare hands are in one of them, and nothing is what stands for those.</summary>
 	Arm[] In( int place ) => [.. owned.Where( x => x.Spec is { } spec && PlaceOf( spec ) == place ), .. PlaceOf( null ) == place ? new Arm[] { null } : []];
 	/// <summary>Which of the weapons in one of its places shows there.</summary>
@@ -48,10 +51,10 @@ internal sealed partial class RageArms
 		{
 			(dialing, slot, pointer, opened) = (true, PlaceOf( Now?.Spec ), 0, RealTime.Now);
 			picked[slot] = Now;
-			var (x, y) = Five ? FiveDial.Place( slot ) : WeaponDial.Place( (DialSlot)slot );
+			var (x, y) = WayTo( slot );
 			pointer = new Vector2( x, y ).Normal * (Nearest + 1);
 			Skin?.Opened();
-			if ( Five ) Pace.Ask( pawn.Scene, "wheel", FiveDial.Slowness );
+			if ( Five || Second ) Pace.Ask( pawn.Scene, "wheel", Five ? FiveDial.Slowness : RedDial.Slowness );
 		}
 		if ( !dialing ) return;
 		if ( !down )
@@ -65,7 +68,7 @@ internal sealed partial class RageArms
 		Input.AnalogLook = default;
 		pointer += new Vector2( -look.yaw, look.pitch );
 		if ( pointer.Length > Farthest ) pointer = pointer.Normal * Farthest;
-		if ( pointer.Length > Nearest && (Five ? FiveDial.Towards( pointer.x, pointer.y ) : (int)WeaponDial.Towards( pointer.x, pointer.y )) is var there && there != slot ) { slot = there; Skin?.Click( moved: true ); }
+		if ( pointer.Length > Nearest && Towards( pointer ) is var there && there != slot ) { slot = there; Skin?.Click( moved: true ); }
 		var turn = Input.MouseWheel.y + (Input.Pressed( "SlotPrev" ) ? 1 : 0) - (Input.Pressed( "SlotNext" ) ? 1 : 0);
 		if ( turn == 0 || In( slot ) is not { Length: > 1 } here ) return;
 		var next = Array.IndexOf( here, Shown( slot ) ) + (turn > 0 ? -1 : 1);

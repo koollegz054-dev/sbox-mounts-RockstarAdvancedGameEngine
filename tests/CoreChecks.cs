@@ -90,6 +90,7 @@ static class CoreChecks
 		.. WeaponChecks.All,
 		.. SceneryChecks.All,
 		.. Gta5Checks.All,
+		.. Rdr2Checks.All,
 		( "Corrupt input only ever raises a format error", Fuzz )
 	];
 

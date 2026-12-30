@@ -16,7 +16,9 @@ internal sealed class HudSkin
 	readonly RageGameMount game;
 	readonly Dictionary<string, Icon> icons = [];
 	readonly Dictionary<(char Letter, int Size, Ink Ink), Texture> letters = [];
-	Dictionary<string, Texture> parts = [];
+	/// <summary>What the wheel's made of. Some games have a lot that's rarely on the screen, so each goes on the graphics card once it is.</summary>
+	readonly Dictionary<string, Texture> parts = [];
+	Dictionary<string, PreparedTexture> cut = [];
 	LetterSheet sheet;
 	/// <summary>How tall the screen was when these were made, as they're made to fit it.</summary>
 	float tall;
@@ -24,7 +26,7 @@ internal sealed class HudSkin
 
 	HudSkin( RageGameMount game )
 	{
-		(this.game, tall) = (game, Screen.Height);
+		(this.game, tall, clicks) = (game, Screen.Height, Clicks( game.Game ));
 		_ = Learn();
 	}
 
@@ -43,7 +45,11 @@ internal sealed class HudSkin
 	/// <summary>Whether it's known by now what there is.</summary>
 	public bool Known => read;
 	/// <summary>A part of the wheel, or null.</summary>
-	public Texture Part( string name ) => parts.GetValueOrDefault( name );
+	public Texture Part( string name )
+	{
+		if ( parts.TryGetValue( name, out var known ) || !cut.Remove( name, out var made ) ) return known;
+		return parts[name] = game.Upload( made );
+	}
 
 	async Task Learn()
 	{
@@ -53,28 +59,36 @@ internal sealed class HudSkin
 			var five = game.Game == RageGame.GtaV;
 			var (found, list, dial) = await GameTask.RunInThreadAsync( () => (game.ReadLetters(), game.ReadColours(), five ? [.. FiveDial.Parts( scale ).Select( x => (x.Name, Made: new PreparedTexture( x )) )] : game.ReadDial().Select( x => (x.Name, Made: new PreparedTexture( HudPicture.Fit( x, Shown( x ), Shown( x ) * x.Height / x.Width ) )) ).ToArray()) );
 			if ( !game.IsMounted ) return;
-			(sheet, colours, parts) = (found, list, dial.ToDictionary( x => x.Name, x => game.Upload( x.Made ) ));
-			if ( game.Game != RageGame.GtaIv ) await game.Sounds.Fetch( new[] { Open, Moved, Changed }.Select( x => x[five ? 1 : 0] ) );
-			game.SayOnce( $"the screen's letters are {(sheet is null ? "missing, so weapons are shown without them" : $"there, {sheet.Font.Count} of them")}{(game.Game == RageGame.Rdr1 ? $", and {parts.Count} of the wheel's {4 + WeaponDial.Crosses.Length} parts" : five && list is null ? ", but the list of its colours is missing" : "")}" );
+			(sheet, colours, cut) = (found, list, dial.DistinctBy( x => x.Name ).ToDictionary( x => x.Name, x => x.Made ));
+			if ( game.Game != RageGame.GtaIv ) await game.Sounds.Fetch( [clicks.Open, clicks.Moved, clicks.Changed] );
+			game.SayOnce( $"the screen's letters are {(sheet is null ? "missing, so weapons are shown without them" : $"there, {sheet.Font.Count} of them")}{(game.Game == RageGame.Rdr1 ? $", and {dial.Length} of the wheel's {4 + WeaponDial.Crosses.Length} parts" : game.Game == RageGame.Rdr2 ? $", and {dial.Length} pictures for its wheel and cores" : five && list is null ? ", but the list of its colours is missing" : "")}" );
 
-			int Shown( RageTexture part ) => (int)(scale * (part.Name switch { WeaponDial.Ring => WeaponDial.Across, WeaponDial.Arc => part.Width * WeaponDial.ArcSize, WeaponDial.Back => WeaponDial.Backing, WeaponDial.Arrow => 26, _ => 60 }));
+			int Shown( RageTexture part ) => game.Game == RageGame.Rdr2 ? (int)MathF.Round( tall / 1080 * RedDial.Drawn( part.Name ) ?? 0 ) : (int)(scale * (part.Name switch { WeaponDial.Ring => WeaponDial.Across, WeaponDial.Arc => part.Width * WeaponDial.ArcSize, WeaponDial.Back => WeaponDial.Backing, WeaponDial.Arrow => 26, _ => 60 }));
 		}
 		finally { read = true; }
 	}
 
 	/// <summary>
-	/// What Red Dead and GTA V play when the wheel opens, when it goes to another place, and when it gets to another weapon there.
+	/// What each game plays when the wheel opens, when it goes to another place, and when it gets to another weapon there.
 	/// The last two are a synthesizer's in GTA V, so what's heard is the click it opens with.
 	/// </summary>
-	static readonly uint[] Open = [0, RageHash.Of( "WEAPON_WHEEL_MASTER" )], Moved = [RageHash.Of( "HUD_WEAPON_DIAL_MASTER" ), 0xde2db67f], Changed = [RageHash.Of( "HUD_WEAPON_DIAL_LEFT_RIGHT_MASTER" ), 0xde2db67f];
+	readonly (uint Open, uint Moved, uint Changed) clicks;
+	static (uint, uint, uint) Clicks( RageGame game ) => game switch
+	{
+		RageGame.Rdr1 => (RageHash.Of( "HUD_WEAPON_DIAL_MASTER" ), RageHash.Of( "HUD_WEAPON_DIAL_MASTER" ), RageHash.Of( "HUD_WEAPON_DIAL_LEFT_RIGHT_MASTER" )),
+		RageGame.GtaV => (RageHash.Of( "WEAPON_WHEEL_MASTER" ), 0xde2db67f, 0xde2db67f),
+		// What its list of them calls "item_menu", "weapon_select" and "dpad_left"
+		RageGame.Rdr2 => (0xa5d8370e, RageHash.Of( "WEAPON_WHEEL_SELECT_MASTER" ), 0x4a89ba49),
+		_ => default
+	};
 
 	/// <summary>The wheel has just been opened.</summary>
-	public void Opened() => Play( game.Game == RageGame.GtaV ? Open : Moved, 1 );
-	public void Click( bool moved ) => Play( moved ? Moved : Changed, game.Game == RageGame.GtaV ? 0.35f : 1 );
+	public void Opened() => Play( clicks.Open, 1 );
+	public void Click( bool moved ) => Play( moved ? clicks.Moved : clicks.Changed, game.Game == RageGame.GtaV ? 0.35f : 1 );
 
-	void Play( uint[] name, float loud )
+	void Play( uint name, float loud )
 	{
-		if ( game.Sounds.Play( name[game.Game == RageGame.GtaV ? 1 : 0], 0, loud ) is not { } handle ) return;
+		if ( game.Sounds.Play( name, 0, loud ) is not { } handle ) return;
 		// It's no part of what's around them
 		(handle.ListenLocal, handle.Position, handle.SpacialBlend) = (true, Vector3.Forward * 10, 0);
 		handle.DistanceAttenuation = handle.OcclusionEnabled = handle.ReverbEnabled = false;
@@ -99,7 +113,7 @@ internal sealed class HudSkin
 		var made = await GameTask.RunInThreadAsync( () => game.Try( $"the picture of {weapon ?? "bare hands"}", () =>
 		{
 			if ( game.ReadIcon( weapon ) is not { } picture ) return default;
-			var own = game.Game == RageGame.GtaV ? picture.Width / FiveDial.Dots : 0;
+			var own = game.Game switch { RageGame.GtaV => picture.Width / FiveDial.Dots, RageGame.Rdr2 => RedDial.DrawingWide, _ => 0 };
 			var wide = (int)(tall / 1080 * (own > 0 ? own * 1.5f : game.Game == RageGame.Rdr1 ? WeaponDial.PictureWidth * 1.5f : IconWidth));
 			var fitted = HudPicture.Fit( picture, wide, (int)MathF.Round( wide * picture.Height / (float)picture.Width ) );
 			return (Picture: new PreparedTexture( fitted ), Bottom: HudPicture.Bottom( fitted ), Wide: own);

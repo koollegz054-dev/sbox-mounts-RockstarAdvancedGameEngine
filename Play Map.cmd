@@ -8,7 +8,7 @@ if not exist "%~dp0Play.ps1" (
   exit /b 1
 )
 set "WHICH=%~1"
-if not defined WHICH set /p "WHICH=Which map? Type 1 for GTA IV, 2 for RDR1 or 3 for GTA V, then Enter: "
+if not defined WHICH set /p "WHICH=Which map? 1 GTA IV, 2 RDR1, 3 GTA V, 4 North Yankton in the prologue, 5 North Yankton in Bury the Hatchet. Type a number, then Enter: "
 if not defined WHICH set "WHICH=1"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Play.ps1" -Map "%WHICH%"
 if errorlevel 1 pause

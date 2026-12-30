@@ -36,6 +36,9 @@ public sealed class RageController : Component, ICameraModifier, Component.IDama
 	bool crouch;
 	/// <summary>Seconds since Run was last pressed, and whether the last press came soon after the one before.</summary>
 	float sinceRun = 10;
+	/// <summary>How much longer they can sprint, from 0 to 1, and whether they've overdone it.</summary>
+	float breath = 1;
+	bool winded;
 	bool sprint;
 	BaseChair seat;
 	float seated;
@@ -48,7 +51,7 @@ public sealed class RageController : Component, ICameraModifier, Component.IDama
 	Transform from;
 	readonly List<Layer> sitting = [];
 
-	Framing Style => Mount == "rdr1" ? Rdr : Gta;
+	Framing Style => Mount is "rdr1" or "rdr2" ? Rdr : Gta;
 	RageGameMount Source => Sandbox.Mounting.Directory.Get( Mount ) as RageGameMount;
 
 	// After the player's own view, before weapons and screen effects
@@ -85,6 +88,7 @@ public sealed class RageController : Component, ICameraModifier, Component.IDama
 		special?.Remove();
 		special = null;
 		minimap.Close();
+		vitals?.Close();
 		pawn?.GameObject?.Destroy();
 		pawn = null;
 		away?.Destroy();
@@ -124,6 +128,7 @@ public sealed class RageController : Component, ICameraModifier, Component.IDama
 		if ( special is not null ) arms.Killed = special.Killed;
 		pawn.Actor.Arms = arms;
 		cover = new Cover( pawn, arms, source );
+		vitals = new Vitals( source );
 		Current = this;
 		PutAway();
 		(boom, fov) = (Style.Camera, Style.Fov);
@@ -169,7 +174,7 @@ public sealed class RageController : Component, ICameraModifier, Component.IDama
 		Hide();
 		talk.Update();
 		Excel();
-		if ( !Watching ) minimap.Draw( Scene, pawn.WorldPosition, (!seat.IsValid() ? pawn.Facing : seating?.Carrier is { } carrier && carrier.IsValid() ? carrier.WorldRotation : seat.WorldRotation).Yaw() );
+		Show();
 		if ( player.GetComponentInParent<BaseChair>() is { } chair ) { cover.Drop(); Sit( chair ); return; }
 		if ( seat is not null ) GetUp();
 		if ( leaving ) { Leave(); return; }
@@ -189,12 +194,30 @@ public sealed class RageController : Component, ICameraModifier, Component.IDama
 
 		var control = player.UseInputControls && !Watching;
 		arms.Update( control, pawn.Motion.State is Locomotion.Doing.Leaping or Locomotion.Doing.Airborne or Locomotion.Doing.Landing );
+		// They look where the player does
+		if ( pawn.Actor is { } actor ) actor.Regards = pawn.WorldPosition + Vector3.Up * 62 + player.EyeAngles.ToRotation().Forward * 4000;
 		pawn.Advance( Behind( Read(), control ), Time.Delta );
 		cover.Fade( Time.Delta );
 		if ( control ) arms.Draw();
 		player.WorldPosition = pawn.WorldPosition;
 		(away.Placed, away.Velocity) = (pawn.WorldPosition, pawn.Velocity);
 	}
+
+	/// <summary>The map in the corner, and how they are.</summary>
+	void Show()
+	{
+		var red = Source.Game is Core.Graphics.RageGame.Rdr1 or Core.Graphics.RageGame.Rdr2;
+		vitals.Breath = breath;
+		vitals.Ability = special?.Left ?? (red ? arms.EyeLeft : -1);
+		vitals.Using = special?.On ?? red && arms.Focused;
+		vitals.Update();
+		if ( Watching ) return;
+		var mapped = minimap.Draw( Scene, pawn.WorldPosition, (!seat.IsValid() ? pawn.Facing : seating?.Carrier is { } carrier && carrier.IsValid() ? carrier.WorldRotation : seat.WorldRotation).Yaw(), vitals.Around );
+		vitals.Draw( Scene.Camera, mapped );
+		arms.ShowsEye = !vitals.HasAbility;
+		if ( special is not null ) special.ShowsLeft = !vitals.HasAbility;
+	}
+	Vitals vitals;
 
 	/// <summary>What only this one of them can do, if there is anything.</summary>
 	void Excel()
@@ -261,6 +284,13 @@ public sealed class RageController : Component, ICameraModifier, Component.IDama
 		// Nobody sprints with their sights on something
 		var pointing = arms.Pointing;
 		if ( pointing ) sprint = false;
+		// In Red Dead Redemption 2 they can't do it forever, and once they're out of breath they need some of it back first
+		if ( Mount == "rdr2" )
+		{
+			breath = Math.Clamp( breath + Time.Delta * (sprint ? -1 / 28f : amount < 0.1f ? 1 / 10f : 1 / 18f), 0, 1 );
+			winded = breath <= 0 || winded && breath < 0.2f;
+			sprint &= !winded;
+		}
 		var pace = amount < 0.1f ? 0 : sprint ? 3 : run || Input.UsingController && amount > 0.85f ? 2 : 1;
 		if ( pace == 3 ) crouch = false;
 		var jump = Input.Pressed( "jump" );

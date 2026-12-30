@@ -6,7 +6,7 @@ namespace RageMounts.Gameplay;
 /// </summary>
 public sealed class RageSystem : GameObjectSystem<RageSystem>
 {
-	[ConVar( "rage.controller", Help = "Plays as a character from gtaiv, rdr1 or gtav. off goes back to yourself." )]
+	[ConVar( "rage.controller", Help = "Plays as a character from gtaiv, rdr1, gtav or rdr2. off goes back to yourself." )]
 	public static string Controller { get; set; } = "off";
 
 	[ConVar( "rage.character", Help = "Which character to play as, by the name of their model. Empty picks the game's lead." )]
@@ -54,6 +54,9 @@ public sealed class RageSystem : GameObjectSystem<RageSystem>
 
 	[ConVar( "rage.minimap", ConVarFlags.Saved, Help = "Shows the game's own small map while playing as one of its people on GTA IV's or RDR1's map. 0 doesn't." )]
 	public static bool Minimap { get; set; } = true;
+
+	[ConVar( "rage.vitals", Help = "The player's health, the most it can be, and the same for their armour. The sandbox says so, for the games' own displays of it." )]
+	public static string Vitals { get; set; } = "";
 
 	[ConVar( "rage.fades", ConVarFlags.Saved, Help = "Lets parts of GTA IV's and RDR1's maps appear a little at a time instead of all at once. 0 doesn't." )]
 	public static bool Fades { get; set; } = true;
@@ -226,6 +229,8 @@ public sealed class RageSystem : GameObjectSystem<RageSystem>
 		{
 			// It's made from its model, which has to be there first
 			await Model.LoadAsync( Mounting.RageGameMount.ModelPath( source, weapon.Model ) );
+			// All of them in one frame would be a second of nothing moving
+			if ( weapons.Length > 1 ) await GameTask.DelayRealtime( 1 );
 			if ( !inventory.IsValid() ) return;
 			if ( GameObject.GetPrefab( $"mount://{source.Ident}/entities/weapons/{weapon.Model}.prefab" ) is { } prefab ) inventory.Pickup( prefab );
 		}
@@ -257,7 +262,7 @@ public sealed class RageSystem : GameObjectSystem<RageSystem>
 	}
 
 	RageLaw law;
-	const string NoLaw = "there are no police in Los Santos yet";
+	const string NoLaw = "there are no police on GTA V's maps yet";
 
 	/// <summary>Has the law of whichever map is open keep an eye on the player.</summary>
 	void UpdateLaw()

@@ -170,6 +170,27 @@ internal sealed class RageClip
 	/// </summary>
 	RageClip[] others = [];
 
+	/// <summary>One of the stretches that a long animation is kept in. It isn't there until it's been read.</summary>
+	/// <param name="start">Seconds into the whole.</param>
+	/// <param name="length">How long it takes.</param>
+	internal sealed class Stretch( float start, float length )
+	{
+		public float Start => start;
+		public float Length => length;
+		public RageClip Clip;
+	}
+	/// <summary>For a long one of Red Dead Redemption 2's, what plays one after another. If the next isn't there yet, the last one holds still.</summary>
+	Stretch[] stretches = [];
+	/// <summary>Seconds of those that come before it.</summary>
+	float ahead;
+
+	/// <summary>One that goes on for several stretches. The first of them has to be there.</summary>
+	public static RageClip Lasting( string name, uint hash, Stretch[] stretches )
+	{
+		var length = stretches[^1].Start + stretches[^1].Length;
+		return new() { Name = name, Hash = hash, stretches = stretches, Duration = length, Frames = (int)MathF.Round( length * stretches[0].Clip.FrameRate ) + 1 };
+	}
+
 	public RageClip() { }
 
 	/// <summary>One of GTA V's.</summary>
@@ -188,7 +209,7 @@ internal sealed class RageClip
 	RageClip Part( string name, uint hash, float start, float end )
 	{
 		var whole = !float.IsFinite( start ) || !float.IsFinite( end ) || start <= 0.001f && end >= Duration - 0.001f || end <= start;
-		return whole ? new RageClip { Name = name, Hash = hash, Looped = Looped, first = first, Frames = Frames, Duration = Duration, framesPerBlock = framesPerBlock, blocks = blocks, others = others } : Cut( name, hash, Math.Max( 0, start ), Math.Min( end, Duration ) );
+		return whole ? new RageClip { Name = name, Hash = hash, Looped = Looped, first = first, Frames = Frames, Duration = Duration, framesPerBlock = framesPerBlock, blocks = blocks, others = others, stretches = stretches, ahead = ahead } : Cut( name, hash, Math.Max( 0, start ), Math.Min( end, Duration ) );
 	}
 
 	/// <summary>Several that play at once, as one. The one with the most frames goes first.</summary>
@@ -203,13 +224,15 @@ internal sealed class RageClip
 	}
 
 	public float FrameRate => Duration > 0 && Frames > 1 ? (Frames - 1) / Duration : 30f;
-	public IEnumerable<(byte Track, ushort Bone)> Tracks => blocks.SelectMany( x => x.Keys ).Concat( others.SelectMany( x => x.Tracks ) ).Distinct();
+	public IEnumerable<(byte Track, ushort Bone)> Tracks => blocks.SelectMany( x => x.Keys ).Concat( others.SelectMany( x => x.Tracks ) ).Concat( stretches.Where( x => x.Clip is not null ).SelectMany( x => x.Clip.Tracks ) ).Distinct();
 	/// <remarks>Asked for every bone of everybody in every frame, so nothing may be made for it, which a lambda would.</remarks>
 	public bool Has( byte track, ushort bone = 0 )
 	{
 		if ( blocks.Length > 0 && blocks[0].ContainsKey( (track, bone) ) ) return true;
 		foreach ( var other in others )
 			if ( other.Has( track, bone ) ) return true;
+		foreach ( var stretch in stretches )
+			if ( stretch.Clip is { } clip && clip.Has( track, bone ) ) return true;
 		return false;
 	}
 	public bool HasTrack( byte track )
@@ -219,6 +242,8 @@ internal sealed class RageClip
 				if ( key.Track == track ) return true;
 		foreach ( var other in others )
 			if ( other.HasTrack( track ) ) return true;
+		foreach ( var stretch in stretches )
+			if ( stretch.Clip is { } clip && clip.HasTrack( track ) ) return true;
 		return false;
 	}
 
@@ -270,9 +295,11 @@ internal sealed class RageClip
 
 	/// <summary>Reads an animation dictionary (.wad, .wcdt, or the one inside a .was) into clips by name hash.</summary>
 	/// <param name="wanted">Which to read, by name. The rest are skipped, as decoding hundreds takes a while.</param>
-	public static List<RageClip> ReadDictionary( RageResource r, RageGame game, Action<string> report = null, Func<string, bool> wanted = null )
+	/// <param name="inside">If it's one of Red Dead Redemption 2's with several in it, the name of the one to read.</param>
+	public static List<RageClip> ReadDictionary( RageResource r, RageGame game, Action<string> report = null, Func<string, bool> wanted = null, string inside = null )
 	{
 		if ( game == RageGame.GtaV ) return Clip7Reader.ReadDictionary( r, report, wanted );
+		if ( game == RageGame.Rdr2 ) return Clip8Reader.ReadDictionary( r, report, wanted, inside: inside );
 		var result = new List<RageClip>();
 		var byPointer = new Dictionary<uint, RageClip>();
 		RageClip Get( uint pointer, uint hash )
@@ -387,7 +414,7 @@ internal sealed class RageClip
 	{
 		var rate = FrameRate;
 		var from = (int)MathF.Round( start * rate );
-		return new RageClip { Name = name, Hash = hash, Looped = Looped, first = first + from, Frames = Math.Clamp( (int)MathF.Round( end * rate ) - from + 1, 1, Math.Max( 1, Frames - from ) ), Duration = end - start, framesPerBlock = framesPerBlock, blocks = blocks, others = [.. others.Select( x => x.Cut( name, hash, start, end ) )] };
+		return new RageClip { Name = name, Hash = hash, Looped = Looped, first = first + from, Frames = Math.Clamp( (int)MathF.Round( end * rate ) - from + 1, 1, Math.Max( 1, Frames - from ) ), Duration = end - start, framesPerBlock = framesPerBlock, blocks = blocks, others = [.. others.Select( x => x.Cut( name, hash, start, end ) )], stretches = stretches, ahead = ahead + start };
 	}
 	/// <summary>How many frames of its data come before it.</summary>
 	int first;
@@ -527,6 +554,15 @@ internal sealed class RageClip
 			if ( Duration > 0 ) time = Math.Clamp( time / Duration, 0, 1 ) * own.Times % 1.0001f * own.Clip.Duration;
 			return own.Clip;
 		}
+		if ( stretches.Length > 0 )
+		{
+			time += ahead;
+			var now = stretches[0];
+			foreach ( var stretch in stretches ) if ( stretch.Start <= time + 0.0005f && stretch.Clip is not null ) now = stretch;
+			if ( now.Clip is not { } clip ) return this;
+			time = now.Length > 0 ? Math.Clamp( (time - now.Start) / now.Length, 0, 1 ) * clip.Duration : 0;
+			return clip;
+		}
 		if ( others.Length == 0 || blocks.Length > 0 && blocks[0].ContainsKey( (track, bone) ) ) return this;
 		foreach ( var other in others )
 		{
@@ -554,8 +590,8 @@ internal sealed class RageClip
 		return Raw( track, bone, b ) is { } to ? RQuat.Blend( first, new RQuat( to.X, to.Y, to.Z, to.W ).Normalized(), t ) : first;
 	}
 
-	public RVec3? PositionAtFrame( byte track, ushort bone, int frame ) => Raw( track, bone, frame )?.Xyz;
-	public RQuat? RotationAtFrame( byte track, ushort bone, int frame ) => Raw( track, bone, frame ) is { } q ? new RQuat( q.X, q.Y, q.Z, q.W ).Normalized() : null;
+	public RVec3? PositionAtFrame( byte track, ushort bone, int frame ) => stretches.Length > 0 ? Position( track, bone, frame / FrameRate ) : Raw( track, bone, frame )?.Xyz;
+	public RQuat? RotationAtFrame( byte track, ushort bone, int frame ) => stretches.Length > 0 ? Rotation( track, bone, frame / FrameRate ) : Raw( track, bone, frame ) is { } q ? new RQuat( q.X, q.Y, q.Z, q.W ).Normalized() : null;
 
 	/// <summary>A single number, not blended, since these can be switches.</summary>
 	public float? Value( byte track, ushort bone, float time )

@@ -130,8 +130,9 @@ internal sealed class WorldMap
 		{
 			var node = Nodes[root];
 			var far = node.Reach + MathF.Max( node.Half.X, MathF.Max( node.Half.Y, node.Half.Z ) );
-			var at = Array.FindIndex( Sizes, x => far <= x );
-			var (size, squares) = grids[at < 0 ? ^1 : at];
+			var at = 0;
+			while ( at < Sizes.Length - 1 && far > Sizes[at] ) at++;
+			var (size, squares) = grids[at];
 			var square = Square( node.Middle, size );
 			if ( !squares.TryGetValue( square, out var list ) ) squares[square] = list = [];
 			list.Add( root );

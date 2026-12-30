@@ -17,20 +17,16 @@ public sealed partial class Gta5Mount
 	readonly object worldLock = new();
 	WorldMap world;
 
-	internal override string WorldName => "Los Santos";
-	private protected override (string File, ResourceLoader Loader)? WorldScene => ("los_santos", new WorldSceneLoader<Gta5Mount>());
 	internal override float Sight => 8500;
 	/// <summary>It was made for the PCs and consoles of its time, and is full as it is.</summary>
 	internal override float Generous => 1;
 	internal override (byte, byte, byte) Sea => (24, 58, 68);
-	/// <summary>In front of Franklin's aunt's house.</summary>
-	internal override RVec3 WorldStart => new( -14, -1455, 31 );
 
 	/// <summary>
 	/// Pieces of the map that the game's missions bring in and take away, as they are when the story begins. Everything else like
 	/// that isn't there. Only its scripts know, so this is a list by hand.
 	/// </summary>
-	static readonly string[] AtTheStart = """
+	static readonly string[] AtTheStart = Named( """
 		airfield atriumglstatic bh1_08_carparkdoor bh1_16_doors_shut bh1_47_joshhse_unburnt bnkheist_apt_norm burnt_switch_off canyonriver01 canyonrvrshallow cargoship carwash_with_spinners
 		ch1_01_day ch1_02_open ch1_12_props_day chop_props coroner_int_on cs1_02_cf_offmission cs1_16_sheriff_cap cs3_05_water_grp1 cs3_07_mpgates cs5_4_trains des_farmhouse des_farmhs_start_occl
 		des_farmhs_startimap des_smash2_startimap des_stilthouse_imapstart dockcrane1 dt1_03_gr_closed dt1_05_fib2_normal dt1_05_hc_remove dt1_17_oldbill dt1_21_prop_lift_on facelobby farm farm_props
@@ -38,7 +34,20 @@ public sealed partial class Gta5Mount
 		methtrailer_grp1 occl_meth_grp1 occl_trailera_grp1 occl_trailerb_grp1 occl_trailerc_grp1 occl_trailerd_grp1 occl_trailere_grp1 pcranecont po1_08_mapcrane post_hiest_unload railing_start
 		rc12b_default sc1_01_oldbill sc1_14_oldbill sc1_21_stay_closed sc1_30_keep_closed scafstartimap sheriff_cap ship_occ_grp1 shr_int sp1_10_real_interior tankerexp_grp0 trailerparka_grp1
 		trailerparkb_grp1 trailerparkc_grp1 trailerparkd_grp1 trailerparke_grp1 trevorstrailer trevorstrailertrash trv1_trail_start v_tunnel_hole vb_29_day vb_30_day vb_33_dayprops vb_34_day vb_35_day vb_36_day
-		""".Split( [' ', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries );
+		""" );
+
+	/// <summary>
+	/// The rest of those that come with something solid, which the game lists along with everything else: what's left of a plane or a burnt
+	/// down farm, and shutters that are only closed for a mission. Without this one would walk into all of it without seeing anything.
+	/// </summary>
+	static readonly string[] NotYet = Named( """
+		bh1_16_refurb bh1_47_joshhse_burnt bnkheist_apt_dest canyonriver01_traincrash canyonrvrdeep carwash_without_spinners ch1_01_evening ch1_01_morning ch1_02_closed chemgrill_grp1 chophillskennel
+		coronertrash crashed_cargoplane cs3_05_water_grp2 des_farmhs_endimap des_smash2_endimap des_stilthouse_imapend des_stilthouse_rebuild dt1_03_shutter dt1_05_hc_end dt1_05_hc_req dt1_05_rubble
+		dt1_05_woffm facelobbyfake fakeint fakeint_boards farm_burnt farmint_cap fbi_repair fiblobbyfake gasstation_ipl_group2 hut05_open hut06_open id2_14_post_no_int jewel2fake koriztempwalls
+		kt_carwash_nobrush methtrailer_grp2 methtrailer_grp3 mic3_chopper_debris plane_crash_trench po1_01_race railing_end rc12b_fixed redcarpet sc1_27_cut scafendimap smboat sp1_10_fake_interior
+		sunkcargoship talklaugh_pipe tankercrash_grp1 tankercrash_grp2 tankerexp_grp1 tankerexp_grp3 trailerparka_grp2 trailerparkb_grp2 trailerparkc_grp2 trailerparkd_grp2 trailerparke_grp2
+		trevorstrailercollision ufo vb_29_night vb_30_night_shutter vb_33_night
+		""" );
 
 	internal override WorldMap ReadWorld()
 	{
@@ -48,15 +57,16 @@ public sealed partial class Gta5Mount
 			OpenMap();
 			var timer = System.Diagnostics.Stopwatch.StartNew();
 			var key = $"rage:{Ident}:world:v3:{store.Mark:x16}";
-			world = Try( "the saved map", () => LoadWorld( key ) );
+			// The other one is so small that it's put together in no time
+			world = InYankton ? null : Try( "the saved map", () => LoadWorld( key ) );
 			var saved = world is not null;
 			if ( !saved )
 			{
 				world = BuildWorld();
-				Try( "saving the map", () => { SaveWorld( key, world ); return true; } );
+				if ( !InYankton ) Try( "saving the map", () => { SaveWorld( key, world ); return true; } );
 			}
-			(world.Water, world.Places) = (Try( "its water", ReadWater, [] ), Places);
-			Say( $"{WorldName} is {world.Nodes.Length} placements of {world.Kinds.Length} models, {world.Rooms.Length} interiors and {world.Walls.Length} walls to hide behind. {(saved ? "It was saved from last time, and took" : "Worked out and saved for next time in")} {timer.Elapsed.TotalSeconds:0.0} s" );
+			(world.Water, world.Places) = InYankton ? ([], [.. Open.Places.Select( x => new WorldPlace( x.Name, new( x.X, x.Y, x.Z ), 0 ) )]) : (Try( "its water", ReadWater, [] ), Places);
+			Say( $"{WorldName} is {world.Nodes.Length} placements of {world.Kinds.Length} models, {world.Rooms.Length} interiors and {world.Walls.Length} walls to hide behind. {(saved ? "It was saved from last time, and took" : InYankton ? "Worked out in" : "Worked out and saved for next time in")} {timer.Elapsed.TotalSeconds:0.0} s" );
 			return world;
 		}
 	}
@@ -93,8 +103,8 @@ public sealed partial class Gta5Mount
 
 	WorldMap BuildWorld()
 	{
-		var usual = AtTheStart.SelectMany( x => new[] { x, x + "_lod" } ).Select( RageHash.Of ).ToHashSet();
-		var names = store.All( ".ymap" ).Select( x => x.Path[..^5] ).Distinct( StringComparer.OrdinalIgnoreCase ).Where( x => !IsApart( x ) ).ToArray();
+		var usual = InYankton ? PiecesOf( Open ) : AtTheStart.SelectMany( x => new[] { x, x + "_lod" } ).Select( RageHash.Of ).ToHashSet();
+		var names = store.All( ".ymap" ).Select( x => x.Path[..^5] ).Distinct( StringComparer.OrdinalIgnoreCase ).Where( x => !IsApart( x ) && (!InYankton || usual.Contains( RageHash.Of( x ) )) ).ToArray();
 		var pieces = new Piece7[names.Length];
 		SideBySide( names.Length, i => pieces[i] = store.Find( names[i], ".ymap" ) is { } file ? Try( file.Name, () => file.Take( r => Map7Reader.ReadPiece( r ) ) ) : null );
 		var there = pieces.Where( x => x is not null && (!x.Scripted || usual.Contains( x.Name )) ).ToList();
@@ -134,7 +144,7 @@ public sealed partial class Gta5Mount
 		return file is null ? null : new( file, kind.Hash, TexturesOf( kind.Textures ) ) { Tint = kind.Tint };
 	}
 
-	internal override Skies ReadSkies() => StateSkies.Read( name => Data( $"timecycle/w_{name}", ".xml" ) is { } file ? Encoding.UTF8.GetString( file.Read() ) : null );
+	internal override Skies ReadSkies() => StateSkies.Read( name => Data( $"timecycle/w_{name}", ".xml" ) is { } file ? Encoding.UTF8.GetString( file.Read() ) : null, (Open.Hour, Open.Weather) );
 	internal override (RageTexture, RageTexture) ReadSkyPictures()
 	{
 		if ( store.Find( "textures/skydome", ".ytd" ) is not { } file || Try( file.Name, () => TextureReader.ReadDictionary( file.ReadResource(), Game ) ) is not { } pictures ) return default;
@@ -148,7 +158,7 @@ public sealed partial class Gta5Mount
 
 	RdrField[] grass;
 	/// <summary>Over three hundred pieces that only have grass in them, twenty million tufts in all. The game's list says where each can be seen from.</summary>
-	internal override IReadOnlyList<RdrField> Fields => grass ??= Try<RdrField[]>( "its grass", () =>
+	internal override IReadOnlyList<RdrField> Fields => grass ??= InYankton ? [] : Try<RdrField[]>( "its grass", () =>
 	{
 		if ( Data( "gta5_cache_y", ".dat" ) is not { } cache ) return [];
 		var where = new Dictionary<uint, (RVec3 Min, RVec3 Max)>();
@@ -212,11 +222,12 @@ public sealed partial class Gta5Mount
 	Dictionary<uint, uint> grown;
 
 	/// <summary>Two parts across and three down, each cut into 64 pieces.</summary>
-	internal override MapSheet MapSheet => mapSheet ??= store.Find( "minimap_sea_0_0", ".ytd" ) is null ? null : new( StateSheet.West, StateSheet.North, StateSheet.Part / StateSheet.Cuts, StateSheet.Columns, StateSheet.Rows, ( x, y ) => StateSheet.Piece( SheetPart( x / StateSheet.Cuts, y / StateSheet.Cuts ), x, y ) )
-	{
-		Picture = name => name is null ? null : StateSheet.Mark( name ), Front = "ring", Arrow = "arrow",
-		Inner = 0.477f, Ring = 0.455f, ArrowSize = 0.24f, Near = 130, Far = 260, Empty = new Color( 0.231f, 0.286f, 0.318f )
-	};
+	internal override MapSheet MapSheet => mapSheet ??= (InYankton ? YanktonSheet() : store.Find( "minimap_sea_0_0", ".ytd" ) is null ? null : new( StateSheet.West, StateSheet.North, StateSheet.Part / StateSheet.Cuts, StateSheet.Columns, StateSheet.Rows, ( x, y ) => StateSheet.Piece( SheetPart( x / StateSheet.Cuts, y / StateSheet.Cuts ), x, y ) ))
+		is { } sheet ? sheet with
+		{
+			Picture = name => name is null ? null : StateSheet.Mark( name ), Front = "ring", Arrow = "arrow",
+			Inner = 0.477f, Ring = 0.455f, ArrowSize = 0.24f, Near = 130, Far = 260, Empty = InYankton ? new Color( 0.133f, 0.133f, 0.133f ) : new Color( 0.231f, 0.286f, 0.318f )
+		} : null;
 	MapSheet mapSheet;
 	(int Column, int Row, RageTexture Picture) sheetPart = (-1, -1, null);
 	/// <summary>One of the six it comes in. The next piece is almost always from the same.</summary>
@@ -242,7 +253,10 @@ public sealed partial class Gta5Mount
 		// the pieces are only for bullets, and those for a building's inside are listed as if it stood in the middle of the map.
 		var inside = map.Rooms.Select( x => x.Model ).ToHashSet();
 		const uint shots = 1;
-		var pieces = Data( "gta5_cache_y", ".dat" ) is { } cache ? Map7Reader.ReadSolids( cache.Read() ).Where( x => x.Layer != shots && !inside.Contains( x.Name ) ).ToArray() : [];
+		// Of the other map only what one version of it has
+		var there = InYankton ? SolidsOf( Open.Pieces ) : null;
+		if ( !InYankton ) inside.UnionWith( SolidsOf( NotYet ) );
+		var pieces = Data( "gta5_cache_y", ".dat" ) is { } cache ? Map7Reader.ReadSolids( cache.Read() ).Where( x => x.Layer != shots && !inside.Contains( x.Name ) && (there is null || there.Contains( x.Name )) ).ToArray() : [];
 		if ( pieces.Length == 0 ) Warn( "it doesn't say where the ground is" );
 		var nodes = ((PackedNodes)map.Nodes).All;
 		return new SolidMap( map, square =>
@@ -262,10 +276,13 @@ public sealed partial class Gta5Mount
 				if ( !kind.Solid || kind.IsFar || kind.Door ) continue;
 				var node = map.Nodes[i];
 				if ( node.Middle.X < x || node.Middle.X >= x + SolidMap.Size || node.Middle.Y < y || node.Middle.Y >= y + SolidMap.Size ) continue;
-				found.Add( new( $"{kind.Hash:x8}", () => FindWorldFile( kind ) is { File: var file } && file.Extension is ".ydr" or ".yft" ? Try( file.Name, () => { using var resource = file.OpenResource(); return RageBounds.ReadProp7( resource, file.Extension ); } ) : null, node.Position, node.Rotation, true ) );
+				found.Add( Prop( kind, node ) );
 			}
 			return found;
 		} );
+
+		// Apart from the loop above, as what it hands on would otherwise be made for everything in the city, wanted or not
+		SolidSource Prop( WorldKind kind, WorldNode node ) => new( $"{kind.Hash:x8}", () => FindWorldFile( kind ) is { File: var file } && file.Extension is ".ydr" or ".yft" ? Try( file.Name, () => { using var resource = file.OpenResource(); return RageBounds.ReadProp7( resource, file.Extension ); } ) : null, node.Position, node.Rotation, true );
 	}
 
 	internal override RoadMap ReadRoads()
@@ -277,8 +294,10 @@ public sealed partial class Gta5Mount
 
 	internal override WalkMap OpenWalks() => new( false, WalkTile.StateSize, WalkTile.StateNumber, number => store.Find( WalkTile.StateFile( number ), ".ynv" ) is { } file ? Try( file.Name, () => { using var resource = file.OpenResource(); return WalkTile.ReadState( resource ); } ) : null );
 
+	/// <summary>Both missions send everybody home before they go to North Yankton, so nobody's about there.</summary>
 	internal override Func<RVec3, Crowd> ReadPopulace()
 	{
+		if ( InYankton ) return null;
 		RageFile Level( string name ) => store.Find( $"x64/levels/gta5/{name}", ".ymt" ) ?? store.Find( $"levels/gta5/{name}", ".ymt" );
 		if ( Level( "zonebind" ) is not { } binds || Level( "popgroups" ) is not { } groups ) return null;
 		// Birds and fish are in the same groups, and those don't walk

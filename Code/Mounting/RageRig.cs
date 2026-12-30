@@ -9,7 +9,7 @@ namespace RageMounts.Mounting;
 /// them into each, a rig poses its renderer from a clip while it plays.
 /// </summary>
 /// <param name="controls">What moves their face, if it isn't animated bone by bone.</param>
-internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] names, FaceControls controls = null, Expressions7 expressions = null )
+internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] names, FaceControls controls = null, IExpressions expressions = null )
 {
 	static readonly Dictionary<string, RageRig> Known = new( StringComparer.OrdinalIgnoreCase );
 
@@ -32,7 +32,7 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 	public void Evaluate( RageClip clip, float time, RageClip face = null )
 	{
 		Read( clip, time, face, local );
-		expressions?.Work( skeleton, clip, time, local );
+		expressions?.Work( skeleton, clip, time, local, true, face );
 		Hang();
 	}
 
@@ -135,7 +135,7 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 	}
 
 	/// <summary>The bones of their back, from the hips up. Empty for what has none these games know.</summary>
-	public int[] Spine => spine ??= new[] { "Char_Spine Char_Spine1 Char_Spine2 Char_Spine3", "spine00 spine01 spine02 spine03", "SKEL_Spine_Root SKEL_Spine0 SKEL_Spine1 SKEL_Spine2 SKEL_Spine3" }
+	public int[] Spine => spine ??= new[] { "Char_Spine Char_Spine1 Char_Spine2 Char_Spine3", "spine00 spine01 spine02 spine03", "SKEL_Spine_Root SKEL_Spine0 SKEL_Spine1 SKEL_Spine2 SKEL_Spine3 SKEL_Spine4 SKEL_Spine5 SKEL_Spine6" }
 		.Select( x => x.Split( ' ' ).Select( skeleton.IndexOfName ).Where( i => i >= 0 ).ToArray() ).FirstOrDefault( x => x.Length > 1 ) ?? [];
 	int[] spine;
 
@@ -179,6 +179,42 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 		}
 	}
 
+	/// <summary>Which way a bone faces, in model space, if it faced the way their chest does as they were modelled.</summary>
+	public Vector3 Way( int bone )
+	{
+		bind ??= ModelFactory.BindPose( axes, skeleton );
+		// Which isn't straight ahead for all of them
+		front ??= Chest is null ? Vector3.Forward : Rotation.FromYaw( Way( bind[shoulders.Value.Left].Position - bind[shoulders.Value.Right].Position ).Yaw - 90 ).Forward;
+		return Bone( bone ).Rotation * bind[bone].Rotation.Inverse * front.Value;
+	}
+	Vector3? front;
+
+	/// <summary>Turns a bone and everything that hangs from it, around where it is, once they've been put together.</summary>
+	/// <param name="around">In model space.</param>
+	public void Turn( int bone, Vector3 around, float degrees )
+	{
+		if ( bone < 0 || MathF.Abs( degrees ) < 0.005f ) return;
+		var axis = axes.FromDirection( new RVec3( around.x, around.y, around.z ) );
+		var (s, c) = MathF.SinCos( degrees * MathF.PI / 360 );
+		var turn = new RQuat( axis.X * s, axis.Y * s, axis.Z * s, c );
+		var centre = pose[bone].Position;
+		foreach ( var i in From( bone ) ) pose[i] = (centre + turn.Rotate( pose[i].Position - centre ), (turn * pose[i].Rotation).Normalized());
+	}
+
+	/// <summary>
+	/// Has their fingers and neck as they are in an animation whenever another says nothing about them, which is nearly always in Red
+	/// Dead Redemption 2. As they were modelled, their hands are stretched out flat.
+	/// </summary>
+	internal void Unclench( RageClip hands )
+	{
+		if ( hands is null || relaxed is not null ) return;
+		var made = new RQuat?[skeleton.Bones.Length];
+		for ( var i = 0; i < made.Length; i++ )
+			if ( skeleton.Bones[i].Name is { } name && (name.Contains( "_Finger", StringComparison.Ordinal ) || name.StartsWith( "SKEL_Neck", StringComparison.Ordinal ) || name == "SKEL_Head") ) made[i] = hands.Rotation( TrackId.BoneRotation, skeleton.Bones[i].Id, 0 );
+		relaxed = made;
+	}
+	RQuat?[] relaxed;
+
 	/// <param name="inPlace">For someone who's being moved, how far the animation has turned them and whether they're in the air.</param>
 	/// <param name="under">How they are otherwise, for the bones it says nothing about. Only for games where that means something.</param>
 	void Read( RageClip clip, float time, RageClip face, (RVec3, RQuat)[] into, Layer? inPlace = null, (RVec3 Position, RQuat Rotation)[] under = null )
@@ -190,7 +226,7 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 			var bone = skeleton.Bones[i];
 			var position = clip?.Position( TrackId.BonePosition, bone.Id, time ) ?? face?.Position( TrackId.BonePosition, bone.Id, time ) ?? bone.Position;
 			var animated = clip?.Rotation( TrackId.BoneRotation, bone.Id, time ) ?? face?.Rotation( TrackId.BoneRotation, bone.Id, time );
-			var rotation = animated ?? bone.Rotation;
+			var rotation = animated ?? relaxed?[i] ?? bone.Rotation;
 			var (with, roll) = skeleton.Followers[i];
 			if ( with >= 0 && skeleton.Bones[with] is var leader && clip?.Rotation( TrackId.BoneRotation, leader.Id, time ) is { } led )
 			{

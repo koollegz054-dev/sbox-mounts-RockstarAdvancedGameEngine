@@ -110,7 +110,7 @@ public sealed partial class Gta5Mount
 
 	internal override List<SetModel> FindSet( CutsceneDescription scene, CutsceneSection section )
 	{
-		var chosen = Seen( Sights( section ), section.Offset );
+		var chosen = Seen( Sights( section ), section.Offset, scene.Name );
 		chosen.RemoveAll( p => section.Hidden.Any( h => h.Model is not null && RageHash.Of( h.Model ) == p.Thing.Type && (h.Position - p.Thing.Position).LengthSquared <= h.Radius * h.Radius ) );
 		var result = new List<SetModel>();
 		var missing = 0;
@@ -169,7 +169,8 @@ public sealed partial class Gta5Mount
 	/// away, each made of fewer things than the last, and which it uses depends on how far off it is.
 	/// </summary>
 	/// <param name="middle">Where the people are.</param>
-	List<(Placed7 Thing, float Size)> Seen( List<View> sights, RVec3 middle )
+	/// <param name="scene">What it's called, as two missions have a different idea of what's in North Yankton.</param>
+	List<(Placed7 Thing, float Size)> Seen( List<View> sights, RVec3 middle, string scene )
 	{
 		OpenMap();
 		var types = Types();
@@ -205,7 +206,11 @@ public sealed partial class Gta5Mount
 		foreach ( var (name, min, max) in boxes ) if ( sights.Exists( x => Holds( min, max, 0, x.At ) ) && Piece( name ) is { } piece ) pieces.Add( piece );
 		// What only a mission brings in isn't there, unless there's nothing else, as in the prologue
 		var usual = pieces.Where( x => !x.Scripted ).ToList();
-		if ( !usual.Exists( x => x.Things.Exists( t => t.IsReal && (t.Position - middle).LengthSquared < 45 * 45 ) ) ) usual = pieces;
+		if ( !usual.Exists( x => x.Things.Exists( t => t.IsReal && (t.Position - middle).LengthSquared < 45 * 45 ) ) )
+		{
+			var version = IsYankton( middle ) ? PiecesOf( VersionFor( scene ) ) : null;
+			usual = version is null ? pieces : [.. pieces.Where( x => !x.Scripted || version.Contains( x.Name ) )];
+		}
 		var byName = new Dictionary<uint, Map7>();
 		foreach ( var piece in usual ) byName[piece.Name] = piece;
 		foreach ( var piece in usual )

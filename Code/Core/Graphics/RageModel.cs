@@ -5,7 +5,7 @@ using System.Linq;
 namespace RageMounts.Core.Graphics;
 
 /// <summary>Which game something is from. The first two share most of their formats, and the third has its own.</summary>
-internal enum RageGame { GtaIv, Rdr1, GtaV }
+internal enum RageGame { GtaIv, Rdr1, GtaV, Rdr2 }
 
 internal sealed class RageBone
 {
@@ -139,6 +139,15 @@ internal sealed class RageMesh
 	public int Part;
 }
 
+/// <summary>
+/// What a texture about how something shines means: only how much, or as Red Dead Redemption 2 has it, how rough it is, how
+/// much light from all around gets there, and whether it's a metal.
+/// </summary>
+internal enum RageSurface : byte { Shine, Rough, Metal }
+
+/// <summary>The upper of the two layers Red Dead Redemption 2's guns are painted with, and the picture of where it is.</summary>
+internal sealed class RageOver { public string Colour, Bump, Surface, Mix; }
+
 internal sealed class RageMaterial
 {
 	public string Shader = "";
@@ -148,6 +157,12 @@ internal sealed class RageMaterial
 	/// one they have. See <see cref="Palettes7"/>.
 	/// </summary>
 	public string Palette, Tints;
+	/// <summary>For Red Dead Redemption 2, the three rows of its <see cref="Palette"/> that its texture mixes. See <see cref="Palettes8"/>.</summary>
+	public (byte First, byte Second, byte Third)? Rows;
+	/// <summary>What <see cref="Specular"/> says about it.</summary>
+	public RageSurface Surface;
+	/// <summary>For its guns, what's over that, and where.</summary>
+	public RageOver Over;
 	/// <summary>Whether the corners have the colours now.</summary>
 	public bool Tinted;
 	public bool Transparent, AlphaTest;
@@ -217,6 +232,12 @@ internal sealed class RageModel
 {
 	public string Name;
 	public RageSkeleton Skeleton;
+	/// <summary>
+	/// For clothes of Red Dead Redemption 2, which only say the numbers of the bones they're on: what each that a corner has
+	/// stands for. And bones they bring that nobody else has, with the number of the one those hang from.
+	/// </summary>
+	public ushort[] Tags;
+	public List<(RageSkeleton Bones, ushort At)> Brings = [];
 	public RageMaterial[] Materials = [];
 	/// <summary>Meshes per level of detail, most detailed first.</summary>
 	public List<List<RageMesh>> Lods = [];

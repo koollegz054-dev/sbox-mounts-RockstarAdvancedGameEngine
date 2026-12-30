@@ -107,7 +107,8 @@ public sealed class RageTraffic : Rung4
 			return (Roads: streets.Roads, Walks: streets.Walks, Who: source.ReadPopulace());
 		} ) );
 		if ( !this.IsValid() ) return;
-		if ( made.Roads is null || made.Who is null ) { Status = "the game's roads couldn't be read"; return; }
+		if ( made.Roads is null ) { Status = "the game's roads couldn't be read"; return; }
+		if ( made.Who is null ) { Status = "nobody lives here, as in the game"; return; }
 		(roads, walks, populace) = made;
 		ready = true;
 		source.Say( "traffic is on. The first people and vehicles take a moment to load" );

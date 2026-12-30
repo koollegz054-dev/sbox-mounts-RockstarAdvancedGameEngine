@@ -46,6 +46,8 @@ public sealed class RageWorld : Rung4
 
 	/// <summary>Which game's map this is, by the name of its mount.</summary>
 	[Property] public string Mount { get; set; } = "";
+	/// <summary>Which of the game's maps, if it has several.</summary>
+	[Property] public int Which { get; set; }
 
 	/// <summary>The one that's open, if any.</summary>
 	public static RageWorld Current { get; private set; }
@@ -197,6 +199,7 @@ public sealed class RageWorld : Rung4
 		context.Title = "Reading the map";
 		if ( await Sandbox.Mounting.Directory.Mount( Mount ) is not RageGameMount { IsMounted: true } mount || !await mount.PrepareAsync() ) { Log.Warning( $"'{Mount}' isn't installed, so its map can't be shown" ); return; }
 		game = mount;
+		game.Part = Which;
 		// It would only cover the little that's here at the start
 		if ( Scene.NavMesh is not null ) Scene.NavMesh.IsEnabled = false;
 		if ( await GameTask.RunInThreadAsync( () => mount.Try( mount.WorldName, mount.ReadWorld ) ) is not { } read || !this.IsValid() ) return;
@@ -215,7 +218,9 @@ public sealed class RageWorld : Rung4
 		ground = await WorldGround.Open( this );
 		if ( !this.IsValid() ) { Close(); return; }
 		MakeWater();
+		var air = Scene.GetAllComponents<WorldAir>().FirstOrDefault()?.Begin();
 		await Settle( context );
+		if ( air is not null ) await air;
 	}
 
 	/// <summary>Its roads, and where people can walk on it.</summary>

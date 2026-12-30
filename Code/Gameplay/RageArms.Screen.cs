@@ -24,17 +24,17 @@ internal sealed partial class RageArms
 		if ( hitMark > 0 )
 			foreach ( var way in Corners ) Line( painter, centre + way * 8 * scale, centre + way * 14 * scale, 2 * scale, Color.White.WithAlpha( Math.Min( 1, hitMark * 6 ) ) );
 
-		if ( body.Game != RageGame.Rdr1 )
+		switch ( body.Game )
 		{
-			if ( Five ) Upper( painter, size ); else Corner( painter, size, scale );
-			if ( dialing ) Ring( painter, size );
-			return;
+			case RageGame.GtaIv: Corner( painter, size, scale ); return;
+			case RageGame.GtaV: Upper( painter, size ); if ( dialing ) Ring( painter, size ); return;
+			case RageGame.Rdr2: Kept( painter, size ); if ( dialing ) { Rose( painter, size ); return; } break;
+			default: Counter( painter, size, scale ); if ( dialing ) { Wheel( painter, size ); return; } break;
 		}
-		Counter( painter, size, scale );
-		if ( dialing ) { Wheel( painter, size ); return; }
 		if ( !focused && eye.Left > 0.99f ) return;
 		// Until they've found out
 		if ( focused && !DeadEye.Known ) Say( painter, $"{Input.GetButtonOrigin( "use" ).ToUpperInvariant()} puts a mark on whoever you point at. Fire to shoot them all", 18 * scale, new Vector2( centre.x + 262 * scale, size.y - 66 * scale ), Color.White.WithAlpha( 0.9f ) );
+		if ( !ShowsEye ) return;
 		// How much more of Dead Eye there is
 		var bar = new Rect( centre.x - 90 * scale, size.y - 46 * scale, 180 * scale, 7 * scale );
 		Block( painter, bar, Color.Black.WithAlpha( 0.5f ) );
@@ -45,7 +45,7 @@ internal sealed partial class RageArms
 	{
 		var colour = (onSomebody ? new Color( 0.92f, 0.16f, 0.12f ) : Color.White).WithAlpha( 0.9f * play.Steady );
 		var dark = Color.Black.WithAlpha( 0.55f * play.Steady );
-		if ( body.Game == RageGame.Rdr1 )
+		if ( Frontier )
 		{
 			// A single dot, with a ring around it for a shotgun
 			if ( spec.Pellets > 1 ) { painter.Fill = colour; painter.Ring( centre, 28 * scale, 30 * scale ); }

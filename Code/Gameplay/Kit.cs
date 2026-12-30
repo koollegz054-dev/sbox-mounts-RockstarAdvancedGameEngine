@@ -57,11 +57,11 @@ internal sealed class Kit
 	static WeaponVoice VoiceOf( RageGameMount source, WeaponSpec spec )
 	{
 		var (script, things) = source.Sounds.Lists;
-		return spec is not null ? WeaponVoice.Of( spec, things, script ) : source.Game switch { RageGame.Rdr1 => WeaponVoice.Fists( things ), RageGame.GtaV => WeaponVoice.Five( null, things, script ), _ => WeaponVoice.Of( null, things, script ) };
+		return spec is not null ? WeaponVoice.Of( spec, things, script ) : source.Game switch { RageGame.Rdr1 => WeaponVoice.Fists( things ), RageGame.GtaV => WeaponVoice.Five( null, things, script ), RageGame.Rdr2 => WeaponVoice.Red( null, things, script ), _ => WeaponVoice.Of( null, things, script ) };
 	}
 
 	/// <summary>What a sound in an animation is called in the game's list. GTA IV's animations only have those roughly, so they're looked up.</summary>
-	public uint Heard( RageGameMount body, Cue cue ) => cue.Sound == 0 ? 0 : body.Game switch { RageGame.GtaIv => body.Sounds.Lists.Script.Near( cue.Sound ), RageGame.GtaV => Voice?.Handled( cue.Sound ) ?? cue.Sound, _ => WeaponVoice.Heard( cue ) };
+	public uint Heard( RageGameMount body, Cue cue ) => cue.Sound == 0 ? 0 : body.Game switch { RageGame.GtaIv => body.Sounds.Lists.Script.Near( cue.Sound ), RageGame.GtaV or RageGame.Rdr2 => Voice?.Handled( cue.Sound ) ?? cue.Sound, _ => WeaponVoice.Heard( cue ) };
 
 	/// <summary>Every sound in what they do with it.</summary>
 	IEnumerable<uint> Cues( RageGameMount body )
@@ -90,6 +90,8 @@ internal sealed class Kit
 			(RageGame.GtaIv, true) => new Rotation( -0.0817f, 0.0246f, 0.7019f, 0.7071f ),
 			(RageGame.GtaV, false) => new Rotation( 0.461f, -0.4653f, 0.56f, 0.5063f ),
 			(RageGame.GtaV, true) => new Rotation( 0.4653f, -0.4653f, 0.594f, 0.4624f ),
+			(RageGame.Rdr2, false) => new Rotation( 0.4236f, -0.4264f, 0.594f, 0.5346f ),
+			(RageGame.Rdr2, true) => new Rotation( 0.5636f, -0.4038f, 0.5777f, 0.4306f ),
 			(_, false) => new Rotation( 0, -0.6428f, 0, 0.766f ),
 			_ => new Rotation( 0.0984f, -0.5314f, -0.0761f, 0.8379f )
 		};

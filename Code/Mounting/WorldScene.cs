@@ -14,12 +14,16 @@ internal sealed class WorldSceneLoader<T> : SceneLoader<T> where T : RageGameMou
 	/// <summary>Metres between the places people start at, so they don't stand in each other.</summary>
 	const float Apart = 1.5f;
 
-	public override string Title => Host.WorldName;
+	/// <summary>Which of the game's maps, if it has several.</summary>
+	public int Part { get; init; }
+
+	public override string Title => Host.NameOf( Part );
 	protected override Texture GetThumbnail() => Host.WorldPicture();
 
 	protected override void BuildScene()
 	{
-		new GameObject( true, Host.WorldName ).AddComponent<RageWorld>().Mount = Host.Ident;
+		var world = new GameObject( true, Host.NameOf( Part ) ).AddComponent<RageWorld>();
+		(world.Mount, world.Which) = (Host.Ident, Part);
 
 		var sun = new GameObject( true, "Sun" ) { WorldRotation = Rotation.From( 46, 32, 0 ) };
 		var light = sun.AddComponent<DirectionalLight>();
@@ -38,12 +42,13 @@ internal sealed class WorldSceneLoader<T> : SceneLoader<T> where T : RageGameMou
 		var lens = air.AddComponent<Tonemapping>();
 		(lens.Mode, lens.AutoExposureEnabled, lens.MinimumExposure, lens.MaximumExposure, lens.Rate) = (Tonemapping.TonemappingMode.HableFilmic, true, 2, 2, 10);
 		air.AddComponent<ColorAdjustments>();
-		air.AddComponent<WorldAir>().Mount = Host.Ident;
+		var weather = air.AddComponent<WorldAir>();
+		(weather.Mount, weather.Which) = (Host.Ident, Part);
 
 		for ( var i = 0; i < 4; i++ )
 		{
 			var beside = new RVec3( (i % 2) * Apart, Host.Axes == RageAxes.ZUp ? i / 2 * Apart : 0, Host.Axes == RageAxes.ZUp ? 0 : i / 2 * Apart );
-			new GameObject( true, "Start" ) { WorldPosition = ModelFactory.ToVector( Host.Axes.Position( Host.WorldStart + beside ) ) }.AddComponent<SpawnPoint>();
+			new GameObject( true, "Start" ) { WorldPosition = ModelFactory.ToVector( Host.Axes.Position( Host.StartOf( Part ) + beside ) ) }.AddComponent<SpawnPoint>();
 		}
 	}
 }

@@ -19,6 +19,8 @@ internal sealed class Stride
 	public float Duration { get; }
 	/// <summary>Whether to leave out the height it carries them to, because gravity takes care of that.</summary>
 	public bool Airborne { get; init; }
+	/// <summary>For one that goes round but doesn't end quite as it begins, how long it takes to ease from one into the other. The animation goes on for at least that long.</summary>
+	public float Seam { get; init; }
 	/// <summary>Inches a second, on average.</summary>
 	public float Speed { get; }
 	/// <summary>Degrees it turns them by, to the left if it's more than nothing.</summary>
@@ -28,6 +30,8 @@ internal sealed class Stride
 	/// <summary>For the ones that repeat, how far their own beginning is from the beginning of a pair of steps.</summary>
 	public float Shift { get; private set; }
 
+	public RageAxes Axes { get; }
+
 	readonly (float X, float Y)[] path;
 	readonly float[] turned;
 	/// <summary>Which way they're heading where this starts, going by the whole animation.</summary>
@@ -35,7 +39,7 @@ internal sealed class Stride
 
 	public Stride( RageClip clip, RageAxes axes, float from = 0, float to = float.MaxValue )
 	{
-		(Clip, From, Duration) = (clip, from, Math.Max( 0.03f, Math.Min( to, clip.Duration ) - from ));
+		(Clip, From, Duration, Axes) = (clip, from, Math.Max( 0.03f, Math.Min( to, clip.Duration ) - from ), axes);
 		var count = (int)MathF.Ceiling( Duration * Rate ) + 1;
 		(path, turned) = (new (float, float)[count], new float[count]);
 		var last = 0f;
@@ -280,6 +284,8 @@ internal sealed class MoveSet
 	public Stride Roll { get; private init; }
 	/// <summary>What they do when left standing.</summary>
 	public Stride[] Fidgets { get; private init; } = [];
+	/// <summary>How long they stand still before the next of those, with one as nine seconds and up to fourteen more.</summary>
+	public float Restless { get; private init; } = 1;
 	/// <summary>All of it again, crouched. Null if they can't.</summary>
 	public MoveSet Crouched { get; private init; }
 	/// <summary>Moving any way while facing another, for when they're aiming at something. Null if they can't.</summary>
@@ -290,7 +296,7 @@ internal sealed class MoveSet
 	/// <summary>Animation files with everything in them, best first, and what the names in each start with.</summary>
 	/// <param name="style">What GTA IV's or V's list of people says this one moves like.</param>
 	/// <param name="carry">What they have in their hands.</param>
-	public static (string File, string Prefix)[] Files( RageGame game, string style, bool woman, bool lead, Carry carry = Carry.Nothing ) => game == RageGame.GtaV ? Five( style, woman ) : carry != Carry.Nothing ? Armed( game, style, woman, carry ) : game == RageGame.GtaIv
+	public static (string File, string Prefix)[] Files( RageGame game, string style, bool woman, bool lead, Carry carry = Carry.Nothing ) => game == RageGame.Rdr2 ? [] : game == RageGame.GtaV ? Five( style, woman ) : carry != Carry.Nothing ? Armed( game, style, woman, carry ) : game == RageGame.GtaIv
 		? [.. new[] { style, woman ? "move_f@generic" : null, "move_player", "jump_std", "climb_std", "playidles_std" }.Where( x => !string.IsNullOrEmpty( x ) ).Distinct( StringComparer.OrdinalIgnoreCase ).Select( x => (x, "") )]
 		: woman ? [("fema", "fema_"), ("fema_idl0", "fema_"), ("gent", "gent_")]
 		: lead ? [("gent", "gent_"), ("gent_idl0", "gent_")] : [("gped", "gped_"), ("gped_idl0", "gped_"), ("gent", "gent_")];
@@ -308,7 +314,7 @@ internal sealed class MoveSet
 	];
 
 	/// <summary>Whether an animation is one of those that could be used, going by its name. RDR1 keeps hundreds of others with them.</summary>
-	public static bool Wanted( RageGame game, string name, Carry carry = Carry.Nothing ) => game != RageGame.Rdr1
+	public static bool Wanted( RageGame game, string name, Carry carry = Carry.Nothing ) => game == RageGame.Rdr2 ? !name.EndsWith( "_add" ) && !name.EndsWith( "_ref" ) && !name.StartsWith( "turn_" ) : game != RageGame.Rdr1
 		|| (Is( name, "hnd" ) || carry == Carry.Long && Is( name, "rfl" ) || carry == Carry.Pistol && Is( name, "ptl" ) || carry == Carry.Thrown && Is( name, "dyn" )) && !name.EndsWith( "_sub" ) && !name.EndsWith( "__subtract" ) && !name.EndsWith( "_add" ) && (name.EndsWith( "_stn_mid_for_fir" ) || !Rest.Any( name.Contains ));
 	static bool Is( string name, string what ) => name.Contains( $"_nor_{what}_" ) || name.Contains( $"_crc_{what}_" );
 	/// <summary>Animations with a gun in hand that aren't about getting anywhere.</summary>
@@ -321,7 +327,7 @@ internal sealed class MoveSet
 		var files = Files( game, style, woman, lead, carry ).Where( x => x.File is not null ).Select( x => (Clips: read( x.File ) ?? [], x.Prefix) ).ToArray();
 		var missing = new List<string>();
 		Finder From( params string[] names ) => new( [.. names.Where( x => x is not null ).Select( x => (read( x ) ?? [], "") )], axes, missing );
-		var set = game == RageGame.GtaV
+		var set = game == RageGame.Rdr2 ? Red( read, skeleton, axes, legs, missing, style, woman, carry ) : game == RageGame.GtaV
 			? Five( new Finder( files, axes, missing ), From( style is null ? null : $"{style.Replace( "move_", "move_stealth@" )}@unarmed@core", "move_stealth@generic@core" ), From( style is null ? null : $"{style}_idles@generic", "move_m@generic_idles@std" ),
 				carry == Carry.Nothing ? null : From( "move_strafe@generic" ), carry == Carry.Nothing ? null : From( "move_strafe@stealth", "move_stealth@generic@core" ), Burden.Of( held, read ) )
 			: game == RageGame.GtaIv
@@ -421,6 +427,186 @@ internal sealed class MoveSet
 				Gaits = [.. Any( low, 1, "walk" ), .. Any( low, 2, "run" )]
 			}
 		};
+	}
+
+	// ---- Red Dead Redemption 2, where every pace is a file of its own and only some of the characters have all of them
+
+	/// <summary>Whoever plays the older of its two leads came to a halt straight ahead, and was asked to do that for everybody.</summary>
+	const string Halts = "mech_loco_m@character@john_marston";
+
+	/// <param name="style">Where the files with how this one walks begin.</param>
+	static MoveSet Red( Func<string, List<RageClip>> read, RageSkeleton skeleton, RageAxes axes, Legs legs, List<string> missing, string style, bool woman, Carry carry )
+	{
+		string[] ways = [.. new[] { style, woman ? "mech_loco_f@generic" : null, "mech_loco_m@generic" }.Where( x => x is not null ).Distinct()];
+		var known = new Dictionary<string, List<RageClip>>();
+		// One or two were never finished and only have somebody's legs
+		List<RageClip> File( string name ) => known.TryGetValue( name, out var clips ) ? clips : known[name] = [.. (read( name ) ?? []).Where( x => x.Tracks.Count( t => t.Track == TrackId.BoneRotation ) > 40 )];
+		// Everything's called the same in each of them, so they're looked through one at a time
+		Finder In( IEnumerable<string> files ) => new( [.. files.Distinct().Select( x => (File( x ), "") )], axes, missing );
+		Finder On( string stance, string pace, params string[] more ) => In( [.. ways.Select( x => $"{x}@{stance}@unarmed@{pace}" ), .. more] );
+		Stride Once( Stride whole ) => whole is null ? null : Pair( whole, skeleton, axes, legs );
+
+		// Walking with something in hand is an animation of all of them for only a few of its paces, and the rest is only what their arms do then
+		var what = carry switch { Carry.Pistol => "shortarms|revolver", Carry.Long or Carry.Heavy => "longarms|rifle", _ => null };
+		var arms = what is null ? null : Arms( skeleton );
+		string Held( string stance, string pace ) => $"mech_weapons_{what.Split( '|' )[0]}@loco@arthur@{stance}@{what.Split( '|' )[1]}@{pace}";
+		RageClip Holding( string stance, string pace ) => what is null ? null : File( Held( stance, pace ) ).FirstOrDefault( x => x.Name == (pace == "idle" ? "idle" : "move") );
+		Stride With( Stride stride, RageClip over ) => stride is null || over is null ? stride : new( stride.Clip.With( over, arms ), axes, stride.From, stride.From + stride.Duration ) { Airborne = stride.Airborne, Seam = stride.Seam };
+
+		Stride Gait( string stance, string pace )
+		{
+			if ( Holding( stance, pace ) is { } armed ) return Once( new Stride( armed, axes ) );
+			return With( Once( On( stance, pace, $"{Halts}@{stance}@unarmed@{pace}", $"mech_loco_m@character@arthur@{stance}@unarmed@{pace}" ).One( "move" ) ), Holding( stance, "idle" ) );
+		}
+		Stride Still( string stance )
+		{
+			if ( Holding( stance, "idle" ) is { } armed ) return new Stride( armed, axes );
+			var found = On( stance, "idle", $"mech_loco_m@character@arthur@{stance}@unarmed@idle" ).One( "idle" );
+			// Their fingers are in another, which is the same otherwise
+			if ( found is null || stance != "normal" || !found.Clip.Tracks.Any( x => x.Bone == 0 ) || File( "mech_loco_m@character@arthur@normal@unarmed@idle_inspection" ).FirstOrDefault( x => x.Name == "idle" ) is not { } hands ) return found;
+			return new Stride( found.Clip.With( hands, [.. skeleton.Bones.Where( x => x.Name.Contains( "_Finger", StringComparison.Ordinal ) ).Select( x => x.Id )] ), axes, found.From, found.From + found.Duration );
+		}
+		// The game has them shift about all the time, and there are others for a gun in one hand or in both
+		Stride[] Fidgets()
+		{
+			const string from = "mech_loco_m@character@arthur@fidgets@";
+			string[] shifts = ["weight_shift_a", "weight_shift_b", "weight_shift_c", "weight_shift_d"];
+			var small = In( [$"{from}normal@unarmed@_variations@subtle"] );
+			var with = carry switch { Carry.Pistol => "pistol", Carry.Long or Carry.Heavy => "rifle", _ => null };
+			if ( with is null )
+				return carry != Carry.Nothing ? [] : Mixed( [.. small.Any( shifts ), .. small.Any( "look_down", "hip_stretch" )],
+					[.. small.Any( "big_exhale", "both_shoulder_roll", "l_neck_roll", "l_shoulder_roll", "r_neck_roll", "r_hand_stretch" ), .. In( [$"{from}normal@unarmed"] ).Any( "neck_adjust_a", "scratch_cheek_left_a", "scratch_neck_left_a", "scratch_nose_right_a", "shoulder_roll_left_a", "wrist_shake_right_a" )] );
+			var own = In( [$"{from}normal@{with}@_variations@subtle"] );
+			return Mixed( [.. small.Any( shifts ).Select( x => With( x, Holding( "normal", "idle" ) ) )], with == "pistol" ? [.. own.Any( "r_hand_roll", "r_hand_roll_b", "r_hand_roll_c", "r_hand_stretch", "r_hand_stretch_b" ), .. In( [$"{from}glances@pistol"] ).Any( "left", "up_right" )]
+				: own.Any( "inhale", "l_shoulder_roll", "r_shoulder_roll", "shoulder_roll", "shoulder_shrug", "shoulder_shrug_b", "l_grip_finger_stretch" ) );
+		}
+		// One and then the other, as the next is never far from the last
+		static Stride[] Mixed( Stride[] one, Stride[] other ) => [.. Enumerable.Range( 0, Math.Max( one.Length, other.Length ) ).SelectMany( i => new[] { one.Length > 0 ? one[i % one.Length] : null, other.ElementAtOrDefault( i ) } ).OfType<Stride>()];
+		Stride[] Starts( string pace, Stride gait )
+		{
+			var on = On( "normal", pace, $"mech_loco_m@character@arthur@normal@unarmed@{pace}" );
+			Stride[] found = [.. new[] { "start_fwd_0", "start_left_-135", "start_right_135", "start_back_left_-180", "start_back_right_180", "start_left_-45", "start_right_45" }.Select( x => on.One( x ) ).OfType<Stride>()];
+			// They keep on going for seconds once they have, and that's what the rest is for
+			return [.. found.Select( x => With( Going( x, gait ), Holding( "normal", "idle" ) ) )];
+		}
+		Stride[] Stops( string pace, params string[] names )
+		{
+			var on = In( [.. ways.Select( x => $"{x}@normal@unarmed@{pace}" ).Where( x => !x.Contains( "@arthur@" ) ), $"{Halts}@normal@unarmed@{pace}"] );
+			return [.. on.Any( names ).Select( x => With( Halted( x ), Holding( "normal", "idle" ) ) )];
+		}
+
+		var idle = Still( "normal" );
+		Stride[] gaits = [.. new[] { Gait( "normal", "walk" ), Gait( "normal", "run" ), Gait( "normal", "sprint" ) }.OfType<Stride>()];
+		var (walk, run) = (gaits.ElementAtOrDefault( 0 ), gaits.ElementAtOrDefault( 1 ));
+		var leaps = In( ["mech_jump@unarmed@base@short"] );
+		var still = Holding( "normal", "idle" );
+		// They're off the ground this long after they've begun, and there's nothing for coming down but going on
+		const float off = 0.19f, up = 195;
+		Leap Jump( string how, Stride next ) => new( With( leaps.One( how, 0, off ), still ), With( leaps.One( how, off, 0.95f, airborne: true ), still ), next is null ? null : new Stride( next.Clip, axes, next.From, next.From + Math.Min( 0.3f, next.Duration ) ), up );
+		var crouching = Still( "crouch" );
+		return new()
+		{
+			Idle = idle,
+			Gaits = gaits,
+			Starts = [Starts( "walk", walk ), Starts( "run", run )],
+			Stops = [Stops( "walk", "stop_quick_l_0", "stop_quick_r_0" ), Stops( "run", "stop_quick_l", "stop_quick_r" ), Stops( "run", "stop_l", "stop_r" )],
+			Turns = [],
+			Leaps = [Whole( Jump( "walk_lf", idle ) ), Whole( Jump( "walk_lf", walk ), Jump( "walk_rf", walk ) ), Whole( Jump( "run_lf", run ), Jump( "run_rf", run ) )],
+			Fall = With( In( ["mech_fall@unarmed"] ).One( "fall_loop_med", airborne: true ), still ),
+			Fidgets = woman ? [] : Fidgets(),
+			Restless = 0.3f,
+			Aim = carry == Carry.Nothing ? null : RedAim( In, Once, "", carry, idle ),
+			Crouched = crouching is null ? null : new()
+			{
+				Idle = crouching,
+				Gaits = [.. new[] { Gait( "crouch", "walk" ), Gait( "crouch", "run" ) }.OfType<Stride>()],
+				Aim = carry == Carry.Nothing ? null : RedAim( In, Once, "crouch@", carry, crouching )
+			}
+		};
+	}
+
+	/// <summary>Everything that hangs from either shoulder.</summary>
+	static HashSet<ushort> Arms( RageSkeleton skeleton )
+	{
+		var found = new HashSet<int>();
+		for ( var i = 0; i < skeleton.Bones.Length; i++ )
+			if ( skeleton.Bones[i].Name is "SKEL_L_Clavicle" or "SKEL_R_Clavicle" || found.Contains( skeleton.Bones[i].Parent ) ) found.Add( i );
+		return [.. found.Select( x => skeleton.Bones[x].Id )];
+	}
+
+	/// <summary>
+	/// Everybody only ever goes at an angle here, and straight on is half to the left and half to the right. There are two for every
+	/// corner, as their hips can be turned one way or the other for it, so each counts for its own side of that corner.
+	/// </summary>
+	static AimMoves RedAim( Func<IEnumerable<string>, Finder> look, Func<Stride, Stride> once, string low, Carry carry, Stride idle )
+	{
+		var held = carry is Carry.Long or Carry.Heavy ? "2h@rifle" : "1h@pistol";
+		var on = look( [$"mech_strafe@cowboy@{low}{held}@moving", $"mech_strafe@cowboy@{held}@moving"] );
+		(float, Stride)[] Ways( string pace ) => [.. new[] { ("fwd_-45", 44.9f), ("left_-45", 45.1f), ("left_-135", 134.9f), ("bwd_-135", 135.1f), ("bwd_135", -135.1f), ("right_135", -134.9f), ("right_45", -45.1f), ("fwd_45", -44.9f) }
+			.Select( x => (x.Item2, once( on.One( $"{pace}_strafe_{x.Item1}" ) )) ).Where( x => x.Item2 is not null )];
+		return idle is null ? null : new( idle, Ways( "walk" ), Ways( "run" ), null, null );
+	}
+
+	/// <summary>
+	/// One pair of steps out of an animation that goes on for a lot of them. No two are quite alike, so it's the one that ends the
+	/// most like it began.
+	/// </summary>
+	static Stride Pair( Stride whole, RageSkeleton skeleton, RageAxes axes, Legs legs )
+	{
+		const float rate = 30;
+		var clip = whole.Clip;
+		var count = (int)(whole.Duration * rate);
+		if ( whole.Duration < 0.8f || legs.Both.Length < 2 ) return whole;
+		int[] parts = [.. legs.Both.SelectMany( x => new[] { x.Knee, x.Toe } ), .. new[] { "SKEL_L_Hand", "SKEL_R_Hand", "SKEL_L_Forearm", "SKEL_R_Forearm", "SKEL_Head" }.Select( skeleton.IndexOfName ).Where( x => x >= 0 )];
+		var places = new RVec3[count + 1][];
+		for ( var i = 0; i <= count; i++ ) places[i] = [.. parts.Select( x => legs.Place( x, clip, whole.From + i / rate ) )];
+		float Off( int a, int b )
+		{
+			var sum = 0f;
+			for ( var k = 0; k < parts.Length; k++ ) sum += (places[a][k] - places[b][k]).LengthSquared;
+			return sum;
+		}
+		// How long a pair takes, which is how soon they're all back where they were. The next few after that are as good, and hold two or three.
+		var shortest = (int)(0.38f * rate);
+		var sums = new float[Math.Max( 0, Math.Min( count - 2, (int)(1.6f * rate) ) - shortest + 1 )];
+		if ( sums.Length < 3 ) return whole;
+		for ( var k = 0; k < sums.Length; k++ )
+		{
+			var by = shortest + k;
+			for ( var i = 0; i + by <= count; i++ ) sums[k] += Off( i, i + by );
+			sums[k] /= count - by + 1;
+		}
+		var usual = sums.Average();
+		var length = shortest + (Enumerable.Range( 1, sums.Length - 2 ).Where( k => sums[k] < usual * 0.4f && sums[k] <= sums[k - 1] && sums[k] <= sums[k + 1] ).Select( x => (int?)x ).FirstOrDefault() ?? Array.IndexOf( sums, sums.Min() ));
+		var (from, to, best) = (0, length, float.MaxValue);
+		for ( var by = length - 2; by <= length + 2; by++ )
+			for ( var i = 1; i + by < Math.Max( length + 3, count - 6 ) && i + by < count; i++ )
+				// Where they're going has to fit too, not only where they are
+				if ( Off( i, i + by ) + Off( i - 1, i + by - 1 ) + Off( i + 1, Math.Min( count, i + by + 1 ) ) is var off && off < best ) (from, to, best) = (i, i + by, off);
+		return new Stride( clip, axes, whole.From + from / rate, whole.From + to / rate ) { Seam = Math.Clamp( (count - to) / rate, 0, 0.22f ) };
+	}
+
+	/// <summary>A start, up to when it has turned them as far as it does and has them going about as fast as they will.</summary>
+	static Stride Going( Stride start, Stride gait )
+	{
+		var end = start.Duration;
+		var full = (gait?.Speed ?? start.Speed) * 0.85f;
+		for ( var t = 0.45f; t < start.Duration; t += 1 / 30f )
+		{
+			var (x, y) = start.Moved( t - 0.1f, t );
+			if ( MathF.Abs( start.Turn - start.TurnedBy( t ) ) > 4 || MathF.Sqrt( x * x + y * y ) < full * 0.1f ) continue;
+			end = Math.Min( end, t + 0.15f );
+			break;
+		}
+		return new Stride( start.Clip, start.Axes, start.From, start.From + end );
+	}
+
+	/// <summary>A halt, without the seconds they go on standing there.</summary>
+	static Stride Halted( Stride stop )
+	{
+		var end = stop.Duration;
+		while ( end > 0.5f && stop.Moved( end - 0.1f, end ) is var (x, y) && x * x + y * y < 0.06f ) end -= 1 / 30f;
+		return new Stride( stop.Clip, stop.Axes, stop.From, stop.From + Math.Min( stop.Duration, end + 0.45f ) );
 	}
 
 	static AimMoves RdrAim( Finder on, string stance, string what )

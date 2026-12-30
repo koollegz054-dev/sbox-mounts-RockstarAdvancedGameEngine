@@ -15,9 +15,12 @@ internal sealed class Drawable7Reader
 	const int MaxBones = 1024, MaxIndices = 3_000_000, MaxVertices = 1_000_000;
 
 	readonly RageResource r;
-	readonly bool enhanced;
+	/// <summary>Whether it's from the Enhanced edition, or from Red Dead Redemption 2, which came a year before that and has most of it the same way.</summary>
+	readonly bool enhanced, red;
+	/// <summary>For Red Dead's clothes, which don't have the bones they're on, the numbers of all that the model does say it's on. Null for anything else.</summary>
+	List<ushort> tags;
 
-	Drawable7Reader( RageResource resource ) { r = resource; enhanced = Texture7Reader.IsEnhanced( resource ); }
+	Drawable7Reader( RageResource resource ) { r = resource; (enhanced, red) = (Texture7Reader.IsEnhanced( resource ), resource.IsRed); }
 
 	/// <summary>A single model (.ydr).</summary>
 	public static RageModel ReadDrawable( RageResource resource, string name )
@@ -33,7 +36,7 @@ internal sealed class Drawable7Reader
 	public static IEnumerable<(uint Hash, RageModel Model)> ReadEach( RageResource resource, string name, Action<string> report = null, IReadOnlySet<uint> only = null )
 	{
 		var reader = new Drawable7Reader( resource );
-		var hashes = resource.U32( resource.Root + 0x20, "drawable hashes" ) is var at and not 0 ? resource.Items32( at, resource.U16( resource.Root + 0x28 ), "drawable hashes" ) : [];
+		var hashes = resource.U32( resource.Root + 0x20, "drawable hashes" ) is var at and not 0 ? resource.Items32( at, resource.U16( resource.Root + (resource.IsRed ? 0x38u : 0x28) ), "drawable hashes" ) : [];
 		var drawables = resource.Array64( resource.Root + 0x30, "drawables" );
 		if ( hashes.Length != drawables.Length ) throw new RageFormatException( $"{name}: {hashes.Length} names for {drawables.Length} drawables" );
 		for ( var i = 0; i < drawables.Length; i++ )
@@ -42,12 +45,44 @@ internal sealed class Drawable7Reader
 			RageModel model;
 			try
 			{
+				reader.tags = resource.IsRed ? [] : null;
 				model = reader.Drawable( drawables[i], $"{name}_{hashes[i]:x8}", null );
-				reader.Lights( drawables[i] + 0xB0, model );
+				if ( resource.IsRed ) { model.Tags = [.. reader.tags]; reader.Bring( drawables[i], model ); }
+				else reader.Lights( drawables[i] + 0xB0, model );
 			}
 			catch ( RageFormatException e ) { report?.Invoke( $"{name} drawable {i}: {e.Message}" ); continue; }
 			yield return (hashes[i], model);
 		}
+	}
+
+	/// <summary>The bones that a piece of somebody has itself: a hat's brim, each of somebody's braids, or everything a face can move. Each lot says which bone it hangs from.</summary>
+	void Bring( uint p, RageModel model )
+	{
+		void Add( uint skeleton )
+		{
+			if ( skeleton != 0 && Skeleton( skeleton ) is { } bones ) model.Brings.Add( (bones, r.U16( skeleton + 0x62, "what it hangs from" )) );
+		}
+		Add( r.U32( p + 0x18, "skeleton" ) );
+		if ( r.U32( p + 0xA0, "more bones" ) is var more and not 0 ) for ( var i = 0u; i < Math.Min( r.U32( p + 0x9C, "how many more bones" ), 64 ); i++ ) Add( r.U32( more + i * 8, "more bones" ) );
+	}
+
+	/// <summary>Which bones the clothes in a dictionary of Red Dead Redemption 2 hang on, by their numbers.</summary>
+	/// <param name="which">The hash of the one to look at, or 0 for all of them.</param>
+	public static HashSet<ushort> BonesUsed( RageResource resource, uint which )
+	{
+		var reader = new Drawable7Reader( resource );
+		var result = new HashSet<ushort>();
+		var hashes = resource.U32( resource.Root + 0x20, "drawable hashes" ) is var at and not 0 ? resource.Items32( at, resource.U16( resource.Root + 0x38 ), "drawable hashes" ) : [];
+		var drawables = resource.Array64( resource.Root + 0x30, "drawables" );
+		for ( var i = 0; i < drawables.Length; i++ )
+		{
+			if ( drawables[i] == 0 || which != 0 && (i >= hashes.Length || hashes[i] != which) ) continue;
+			for ( uint lod = 0; lod < 4; lod++ )
+				if ( resource.U32( drawables[i] + 0x50 + lod * 8, "lod" ) is var models and not 0 )
+					foreach ( var p in resource.Array64( models, "lod models", 1024 ) )
+						if ( p != 0 && resource.U32( p + 0x28, "bones used" ) is var list and not 0 ) result.UnionWith( reader.Numbers16( list, (int)(resource.U32( p + 0x30, "bone" ) & 0xFF) ) );
+		}
+		return result;
 	}
 
 	/// <summary>Something that can break (.yft): a whole model, and the pieces it comes apart in. What only a piece has is put where it hangs.</summary>
@@ -55,10 +90,12 @@ internal sealed class Drawable7Reader
 	{
 		var reader = new Drawable7Reader( resource );
 		var root = resource.Root;
-		var drawable = resource.U32( root + 0x30, "fragment drawable" );
+		var drawable = resource.U32( root + (resource.IsRed ? 0x20u : 0x30), "fragment drawable" );
 		if ( drawable == 0 ) drawable = resource.U32( root + 0xF8, "fragment drawable" );
 		if ( drawable == 0 ) throw new RageFormatException( $"{name}: fragment has no drawable" );
 		var model = reader.Drawable( drawable, name, null );
+		// Red Dead's is laid out in another way from here on, and nothing here breaks
+		if ( resource.IsRed ) return model;
 		reader.Lights( root + 0x110, model );
 		var physics = resource.U32( root + 0xF0, "fragment physics" );
 		var whole = physics == 0 ? 0 : resource.U32( physics + 0x10, "fragment physics" );
@@ -161,7 +198,7 @@ internal sealed class Drawable7Reader
 
 	RageSkeleton Skeleton( uint p )
 	{
-		var bones = r.U32( p + 0x20, "bones" );
+		var bones = r.U32( p + (red ? 0x28u : 0x20), "bones" );
 		int count = r.U16( p + 0x5E, "bone count" );
 		if ( count == 0 || bones == 0 ) return null;
 		if ( count > MaxBones ) throw new RageFormatException( $"skeleton has {count} bones" );
@@ -170,12 +207,12 @@ internal sealed class Drawable7Reader
 		{
 			var b = bones + (uint)i * 80;
 			var q = r.Vec4( b, "bone rotation" );
-			int parent = (short)r.U16( b + 0x32, "bone parent" );
+			int parent = (short)r.U16( b + (red ? 0x46u : 0x32), "bone parent" );
 			if ( parent >= i ) throw new RageFormatException( $"bone {i} comes before its parent" );
 			result[i] = new RageBone
 			{
-				Name = r.String( r.U32( b + 0x38, "bone name" ) ) ?? $"bone_{i}",
-				Id = r.U16( b + 0x44, "bone id" ),
+				Name = r.String( r.U32( b + (red ? 0x30u : 0x38), "bone name" ) ) ?? $"bone_{i}",
+				Id = r.U16( b + (red ? 0x4Au : 0x44), "bone id" ),
 				Parent = Math.Max( parent, -1 ),
 				Position = r.Vec3( b + 0x10, "bone position" ),
 				Rotation = new RQuat( q.X, q.Y, q.Z, q.W ).Normalized()
@@ -189,17 +226,31 @@ internal sealed class Drawable7Reader
 	{
 		var geometries = r.Array64( p + 8, "geometries", 4096 );
 		var mapping = r.U32( p + 0x20, "shader mapping" );
-		var binding = r.U32( p + 0x28, "bone" );
+		// Red Dead's clothes list the bones they use in between
+		var at = red ? 0x30u : 0x28;
+		var binding = r.U32( p + at, "bone" );
 		var bone = (int)(binding >> 24);
 		// Clothes don't always say which bones there are, as whoever wears them has those
 		var skinned = (binding >> 8 & 0xFF) != 0;
 		// Its lowest byte says whether it's only for shadows, reflections and the like
-		if ( (r.U16( p + 0x2C, "what it's drawn for" ) & 0xFF) is var mask and not 0 && (mask & 1) == 0 ) return;
+		if ( (r.U16( p + at + 4, "what it's drawn for" ) & 0xFF) is var mask and not 0 && (mask & 1) == 0 ) return;
 		if ( skeleton is not null && bone >= skeleton.Bones.Length ) bone = 0;
+		var own = red && r.U32( p + 0x28, "bones used" ) is var list and not 0 ? Numbers16( list, (int)(binding & 0xFF) ) : [];
+		if ( tags is not null )
+		{
+			// Each of its models has a list of its own, and here there's one for all of it
+			for ( var i = 0; i < own.Length; i++ )
+			{
+				var place = tags.IndexOf( own[i] );
+				if ( place < 0 ) { place = tags.Count; tags.Add( own[i] ); }
+				own[i] = (ushort)place;
+			}
+			if ( bone < own.Length ) bone = own[bone];
+		}
 		for ( var i = 0; i < geometries.Length; i++ )
 		{
 			if ( geometries[i] == 0 ) continue;
-			var mesh = Geometry( geometries[i], skinned );
+			var mesh = Geometry( geometries[i], skinned, own );
 			if ( mesh is null ) continue;
 			mesh.Material = mapping == 0 ? 0 : r.U16( mapping + (uint)i * 2, "shader mapping" );
 			mesh.Bone = bone;
@@ -207,29 +258,43 @@ internal sealed class Drawable7Reader
 		}
 	}
 
-	RageMesh Geometry( uint p, bool skinned )
+	ushort[] Numbers16( uint pointer, int count )
 	{
-		uint vb = r.U32( p + 0x18, "vertex buffer" ), ib = r.U32( p + 0x38, "index buffer" );
+		var bytes = r.Slice( pointer, count * 2, "bones used" );
+		var result = new ushort[count];
+		for ( var i = 0; i < count; i++ ) result[i] = BinaryPrimitives.ReadUInt16LittleEndian( bytes[(i * 2)..] );
+		return result;
+	}
+
+	/// <param name="own">The numbers of the bones the model lists, or none.</param>
+	RageMesh Geometry( uint p, bool skinned, ushort[] own )
+	{
+		uint vb = r.U32( p + (red ? 8u : 0x18), "vertex buffer" ), ib = r.U32( p + (red ? 0x10u : 0x38), "index buffer" );
 		if ( vb == 0 || ib == 0 ) return null;
-		var palettePointer = r.U32( p + 0x68, "bone palette" );
-		var palette = new ushort[palettePointer == 0 ? 0 : r.U16( p + 0x72, "bone palette" )];
-		for ( var i = 0; i < palette.Length; i++ ) palette[i] = r.U16( palettePointer + (uint)i * 2, "bone palette" );
+		var palettePointer = r.U32( p + (red ? 0x18u : 0x68), "bone palette" );
+		ushort[] palette;
+		// Red Dead doesn't say how long it is. No corner has more than a byte to say which it means.
+		if ( red ) palette = palettePointer != 0 ? Numbers16( palettePointer, Math.Min( 256, r.Available( palettePointer ) / 2 ) ) : own;
+		else palette = palettePointer == 0 ? [] : Numbers16( palettePointer, r.U16( p + 0x72, "bone palette" ) );
 		netted = [];
 		var vertices = Vertices( vb, p, skinned, palette );
 		var count = (int)Math.Min( r.U32( ib + 8, "index count" ), int.MaxValue );
-		if ( count == 0 ) count = (int)Math.Min( r.U32( p + 0x58, "index count" ), int.MaxValue );
-		return new RageMesh { Vertices = vertices, Skinned = skinned, Loose = netted, Indices = Indices( r.U32( ib + (enhanced ? 0x18u : 0x10u), "index data" ), count, vertices.Length ) };
+		if ( count == 0 && !red ) count = (int)Math.Min( r.U32( p + 0x58, "index count" ), int.MaxValue );
+		var wide = red && r.U16( ib + 12, "index size" ) == 4;
+		return new RageMesh { Vertices = vertices, Skinned = skinned, Loose = netted, Indices = Indices( r.U32( ib + (enhanced ? 0x18u : 0x10u), "index data" ), count, vertices.Length, wide ) };
 	}
 
-	Run<int> Indices( uint p, int count, int vertices )
+	Run<int> Indices( uint p, int count, int vertices, bool wide )
 	{
 		if ( count is < 0 or > MaxIndices ) throw new RageFormatException( $"geometry has {count} indices" );
-		var data = r.Slice( p, count * 2, "index data" );
+		var data = r.Slice( p, count * (wide ? 4 : 2), "index data" );
 		var result = Run<int>.Rent( count / 3 * 3 );
 		var used = 0;
 		for ( var i = 0; i + 2 < count; i += 3 )
 		{
-			int a = BinaryPrimitives.ReadUInt16LittleEndian( data[(i * 2)..] ), b = BinaryPrimitives.ReadUInt16LittleEndian( data[(i * 2 + 2)..] ), c = BinaryPrimitives.ReadUInt16LittleEndian( data[(i * 2 + 4)..] );
+			int a, b, c;
+			if ( wide ) (a, b, c) = (BinaryPrimitives.ReadInt32LittleEndian( data[(i * 4)..] ) & int.MaxValue, BinaryPrimitives.ReadInt32LittleEndian( data[(i * 4 + 4)..] ) & int.MaxValue, BinaryPrimitives.ReadInt32LittleEndian( data[(i * 4 + 8)..] ) & int.MaxValue);
+			else (a, b, c) = (BinaryPrimitives.ReadUInt16LittleEndian( data[(i * 2)..] ), BinaryPrimitives.ReadUInt16LittleEndian( data[(i * 2 + 2)..] ), BinaryPrimitives.ReadUInt16LittleEndian( data[(i * 2 + 4)..] ));
 			if ( Math.Max( a, Math.Max( b, c ) ) >= vertices ) throw new RageFormatException( $"index is past {vertices} vertices" );
 			if ( a == b || b == c || a == c ) continue;
 			(result[used], result[used + 1], result[used + 2]) = (a, b, c);
@@ -242,6 +307,8 @@ internal sealed class Drawable7Reader
 	const int Position = 0, Weights = 1, Bones = 2, Normal = 3, Colour = 4, Colour2 = 5, Place = 6, Place2 = 7, Place3 = 8, Tangent = 14;
 	/// <summary>Where each of them is among the 52 things that corners in the Enhanced edition can have.</summary>
 	static readonly int[] Slots = [0, 16, 20, 4, 24, 25, 28, 29, 30, 31, 32, 33, 34, 35, 8, 12];
+	/// <summary>Where Red Dead's have four more bones a corner is on, and how much of it each has.</summary>
+	const int MoreWeights = 17, MoreBones = 21;
 
 	/// <summary>What the first edition's numbers for how something's stored are in the Enhanced one, and how many bytes each takes.</summary>
 	static readonly (byte Kind, byte Size)[] Kinds = [(0, 0), (34, 4), (41, 4), (10, 8), (0, 16), (16, 8), (6, 12), (2, 16), (30, 4), (28, 4), (31, 4), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0)];
@@ -254,6 +321,7 @@ internal sealed class Drawable7Reader
 		long count;
 		int stride;
 		uint data;
+		int moreWeights = -1, moreBones = -1;
 		if ( enhanced )
 		{
 			count = r.U32( vb + 8, "vertex count" );
@@ -262,6 +330,8 @@ internal sealed class Drawable7Reader
 			var layout = r.Slice( r.U32( vb + 0x38, "vertex layout" ), 320, "vertex layout" );
 			for ( var i = 0; i < 16; i++ )
 				if ( (kinds[i] = layout[260 + Slots[i]]) != 0 ) offsets[i] = (int)BinaryPrimitives.ReadUInt32LittleEndian( layout[(Slots[i] * 4)..] );
+			if ( red && layout[260 + MoreWeights] != 0 && layout[260 + MoreBones] != 0 )
+				(moreWeights, moreBones) = ((int)BinaryPrimitives.ReadUInt32LittleEndian( layout[(MoreWeights * 4)..] ), (int)BinaryPrimitives.ReadUInt32LittleEndian( layout[(MoreBones * 4)..] ));
 		}
 		else
 		{
@@ -285,32 +355,39 @@ internal sealed class Drawable7Reader
 		}
 		if ( count > MaxVertices || stride is < 12 or > 512 ) throw new RageFormatException( $"vertex buffer is {count}x{stride}" );
 		if ( offsets[Position] < 0 ) throw new RageFormatException( "vertices have no position" );
+		// Red Dead has all of the positions first, then all of the next, and so on. Where each starts is already how many bytes in.
+		Span<int> steps = stackalloc int[16];
 		for ( var i = 0; i < 16; i++ )
-			if ( offsets[i] >= 0 && offsets[i] + SizeOf( kinds[i] ) > stride ) throw new RageFormatException( $"vertex layout doesn't fit {stride} bytes" );
+		{
+			if ( offsets[i] < 0 ) continue;
+			steps[i] = red ? SizeOf( kinds[i] ) : stride;
+			if ( red ? offsets[i] + count * steps[i] > count * stride : offsets[i] + SizeOf( kinds[i] ) > stride ) throw new RageFormatException( $"vertex layout doesn't fit {stride} bytes" );
+		}
+
+		if ( moreWeights >= 0 && Math.Max( moreWeights, moreBones ) + count * 4 > count * stride ) throw new RageFormatException( $"vertex layout doesn't fit {stride} bytes" );
 
 		var bytes = r.Slice( data, checked( (int)count * stride ), "vertex data" );
 		var result = Run<RageVertex>.Rent( (int)count );
 		var loose = new List<int>();
 		for ( var i = 0; i < count; i++ )
 		{
-			var v = bytes.Slice( i * stride, stride );
 			ref var o = ref result[i];
-			o.Position = Element( v, offsets[Position], kinds[Position] ).Xyz;
+			o.Position = Element( bytes, offsets[Position] + i * steps[Position], kinds[Position] ).Xyz;
 			if ( !o.Position.IsFinite ) throw new RageFormatException( $"vertex {i} has an invalid position" );
-			if ( offsets[Normal] >= 0 ) o.Normal = Element( v, offsets[Normal], kinds[Normal] ).Xyz;
-			if ( offsets[Tangent] >= 0 ) o.Tangent = Element( v, offsets[Tangent], kinds[Tangent] );
-			if ( offsets[Place] >= 0 ) { var uv = Element( v, offsets[Place], kinds[Place] ); o.U = uv.X; o.V = uv.Y; }
+			if ( offsets[Normal] >= 0 ) o.Normal = Element( bytes, offsets[Normal] + i * steps[Normal], kinds[Normal] ).Xyz;
+			if ( offsets[Tangent] >= 0 ) o.Tangent = Element( bytes, offsets[Tangent] + i * steps[Tangent], kinds[Tangent] );
+			if ( offsets[Place] >= 0 ) { var uv = Element( bytes, offsets[Place] + i * steps[Place], kinds[Place] ); o.U = uv.X; o.V = uv.Y; }
 			o.R = o.G = o.B = o.A = o.Over = 255;
-			if ( offsets[Place2] >= 0 ) { var uv = Element( v, offsets[Place2], kinds[Place2] ); o.U2 = uv.X; o.V2 = uv.Y; }
+			if ( offsets[Place2] >= 0 ) { var uv = Element( bytes, offsets[Place2] + i * steps[Place2], kinds[Place2] ); o.U2 = uv.X; o.V2 = uv.Y; }
 			// How much of the sky's light gets there, and how much of what lamps give off
-			if ( offsets[Colour] >= 0 ) { (o.R, o.G, o.B, o.A) = Four( v, offsets[Colour] ); o.Over = Math.Max( o.R, o.G ); }
-			if ( offsets[Colour2] >= 0 ) (_, o.Green2, o.Blue2, _) = Four( v, offsets[Colour2] );
+			if ( offsets[Colour] >= 0 ) { (o.R, o.G, o.B, o.A) = Four( bytes, offsets[Colour] + i * steps[Colour] ); o.Over = Math.Max( o.R, o.G ); }
+			if ( offsets[Colour2] >= 0 ) (_, o.Green2, o.Blue2, _) = Four( bytes, offsets[Colour2] + i * steps[Colour2] );
 			// The furthest trees have how big they are there instead
-			if ( offsets[Place3] >= 0 && offsets[Tangent] < 0 ) { var uv = Element( v, offsets[Place3], kinds[Place3] ); o.Tangent = new( uv.X, uv.Y, 0, 1 ); }
+			if ( offsets[Place3] >= 0 && offsets[Tangent] < 0 ) { var uv = Element( bytes, offsets[Place3] + i * steps[Place3], kinds[Place3] ); o.Tangent = new( uv.X, uv.Y, 0, 1 ); }
 			if ( !skinned || offsets[Weights] < 0 || offsets[Bones] < 0 ) continue;
 
-			(o.Weight0, o.Weight1, o.Weight2, o.Weight3) = Four( v, offsets[Weights] );
-			var (a, b, c, d) = Four( v, offsets[Bones] );
+			(o.Weight0, o.Weight1, o.Weight2, o.Weight3) = Four( bytes, offsets[Weights] + i * steps[Weights] );
+			var (a, b, c, d) = Four( bytes, offsets[Bones] + i * steps[Bones] );
 			// Cloth that hangs loose says here which of its own corners it's between, and not which bones
 			if ( Math.Max( Math.Max( a, b ), Math.Max( c, d ) ) == 255 )
 			{
@@ -320,10 +397,41 @@ internal sealed class Drawable7Reader
 			}
 			o.Bone0 = Bone( palette, a, o.Weight0 ); o.Bone1 = Bone( palette, b, o.Weight1 );
 			o.Bone2 = Bone( palette, c, o.Weight2 ); o.Bone3 = Bone( palette, d, o.Weight3 );
+			if ( moreWeights >= 0 )
+			{
+				var weights = bytes.Slice( moreWeights + i * 4, 4 );
+				var on = bytes.Slice( moreBones + i * 4, 4 );
+				for ( var k = 0; k < 4; k++ ) if ( weights[k] > 0 ) Squeeze( ref o, Bone( palette, on[k], weights[k] ), weights[k] );
+			}
 			if ( o.Weight0 + o.Weight1 + o.Weight2 + o.Weight3 == 0 ) o.Weight0 = 255;
+			else if ( red ) MakeWhole( ref o );
 		}
 		if ( loose.Count > 0 ) Hang( result, loose );
 		return result;
+	}
+
+	/// <summary>Puts a corner on another bone, in place of the one that has the least of it. There's only room for four.</summary>
+	static void Squeeze( ref RageVertex o, byte bone, byte weight )
+	{
+		var least = Math.Min( Math.Min( o.Weight0, o.Weight1 ), Math.Min( o.Weight2, o.Weight3 ) );
+		if ( weight <= least ) return;
+		if ( o.Weight3 == least ) (o.Bone3, o.Weight3) = (bone, weight);
+		else if ( o.Weight2 == least ) (o.Bone2, o.Weight2) = (bone, weight);
+		else if ( o.Weight1 == least ) (o.Bone1, o.Weight1) = (bone, weight);
+		else (o.Bone0, o.Weight0) = (bone, weight);
+	}
+
+	/// <summary>What was left out has to go to the others, or a corner would be drawn towards the ground by however much it's lacking.</summary>
+	static void MakeWhole( ref RageVertex o )
+	{
+		int all = o.Weight0 + o.Weight1 + o.Weight2 + o.Weight3;
+		if ( all == 255 ) return;
+		int a = o.Weight0 * 255 / all, b = o.Weight1 * 255 / all, c = o.Weight2 * 255 / all, d = o.Weight3 * 255 / all, left = 255 - a - b - c - d;
+		if ( a >= b && a >= c && a >= d ) a += left;
+		else if ( b >= c && b >= d ) b += left;
+		else if ( c >= d ) c += left;
+		else d += left;
+		(o.Weight0, o.Weight1, o.Weight2, o.Weight3) = ((byte)a, (byte)b, (byte)c, (byte)d);
 	}
 
 	/// <summary>Those of the last mesh that hang on a net.</summary>
@@ -368,6 +476,7 @@ internal sealed class Drawable7Reader
 			2 => new( F( s, 0 ), F( s, 1 ), F( s, 2 ), F( s, 3 ) ),
 			6 => new( F( s, 0 ), F( s, 1 ), F( s, 2 ), 0 ),
 			10 => new( H( s, 0 ), H( s, 1 ), H( s, 2 ), H( s, 3 ) ),
+			24 => Tenths( BinaryPrimitives.ReadUInt32LittleEndian( s ) ),
 			16 => new( F( s, 0 ), F( s, 1 ), 0, 0 ),
 			28 or 30 => new( s[0] / 255f, s[1] / 255f, s[2] / 255f, s[3] / 255f ),
 			31 => new( S( s, 0 ), S( s, 1 ), S( s, 2 ), S( s, 3 ) ),
@@ -376,6 +485,9 @@ internal sealed class Drawable7Reader
 			_ => throw new RageFormatException( $"vertex element type {kind} isn't supported" )
 		};
 	}
+
+	/// <summary>Three numbers from -1 to 1 in ten bits each, and which way round it goes in the last two.</summary>
+	static RVec4 Tenths( uint x ) => new( (x & 1023) / 511.5f - 1, (x >> 10 & 1023) / 511.5f - 1, (x >> 20 & 1023) / 511.5f - 1, x >> 30 == 0 ? -1 : 1 );
 
 	RageMaterial[] Materials( uint group, Dictionary<string, RageTexture> textures )
 	{
@@ -419,7 +531,7 @@ internal sealed class Drawable7Reader
 	/// </summary>
 	RageMaterial EnhancedShader( uint p )
 	{
-		var material = new RageMaterial { Shader = Shaders7.NameOf( r.U32( p, "shader name" ) ) };
+		var material = new RageMaterial { Shader = red ? Shaders8.NameOf( r.U32( p, "shader name" ) ) : Shaders7.NameOf( r.U32( p, "shader name" ) ) };
 		var order = 0f;
 		uint blocks = r.U32( p + 8, "shader values" ), slots = r.U32( p + 0x10, "shader textures" ), list = r.U32( p + 0x20, "shader parameters" );
 		if ( list != 0 )
@@ -431,7 +543,11 @@ internal sealed class Drawable7Reader
 				if ( (where & 3) == 0 )
 				{
 					var slot = where >> 2 & 0xFF;
-					if ( slot < slotCount && slots != 0 && r.U32( slots + slot * 8, "shader texture" ) is var texture and not 0 ) Assign( material, what, Texture7Reader.ReadName( r, texture ) );
+					if ( slot < slotCount && slots != 0 && r.U32( slots + slot * 8, "shader texture" ) is var texture and not 0 )
+					{
+						if ( red ) AssignRed( material, what, Texture7Reader.ReadName( r, texture ) );
+						else Assign( material, what, Texture7Reader.ReadName( r, texture ) );
+					}
 				}
 				else if ( (where & 3) == 3 && (PaintNames.Contains( what ) || Numbers.Contains( what ) || what == OrderName) && (where >> 2 & 0x3F) is var block && block < blockCount && blocks != 0 && r.U32( blocks + block * 8, "shader values" ) is var values and not 0 )
 				{
@@ -442,7 +558,8 @@ internal sealed class Drawable7Reader
 				}
 			}
 		}
-		Shaders7.Classify( material, r.U8( p + 0x39, "draw bucket" ), order );
+		if ( red ) Shaders8.Classify( material, r.U8( p + 0x39, "draw bucket" ) );
+		else Shaders7.Classify( material, r.U8( p + 0x39, "draw bucket" ), order );
 		return material;
 	}
 
@@ -475,6 +592,31 @@ internal sealed class Drawable7Reader
 	static readonly uint[] TintNames = Hashes( "TintPaletteSampler", "TintPaletteTex" );
 	// What the other edition calls this isn't known, only what that comes to
 	static readonly uint[] PaletteNames = [RageHash.Of( "TextureSamplerDiffPal" ), 0x340F6E97];
+
+	static readonly uint[] RedColours = Hashes( "diffusetex", "diffusetexture_layer0", "lyr0diffusetex" ), RedBumps = Hashes( "bumptex", "bumptexture_layer0", "lyr0normaltex" ), RedSurfaces = Hashes( "speculartex", "materialmapatexture_layer0", "lyr0materialatex" );
+	static readonly uint RedPalette = RageHash.Of( "albedopalettetex" ), RedTints = RageHash.Of( "tintpalettetex" ), RedOver = RageHash.Of( "lyr1diffusetex" ), RedMix = RageHash.Of( "controltexturetex" ), RedOverSurface = RageHash.Of( "lyr1materialatex" ), RedOverBump = RageHash.Of( "lyr1normaltex" );
+
+	/// <summary>The same for Red Dead Redemption 2.</summary>
+	static void AssignRed( RageMaterial m, uint what, string texture )
+	{
+		if ( texture is null || texture.StartsWith( "givemechecker", StringComparison.OrdinalIgnoreCase ) ) return;
+		if ( what == RedPalette ) m.Palette = texture;
+		else if ( what == RedTints ) m.Tints = texture;
+		else if ( what == RedOver ) (m.Over ??= new()).Colour = texture;
+		else if ( what == RedOverBump ) (m.Over ??= new()).Bump = texture;
+		else if ( what == RedOverSurface ) (m.Over ??= new()).Surface = texture;
+		else if ( what == RedMix ) (m.Over ??= new()).Mix = texture;
+		else
+		{
+			var role = RedColours.Contains( what ) ? 'c' : RedBumps.Contains( what ) ? 'n' : RedSurfaces.Contains( what ) ? 's' : ' ';
+			var called = Shaders8.RoleOf( texture );
+			// What it's called wins, unless it's another layer's
+			if ( called != ' ' && (role != ' ' || m.Shader.StartsWith( "ped_", StringComparison.Ordinal )) ) role = called;
+			if ( role == 'c' ) m.Diffuse ??= texture;
+			else if ( role == 'n' ) m.Normal ??= texture;
+			else if ( role == 's' ) m.Specular ??= texture;
+		}
+	}
 
 	static void Assign( RageMaterial m, uint what, string texture )
 	{

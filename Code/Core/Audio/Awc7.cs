@@ -198,7 +198,7 @@ internal static class Awc7
 	}
 
 	/// <summary>Four bits a sample, in pages that each start with where to carry on from.</summary>
-	static short[] Unpack( ReadOnlySpan<byte> data, int samples )
+	internal static short[] Unpack( ReadOnlySpan<byte> data, int samples )
 	{
 		var result = new short[Math.Min( samples, data.Length * 2 )];
 		var made = 0;

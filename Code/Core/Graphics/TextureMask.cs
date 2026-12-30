@@ -39,11 +39,15 @@ internal static class TextureMask
 		return new RageTexture { Name = source.Name, Width = source.Width, Height = source.Height, Mips = 1, Format = RageTextureFormat.Bgra8, Data = result };
 	}
 
-	/// <summary>Unpacks a DXT picture into blue, green, red and how solid it is.</summary>
+	/// <summary>Whether <see cref="Unpack"/> knows a format. The newer ones are only for a graphics card to read.</summary>
+	public static bool Opens( RageTextureFormat format ) => format is RageTextureFormat.Dxt1 or RageTextureFormat.Dxt3 or RageTextureFormat.Dxt5;
+
+	/// <summary>Unpacks a DXT picture into blue, green, red and how solid it is. There's nothing to see of one that's anything else.</summary>
 	/// <param name="into">What to put it in if there's something that's big enough, or null for something new.</param>
 	public static byte[] Unpack( RageTextureFormat format, int width, int height, ReadOnlySpan<byte> data, byte[] into = null )
 	{
 		var result = into ?? new byte[width * height * 4];
+		if ( !Opens( format ) ) { Array.Clear( result, 0, width * height * 4 ); return result; }
 		var block = new byte[64];
 		var size = format == RageTextureFormat.Dxt1 ? 8 : 16;
 		var at = 0;

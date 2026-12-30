@@ -10,7 +10,7 @@ internal static class TextureReader
 {
 	const int MaxTextures = 4096, MaxDimension = 8192;
 
-	public static Dictionary<string, RageTexture> ReadDictionary( RageResource r, RageGame game, Action<string> report = null, bool copy = true ) => game == RageGame.GtaV ? Texture7Reader.ReadDictionary( r, report, copy ) : ReadDictionary( r, r.Root, game, report, copy );
+	public static Dictionary<string, RageTexture> ReadDictionary( RageResource r, RageGame game, Action<string> report = null, bool copy = true ) => game is RageGame.GtaV or RageGame.Rdr2 ? Texture7Reader.ReadDictionary( r, report, copy ) : ReadDictionary( r, r.Root, game, report, copy );
 
 	/// <param name="copy">Whether to take the pixels too, rather than only say where they are.</param>
 	public static Dictionary<string, RageTexture> ReadDictionary( RageResource r, uint pointer, RageGame game, Action<string> report = null, bool copy = true )

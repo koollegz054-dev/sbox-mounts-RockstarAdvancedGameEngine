@@ -33,5 +33,10 @@ launchSettings.json
 *.ycd
 *.awc
 *.gxt2
-magic.dat
+*.yas
+*.ymt
+*.yed
+*.yld
+*.rsc
+*magic.dat
 !tests/fixtures/*

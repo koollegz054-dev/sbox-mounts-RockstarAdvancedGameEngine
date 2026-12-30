@@ -92,6 +92,10 @@ float g_flTinted < Default( 0 ); >;
 // How many times more solid something see-through is than its texture says
 float g_flSolid < Default( 1.0 ); >;
 
+// What the texture about how it shines means. Nothing if that's only how much. Otherwise its green is how rough it is and its
+// alpha how much light from all around gets there, and with two its red says where it's a metal.
+float g_flSurface < Default( 0 ); >;
+
 // One for hair. It's thousands of strands that each hide the others from most of the sky, so it mustn't shine like one smooth thing
 float g_flHair < Default( 0 ); >;
 
@@ -259,17 +263,24 @@ void Snow( inout Material m, float3 world, float3 level )
 	normal.z = sqrt( saturate( 1.0 - dot( normal.xy, normal.xy ) ) );
 	m.Normal = TransformNormal( normal, i.vNormalWs, i.vTangentUWs, i.vTangentVWs );
 
-	m.Roughness = lerp( 0.85, 0.35, g_tSpecular.Sample( RageSampler, uv ).r );
+	float4 surface = g_tSpecular.Sample( RageSampler, uv );
+	m.Roughness = lerp( 0.85, 0.35, surface.r );
 	if ( g_vPaint.a > 0.0 ) m.Roughness = 0.3;
 	m.Metalness = 0.0;
 	m.AmbientOcclusion = shaded ? i.vColor.a : 1.0;
+	if ( g_flSurface > 0.5 )
+	{
+		m.Roughness = clamp( surface.g, 0.12, 1.0 );
+		m.Metalness = g_flSurface > 1.5 ? surface.r : 0.0;
+		m.AmbientOcclusion *= surface.a;
+	}
 	if ( g_flHair > 0.0 )
 	{
 		// A metal shines in its own colour. Everything else shines in that of the sky, which would leave dark hair grey.
 		m.Roughness = 0.95;
 		m.Metalness = 0.6;
 		m.Albedo *= 1.6;
-		m.AmbientOcclusion = 0.65;
+		m.AmbientOcclusion = 0.65 * m.AmbientOcclusion;
 	}
 	if ( g_flWater > 0.0 )
 	{

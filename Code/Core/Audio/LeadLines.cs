@@ -25,6 +25,7 @@ internal sealed record LeadLines( string Voice, string Angry, string Cry, string
 		var name = model?.ToLowerInvariant() ?? "";
 		if ( game == RageGame.GtaIv ) return name is "player" or "ig_niko" or "cs_niko" ? new( "NIKO_NORMAL", "NIKO_ANGRY", $"NIKO_{1 + Math.Abs( pick % 15 ):00}", null ) : null;
 		if ( game == RageGame.GtaV ) return name switch { "player_zero" => Five( "MICHAEL" ), "player_one" => Five( "FRANKLIN" ), "player_two" => Five( "TREVOR" ), _ => null };
+		if ( game == RageGame.Rdr2 ) return name switch { "player_zero" => new( "ARTHUR", null, "PAIN_ARTHUR", "PAIN_ARTHUR" ), "player_three" or "cs_johnmarston" => new( "JOHN_PLAYER", null, "PAIN_JOHN", "PAIN_JOHN" ), _ => null };
 		if ( game != RageGame.Rdr1 ) return null;
 		if ( name.StartsWith( "player_jack" ) ) return new( "PLAYER_JACK", null, "PAIN_JACK", null );
 		return name.StartsWith( "player" ) ? new( "PLAYER", null, "PAIN_MARSTON", "VFX_MARSTON_01" ) : null;
@@ -37,8 +38,8 @@ internal sealed record LeadLines( string Voice, string Angry, string Cry, string
 	{
 		Moment.Cries => ["PAIN_LOW", "PAIN_HIGH"],
 		Moment.Screams => ["PAIN_HIGH", "PAIN_LOW"],
-		Moment.Strains => game switch { RageGame.GtaIv => [], RageGame.GtaV => ["MELEE_LARGE_GRUNT", "MELEE_SMALL_GRUNT"], _ => ["EXERT_LOW", "EXERT_HIGH"] },
-		_ => game switch { RageGame.GtaIv => Niko( moment ), RageGame.GtaV => Three( moment ), _ => Marston( moment, rival ) }
+		Moment.Strains => game switch { RageGame.GtaIv => [], RageGame.GtaV => ["MELEE_LARGE_GRUNT", "MELEE_SMALL_GRUNT"], RageGame.Rdr2 => ["EXERT_MELEE_HIGH", "EXERT_MELEE_LOW"], _ => ["EXERT_LOW", "EXERT_HIGH"] },
+		_ => game switch { RageGame.GtaIv => Niko( moment ), RageGame.GtaV => Three( moment ), RageGame.Rdr2 => Morgan( moment, rival ), _ => Marston( moment, rival ) }
 	};
 
 	/// <summary>All three of them have the same list, each in their own words.</summary>
@@ -55,6 +56,29 @@ internal sealed record LeadLines( string Voice, string Angry, string Cry, string
 		Moment.Wins => ["KILLED_ALL"],
 		Moment.Rampages or Moment.Focused => ["BLIND_RAGE"],
 		Moment.Hunted => ["CHASED_BY_POLICE"],
+		_ => []
+	};
+
+	/// <summary>
+	/// What Arthur has to say, and John after him, who doesn't have all of it. Most of it is there twice, for somebody
+	/// decent and for somebody who isn't, which is what a star stands for.
+	/// </summary>
+	static string[] Morgan( Moment moment, Rival rival ) => moment switch
+	{
+		Moment.Menaces => rival switch { Rival.Law => ["PLAYER_TAUNT_LAW_*_NEAR"], Rival.Woman => ["MELEE_ANTAGONIZE_FEMALE"], _ => ["MELEE_ANTAGONIZE_MALE"] },
+		Moment.Shoots => rival switch { Rival.Law => ["PLAYER_TAUNT_LAW_*_NEAR"], Rival.Many => ["PLAYER_TAUNT_MULTIPLE_ENEMIES_*_NEAR"], _ => ["PLAYER_TAUNT_SINGLE_ENEMY_*_NEAR"] },
+		Moment.Hides => ["PLAYER_PSYCHING_IN_COVER", "GUNFIGHT_MULTIPLE_ENEMIES_MUTTER"],
+		Moment.Brawls => ["PLAYER_MELEE_SINGLE_*", "FIGHT"],
+		Moment.Floors => ["MELEE_KNOCK_DOWN"],
+		Moment.Misses => ["MISSED_TARGET", "GENERIC_CURSE_MED"],
+		Moment.Whistles => rival == Rival.Law ? ["LAW_NEAR_MISS_ON_PLAYER_*"] : ["PLAYER_NEAR_MISS", "NARROWLY_MISSED"],
+		Moment.Bleeds => rival == Rival.Many ? ["PLAYER_GOT_HIT_MULTIPLE_*"] : ["PLAYER_GOT_HIT_SINGLE_*"],
+		Moment.Wins => ["WON_FIGHT"],
+		Moment.Empty => ["OUT_OF_AMMO", "GENERIC_CURSE_HIGH"],
+		Moment.Throws => ["PLAYER_TAUNT_MULTIPLE_ENEMIES_*_FAR"],
+		Moment.Focused => ["PLAYER_GAVE_HIT_MULTIPLE_*", "PLAYER_GAVE_HIT_SINGLE_*"],
+		Moment.Hunted => ["PLAYER_TAUNT_LAW_*_FAR"],
+		Moment.Horse => ["KILLED_INNOCENT_HORSE"],
 		_ => []
 	};
 

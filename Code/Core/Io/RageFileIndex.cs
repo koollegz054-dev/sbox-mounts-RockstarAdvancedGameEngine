@@ -22,6 +22,8 @@ internal sealed class RageFile
 
 	/// <summary>Reads some of it into a place for that, from so far into it, or null if it's packed and has to be read whole.</summary>
 	public Bite Part { get; init; }
+	/// <summary>How big it is, for one that can be read that way.</summary>
+	public long Length { get; init; }
 	public delegate void Bite( long from, Span<byte> into );
 
 	/// <summary>Archive path plus the path inside it.</summary>
@@ -52,9 +54,11 @@ internal sealed class RageFile
 	{
 		if ( borrow is null ) return ReadResource();
 		var (block, size) = borrow();
-		try { return RageResource.Load( block, size, pooled: true ); }
+		RageResource made = null;
+		try { return made = RageResource.Load( block, size, pooled: true ); }
 		catch ( RageFormatException e ) { throw new RageFormatException( $"{Source}: {e.Message}" ); }
-		finally { RagePool.Return( block ); }
+		// One that was unpacked already is still in there, and gives it back itself
+		finally { if ( made?.IsIn( block ) != true ) RagePool.Return( block ); }
 	}
 	/// <summary>Has a look at the file as it is. What it's shown is only there until it's done, and it can write over it.</summary>
 	public T Look<T>( Glance<T> look )

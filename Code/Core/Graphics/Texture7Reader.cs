@@ -4,12 +4,12 @@ using RageMounts.Core.Io;
 
 namespace RageMounts.Core.Graphics;
 
-/// <summary>Reads GTA V's textures. Its two editions on the PC each have a layout of their own, and the file says which it is.</summary>
+/// <summary>Reads GTA V's textures. Its two editions on the PC each have a layout of their own, and the file says which it is. Red Dead Redemption 2 has them the way the later one does.</summary>
 internal static class Texture7Reader
 {
 	const int MaxTextures = 4096, MaxDimension = 16384;
 	/// <summary>What the Enhanced edition's files say they are: texture dictionaries, models and dictionaries of them, breakable things, effects.</summary>
-	public static bool IsEnhanced( RageResource r ) => r.Type is 5 or 159 or 171 or 71;
+	public static bool IsEnhanced( RageResource r ) => r.IsRed || r.Type is 5 or 159 or 171 or 71;
 
 	public static Dictionary<string, RageTexture> ReadDictionary( RageResource r, Action<string> report = null, bool copy = true ) => ReadDictionary( r, r.Root, report, copy );
 

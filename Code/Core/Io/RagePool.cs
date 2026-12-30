@@ -21,6 +21,9 @@ internal static class RagePool
 	/// <summary>How often anything was asked for.</summary>
 	public static int Times { get; private set; }
 
+	/// <summary>How many bytes of new memory it had to ask for.</summary>
+	public static long Made { get; private set; }
+
 	/// <summary>How many bytes it's keeping for later.</summary>
 	public static long Held { get { lock ( spare ) return held; } }
 
@@ -45,7 +48,9 @@ internal static class RagePool
 		}
 		// In a few sizes, so it's more likely to fit something else later
 		var step = Math.Max( Least, (int)(System.Numerics.BitOperations.RoundUpToPowerOf2( (uint)size ) / 8) );
-		return new byte[Math.Max( size, (int)Math.Min( ((long)size + step - 1) / step * step, Array.MaxLength ) )];
+		var length = Math.Max( size, (int)Math.Min( ((long)size + step - 1) / step * step, Array.MaxLength ) );
+		lock ( spare ) Made += length;
+		return new byte[length];
 	}
 
 	/// <summary>Gives a block back. Nothing may use it after this.</summary>

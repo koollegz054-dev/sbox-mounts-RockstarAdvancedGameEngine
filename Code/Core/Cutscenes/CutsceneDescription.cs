@@ -75,6 +75,10 @@ internal sealed class CutsceneActor
 	public List<(int Which, int Where)> Props = [];
 	/// <summary>What colours a car of GTA IV's is painted, or null if the scene doesn't say.</summary>
 	public int[] Paint;
+	/// <summary>For Red Dead Redemption 2, the hash of the name of what they have on, or 0 if the scene doesn't say.</summary>
+	public uint Wears;
+	/// <summary>The same for what their face looks like.</summary>
+	public uint Face;
 	/// <summary>Whether their bandana is up over their face, which only RDR1's player has.</summary>
 	public bool Bandana;
 	/// <summary>Set when the scene takes their hat off, or has it as a prop of its own so it can fall.</summary>
@@ -149,6 +153,8 @@ internal sealed class CutsceneDescription
 	public List<ScenePool> Pools = [];
 	public List<SceneFade> Fades = [];
 	public List<SceneLine> Lines = [];
+	/// <summary>What the game does with its music, by the hashes of what it calls that, and how far into the recording. Only Red Dead Redemption 2 says so here.</summary>
+	public List<(float At, uint What)> Music = [];
 	/// <summary>The files RDR1 has those in.</summary>
 	public List<string> TextFiles = [];
 	/// <summary>Seconds a recording of the scene has before its first frame.</summary>

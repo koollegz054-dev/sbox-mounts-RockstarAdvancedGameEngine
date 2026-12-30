@@ -14,6 +14,8 @@ public sealed class WorldAir : Rung6
 {
 	/// <summary>Which game's, by the name of its mount.</summary>
 	[Property] public string Mount { get; set; } = "";
+	/// <summary>Which of the game's maps, if it has several.</summary>
+	[Property] public int Which { get; set; }
 
 	/// <summary>Seconds one of the games' hours takes while time passes, and to go from one weather to another.</summary>
 	const float HourLasts = 120, WeatherTakes = 9;
@@ -69,13 +71,21 @@ public sealed class WorldAir : Rung6
 
 	protected override void OnStart()
 	{
-		if ( Scene.IsEditor ) return;
+		if ( !Scene.IsEditor ) _ = Begin();
+	}
+
+	Task beginning;
+
+	/// <summary>Gets the sky ready, once. The map asks for it while the loading screen is still up, as it takes a slow PC a while.</summary>
+	internal Task Begin() => beginning ??= Open();
+
+	void Find()
+	{
 		sun = Scene.GetAllComponents<DirectionalLight>().FirstOrDefault( x => x.GameObject.Name == "Sun" );
 		sky = Scene.GetAllComponents<SkyBox2D>().FirstOrDefault();
 		fog = Scene.GetAllComponents<Fog>().FirstOrDefault( x => x.GameObject.Name == "Air" );
 		picture = Scene.GetAllComponents<ColorAdjustments>().FirstOrDefault( x => x.GameObject.Name == "Air" );
 		lens = Scene.GetAllComponents<Tonemapping>().FirstOrDefault( x => x.GameObject.Name == "Air" );
-		_ = Open();
 	}
 
 	async Task Open()
@@ -83,20 +93,27 @@ public sealed class WorldAir : Rung6
 		try
 		{
 			if ( await Sandbox.Mounting.Directory.Mount( Mount ) is not RageGameMount { IsMounted: true } mount || !await mount.PrepareAsync() ) return;
+			mount.Part = Which;
+			var clock = System.Diagnostics.Stopwatch.StartNew();
 			var (read, moon, stars) = await GameTask.RunInThreadAsync( () => mount.Try( "its skies", () => { var (m, s) = mount.ReadSkyPictures(); _ = (mount.Snow, mount.WeatherZones); return (mount.ReadSkies(), m, s); } ) );
 			if ( !this.IsValid() ) return;
+			var reading = clock.Elapsed.TotalSeconds;
+			Find();
 			if ( read is null || !sky.IsValid() || !sun.IsValid() || !fog.IsValid() ) { mount.Say( "its skies couldn't be read, so this one is s&box's" ); return; }
 			(Texture moonPicture, Texture starPicture) = (moon is null ? null : mount.Upload( new PreparedTexture( moon ) ), stars is null ? null : mount.Upload( new PreparedTexture( stars ) ));
+			// Until there's a real one. A flat picture is no substitute.
+			var nothing = Texture.CreateCube( 1, 1 ).WithFormat( ImageFormat.RGBA16161616F ).WithData( new byte[6 * 8] ).Finish();
 			for ( var i = 0; i < materials.Length; i++ )
 			{
 				materials[i] = Material.Create( $"rage_sky_{mount.Ident}_{i}", "shaders/rage_sky.shader" );
 				if ( moonPicture is not null ) materials[i].Set( "g_tMoon", moonPicture );
 				if ( starPicture is not null ) materials[i].Set( "g_tStars", starPicture );
+				materials[i].Set( "g_tFar", nothing );
 			}
 			(game, skies) = (mount, read);
 			curve = Material.Create( $"rage_lens_{mount.Ident}", "shaders/rage_lens.shader" );
 			if ( !curve.IsValid() || curve.IsError ) curve = null;
-			game.Say( $"its skies have {skies.Weathers.Count} weathers: {string.Join( ", ", skies.Weathers )}" );
+			game.Say( $"its skies have {skies.Weathers.Count} weathers: {string.Join( ", ", skies.Weathers )}. Read in {reading:0.0} s and set up in {clock.Elapsed.TotalSeconds - reading:0.0} s" );
 		}
 		catch ( Exception e ) when ( e is not TaskCanceledException ) { Log.Warning( e, $"The sky couldn't be set up: {e.Message}" ); }
 	}
@@ -114,7 +131,9 @@ public sealed class WorldAir : Rung6
 		if ( sight != shownSight ) (shownSight, stale) = (sight, true);
 		Visit();
 		// There's no telling whether a cutscene is indoors
-		if ( game.Snow is not null ) (falling ??= new( GameObject )).Update( RageCutscenePlayer.Setting is not null ? 0 : local == "snowy" ? share : weather.Equals( "snowy", StringComparison.OrdinalIgnoreCase ) ? turning : 0 );
+		var snows = turning >= 1 ? Flakes( weather ) : MathX.Lerp( Flakes( before ), Flakes( weather ), turning );
+		if ( share > 0 ) snows = MathX.Lerp( snows, Flakes( local ), share );
+		(falling ??= new( GameObject )).Update( RageCutscenePlayer.Setting is not null ? 0 : snows );
 
 		if ( Eye != eyed || Ending != ended ) Colour();
 		Thicken( sight );
@@ -130,6 +149,9 @@ public sealed class WorldAir : Rung6
 	}
 	float asked = float.NaN, shownSight;
 	Vector3 shining;
+
+	/// <summary>How hard it snows in one of the games' weathers.</summary>
+	static float Flakes( string weather ) => weather?.ToLowerInvariant() switch { "snowy" or "blizzard" => 1, "snow" => 0.7f, "snowlight" or "xmas" => 0.35f, _ => 0 };
 
 	/// <summary>Some places have a weather of their own, for whoever hasn't picked one: it always snows in Cochinay.</summary>
 	void Visit()

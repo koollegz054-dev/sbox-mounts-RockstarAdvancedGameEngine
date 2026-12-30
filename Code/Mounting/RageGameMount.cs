@@ -168,6 +168,14 @@ public abstract class RageGameMount : BaseGameMount
 	internal abstract string WorldName { get; }
 	/// <summary>The map as something to pick from the list of maps, and the name of its file there. Null if the game's map isn't here.</summary>
 	private protected abstract (string File, ResourceLoader Loader)? WorldScene { get; }
+	/// <summary>Others it has, or the same one at another time.</summary>
+	private protected virtual IEnumerable<(string File, ResourceLoader Loader)> MoreScenes => [];
+	/// <summary>Which of its maps is open, if it has several. Everything here about the map is about that one.</summary>
+	internal virtual int Part { get => 0; set { } }
+	internal virtual string NameOf( int part ) => WorldName;
+	internal virtual RVec3 StartOf( int part ) => WorldStart;
+	/// <summary>Whether a place is on the one that's open, and if it's for a cutscene, whether that belongs there.</summary>
+	internal virtual bool Covers( RVec3 place, string scene = null ) => true;
 	/// <summary>A picture the game has of its map, or null. Main thread only.</summary>
 	internal virtual Texture WorldPicture() => null;
 	/// <summary>Metres it's usual to see on it, where the haze has become the only thing there is.</summary>
@@ -359,13 +367,14 @@ public abstract class RageGameMount : BaseGameMount
 			};
 			prefab.Tags.Add( asset.Kind switch { AssetKind.Weapon => "weapon", AssetKind.Vehicle => "item", _ => "npc" } );
 			// So the RAGE page can leave them out of who there is to play as
-			if ( Game == RageGame.Rdr1 && asset.Kind == AssetKind.Character && AnimalMoves.Is( asset.Name ) ) prefab.Tags.Add( "animal" );
+			if ( asset.Kind == AssetKind.Character && (Game == RageGame.Rdr1 ? AnimalMoves.Is( asset.Name ) : asset.Name.StartsWith( "a_c_", StringComparison.OrdinalIgnoreCase ) || Game == RageGame.Rdr2 && asset.Name.Contains( "_saddle_" )) ) prefab.Tags.Add( "animal" );
 			context.Add( ResourceType.PrefabFile, $"entities/{folder}/{asset.Name}", prefab );
 			if ( asset.Kind != AssetKind.Weapon ) continue;
 			context.Add( ResourceType.PrefabFile, $"entities/weapons/world/{asset.Name}", new WeaponModelPrefabLoader( asset, firstPerson: false ) { Flags = ResourceFlags.DeveloperOnly } );
 			context.Add( ResourceType.PrefabFile, $"entities/weapons/view/{asset.Name}", new WeaponModelPrefabLoader( asset, firstPerson: true ) { Flags = ResourceFlags.DeveloperOnly } );
 		}
-		if ( WorldScene is { } map ) context.Add( ResourceType.Scene, $"maps/{map.File}", map.Loader );
+		if ( WorldScene is { } map )
+			foreach ( var (file, loader) in MoreScenes.Prepend( map ) ) context.Add( ResourceType.Scene, $"maps/{file}", loader );
 		foreach ( var name in Cutscenes )
 		{
 			var loader = new CutscenePrefabLoader( name );
@@ -383,12 +392,24 @@ public abstract class RageGameMount : BaseGameMount
 	{
 		if ( string.IsNullOrEmpty( name ) ) return [];
 		lock ( cacheLock ) if ( clips.TryGetValue( name, out var known ) ) return known;
-		var file = FindClips( name );
-		var loaded = file is null ? [] : Try( $"animations '{name}'", () => file.Take( r => RageClip.ReadDictionary( r, Game, x => Warn( $"{name}: {x}" ) ) ), [] );
-		if ( file is null ) Warn( $"animation dictionary '{name}' wasn't found" );
+		var loaded = ReadAll( name );
 		lock ( cacheLock ) clips[name] = loaded;
 		return loaded;
 	}
+
+	/// <summary>Reads all of a file's animations.</summary>
+	private protected virtual List<RageClip> ReadAll( string name )
+	{
+		if ( ReadFrom( name, null, x => Warn( $"{name}: {x}" ) ) is { } found ) return found;
+		Warn( $"animation dictionary '{name}' wasn't found" );
+		return [];
+	}
+
+	/// <summary>Those of a file's animations that are wanted, or null if there's no such file.</summary>
+	/// <param name="wanted">Which to read, by name, or null for all of them.</param>
+	/// <param name="report">Told of any that can't be read.</param>
+	private protected virtual List<RageClip> ReadFrom( string name, Func<string, bool> wanted, Action<string> report = null )
+		=> FindClips( name ) is not { } file ? null : Try( $"animations '{name}'", () => file.Take( r => RageClip.ReadDictionary( r, Game, report, wanted ) ), [] );
 
 	/// <summary>How somebody moves: the style their game gives them, and whether they're a woman or one of the leads.</summary>
 	private protected abstract (string Style, bool Woman, bool Lead) Manner( string character );
@@ -398,9 +419,11 @@ public abstract class RageGameMount : BaseGameMount
 	/// <summary>The same on a motorbike, if there is one.</summary>
 	internal virtual (string File, string Name) Astride => default;
 
+	/// <summary>One of somebody standing about that has their fingers too, for a game where hardly any do.</summary>
+	internal virtual (string File, string Name) Hands => default;
+
 	/// <summary>Reads a single animation out of a file, or null.</summary>
-	internal RageClip ReadClip( string name, string clip ) => FindClips( name ) is not { } file ? null
-		: Try( $"animation '{clip}'", () => file.Take( r => RageClip.ReadDictionary( r, Game, null, x => x == clip ) ).FirstOrDefault() );
+	internal RageClip ReadClip( string name, string clip ) => ReadFrom( name, x => x == clip )?.FirstOrDefault();
 
 	/// <summary>
 	/// One of the game's animations by its name, looked for in several files, first ones first. Null if none has it. What's
@@ -417,7 +440,7 @@ public abstract class RageGameMount : BaseGameMount
 				if ( !actions.TryGetValue( key, out known ) )
 				{
 					bool Is( string x ) => x.Equals( name, StringComparison.OrdinalIgnoreCase );
-					known = actions[key] = FindClips( file ) is not { } found ? null : Try( $"animation '{name}'", () => found.Take( r => RageClip.ReadDictionary( r, Game, null, Is ) ), [] ).FirstOrDefault( x => Is( x.Name ) || x.Aliases.Any( a => Is( a.Name ) ) );
+					known = actions[key] = ReadFrom( file, Is )?.FirstOrDefault( x => Is( x.Name ) || x.Aliases.Any( a => Is( a.Name ) ) );
 				}
 			if ( known is not null ) return known;
 		}
@@ -442,10 +465,10 @@ public abstract class RageGameMount : BaseGameMount
 			lock ( moveSets )
 				if ( !moveSets.TryGetValue( manner, out set ) )
 				{
-					set = moveSets[manner] = MoveSet.Build( Game, Axes, rig.Skeleton, name => FindClips( name ) is not { } file ? null
-						: Try( $"animations '{name}'", () => file.Take( r => RageClip.ReadDictionary( r, Game, x => Warn( $"{name}: {x}" ), x => MoveSet.Wanted( Game, x ) ) ), [] ), manner.Style, manner.Woman, manner.Lead );
+					set = moveSets[manner] = MoveSet.Build( Game, Axes, rig.Skeleton, name => ReadFrom( name, x => MoveSet.Wanted( Game, x ), x => Warn( $"{name}: {x}" ) ), manner.Style, manner.Woman, manner.Lead );
 					if ( set.Idle is null || set.Gaits.Length < 3 ) Warn( $"'{character}' can't do everything on foot, as these animations weren't found: {string.Join( ", ", set.Missing.Take( 12 ) )}" );
 				}
+			if ( Hands is { File: not null } hands ) rig.Unclench( Action( hands.Name, hands.File ) );
 			rig.Lift = rig.Standing( set.Idle?.Clip );
 			return rig.Moves = set;
 		}
@@ -522,7 +545,7 @@ public abstract class RageGameMount : BaseGameMount
 		lock ( some )
 		{
 			if ( some.TryGetValue( (name, why), out var known ) ) return known;
-			return some[(name, why)] = FindClips( name ) is not { } file ? null : Try( $"animations '{name}'", () => file.Take( r => RageClip.ReadDictionary( r, Game, x => Warn( $"{name}: {x}" ), wanted ) ), [] );
+			return some[(name, why)] = ReadFrom( name, wanted, x => Warn( $"{name}: {x}" ) );
 		}
 	}
 	readonly Dictionary<(string Name, string Why), List<RageClip>> some = [];
@@ -572,7 +595,7 @@ public abstract class RageGameMount : BaseGameMount
 	/// Does something with a texture's pixels, whether or not it's gone to the graphics card since. They're only there for as long
 	/// as that takes, since their memory gets used again.
 	/// </summary>
-	T Look<T>( RageTexture texture, RageFile from, string name, Func<RageTexture, byte[], T> with )
+	private protected T Look<T>( RageTexture texture, RageFile from, string name, Func<RageTexture, byte[], T> with )
 	{
 		// Whoever sends it to the graphics card has to wait until this is done
 		lock ( texture ) if ( texture.Data is { } pixels ) return with( texture, pixels );
@@ -591,8 +614,14 @@ public abstract class RageGameMount : BaseGameMount
 		return default;
 	}
 
-	/// <summary>A grey texture of GTA V's with its colours, or null if it hasn't got any. Safe on any thread.</summary>
-	internal PreparedTexture Dyed( RageMaterial material, RageModel model, IReadOnlyList<RageFile> dictionaries ) =>
+	/// <summary>Puts together somebody who's nothing but pieces, for Red Dead Redemption 2. Any thread.</summary>
+	/// <param name="actor">For a cutscene, which says what they have on.</param>
+	internal virtual PreparedModel ReadBody( ModelAsset asset, string path, bool forScene, CutsceneActor actor ) => null;
+	/// <summary>Adds the files with the textures some models name, for a game that has those all over the place.</summary>
+	internal virtual void FindTextures( IReadOnlyList<RageModel> parts, List<RageFile> dictionaries ) { }
+
+	/// <summary>A grey texture with its colours, or null if it hasn't got any. Safe on any thread.</summary>
+	internal virtual PreparedTexture Dyed( RageMaterial material, RageModel model, IReadOnlyList<RageFile> dictionaries ) =>
 		Look( material.Diffuse, model, dictionaries, ( grey, greys ) =>
 		{
 			lock ( cacheLock ) if ( dyed.TryGetValue( grey, out var known ) ) return new PreparedTexture( known );

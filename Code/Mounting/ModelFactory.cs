@@ -94,6 +94,8 @@ internal static class ModelFactory
 					} );
 				// Straps are cut out of their texture, and would be boards without it
 				if ( color is null && x.AlphaTest && part.Tack is not null ) x.Unseen = true;
+				// So would what's wet on somebody's eyes, and what only shows some of what's under it
+				if ( color is null && x.Transparent && x.Surface != RageSurface.Shine ) x.Unseen = true;
 				// Glowing text and signs, like the cards in GTA IV's opening, are see-through without their shader saying so
 				var seeThrough = x.Transparent || (x.Glows && !x.AlphaTest && color is not null && color.Source.MostlyClear());
 				result.Materials.Add( new( x.AlphaTest, seeThrough, x.Glows, color,
@@ -104,6 +106,7 @@ internal static class ModelFactory
 					Leather = color is null && part.Tack is not null,
 					Paint = x.Paint,
 					TwoSided = x.TwoSided,
+					Surface = x.Surface,
 					Hair = x.Hair,
 					CutAt = x.CutAt,
 					Shaded = x.Shaded && x.Layers is null && !(x.Transparent && x.CornersFade),
@@ -254,6 +257,7 @@ internal static class ModelFactory
 				material.Set( "g_flSolid", 1f );
 				material.Set( "g_flWater", 0f );
 				material.Set( "g_flHair", 0f );
+				material.Set( "g_flSurface", 0f );
 				material.Set( "g_flShaded", 0f );
 				material.Set( "g_flAtNight", 0f );
 				material.Set( "g_vPaint", new Vector4( 1, 1, 1, 0 ) );
@@ -362,6 +366,8 @@ internal sealed record PreparedMaterial( bool AlphaTest, bool Transparent, bool 
 	/// <summary>A horse's saddle or harness that has lost its texture.</summary>
 	public bool Leather { get; init; }
 	public bool TwoSided { get; init; }
+	/// <summary>What its texture about how it shines means.</summary>
+	public RageSurface Surface { get; init; }
 	public bool Hair { get; init; }
 	/// <summary>How solid its texture has to be somewhere for it not to be a hole, if it has holes.</summary>
 	public float CutAt { get; init; } = 0.5f;
@@ -401,7 +407,7 @@ internal sealed class PreparedModel( RageGameMount mount, string path )
 	/// <summary>What moves their face, for the characters of RDR1's cutscenes.</summary>
 	public FaceControls Face { get; set; }
 	/// <summary>The same for GTA V's, and what keeps their sleeves straight.</summary>
-	public Expressions7 Expressions { get; set; }
+	public IExpressions Expressions { get; set; }
 	public bool IsGun { get; set; }
 	/// <summary>Places on a gun by what they're for. See <see cref="RageRig.Marks"/>.</summary>
 	public Dictionary<string, Transform> Marks { get; } = [];
@@ -649,7 +655,7 @@ internal sealed class PreparedModel( RageGameMount mount, string path )
 			}
 			return material;
 		}
-		if ( mount.Upload( source.Specular ) is { } specular ) material.Set( "g_tSpecular", specular );
+		if ( mount.Upload( source.Specular ) is { } specular ) { material.Set( "g_tSpecular", specular ); if ( source.Surface != RageSurface.Shine ) material.Set( "g_flSurface", (float)source.Surface ); }
 		if ( source.AlphaTest ) material.Set( "g_flAlphaTestReference", source.CutAt );
 		if ( source.Solid != 1 ) material.Set( "g_flSolid", source.Solid );
 		if ( source.Glows ) material.Set( "g_flGlow", source.Glow > 0 ? source.Glow : 1.5f );
@@ -683,7 +689,7 @@ internal sealed class RageModelLoader( ModelAsset asset ) : LoaderRung1
 	{
 		var made = Read( mount, asset, path, outfit, actor );
 		if ( made is null ) return null;
-		made.IsGun = GunSounds.Files( asset.Name ).Any() || mount.Game == RageGame.GtaV && asset.Kind == AssetKind.Weapon;
+		made.IsGun = GunSounds.Files( asset.Name ).Any() || mount.Game is RageGame.GtaV or RageGame.Rdr2 && asset.Kind == AssetKind.Weapon;
 		if ( made.Skeleton?.IndexOfName( "jaw_c" ) >= 0 ) made.Face = mount.ReadFace( asset, scene: outfit is not null );
 		return made;
 	}
@@ -707,6 +713,7 @@ internal sealed class RageModelLoader( ModelAsset asset ) : LoaderRung1
 				if ( piece.Textures is not null ) dictionaries.Add( piece.Textures );
 			}
 			if ( asset.Kind == AssetKind.Weapon ) thing.Skeleton = thing.Skeleton?.AtOrigin();
+			mount.FindTextures( [thing], dictionaries );
 			List<int[]> colours = asset.Kind != AssetKind.Vehicle ? [] : actor?.Paint is { } paint ? [paint] : mount.Paint.Some( asset.Name, 1 );
 			var made = ModelFactory.Prepare( mount, path, [thing], thing.Skeleton, dictionaries, forScene ? Outline.None : asset.Kind == AssetKind.Vehicle ? Outline.Vehicle : Outline.Whole, forScene, colours );
 			if ( asset.Kind == AssetKind.Weapon ) made?.Mark( thing );
@@ -801,7 +808,8 @@ internal sealed class RageModelLoader( ModelAsset asset ) : LoaderRung1
 
 	static PreparedModel Read( RageGameMount mount, ModelAsset asset, string path, IReadOnlyDictionary<int, PedPiece> outfit, CutsceneActor actor )
 	{
-		if ( mount.Game == RageGame.GtaV ) return ReadFive( mount, asset, path, outfit, actor );
+		if ( mount.Game == RageGame.Rdr2 && asset is { Kind: AssetKind.Character, Prop: false } ) return mount.ReadBody( asset, path, outfit is not null, actor );
+		if ( mount.Game is RageGame.GtaV or RageGame.Rdr2 ) return ReadFive( mount, asset, path, outfit, actor );
 		List<RageFile> dictionaries = [.. asset.Shared.Prepend( asset.Textures ).OfType<RageFile>()];
 		// Only cutscenes say what's worn
 		var forScene = outfit is not null;
@@ -1027,7 +1035,12 @@ internal sealed class RageSoundLoader( RageFile file, int index = 0 ) : LoaderRu
 	internal static async Task<SoundFile> Create( Recording recording, string path, float skip = 0, Func<short[], int, float> find = null, int rate = 24000 )
 	{
 		if ( recording?.Mp3 is { } packed ) return await Create( packed, path, skip );
-		if ( recording?.Opus is not { } opus ) return Create( recording?.Pcm, path );
+		if ( recording?.Opus is not { } opus )
+		{
+			// What isn't packed is all there, and what's before where it starts can simply be left out
+			var early = recording?.Pcm is { } plain && skip > 0 ? (int)Math.Min( (long)(skip * plain.Rate) * plain.Channels * 2, plain.Samples.Length ) : 0;
+			return Create( early == 0 ? recording?.Pcm : recording.Pcm with { Samples = await GameTask.RunInThreadAsync( () => recording.Pcm.Samples[early..] ) }, path );
+		}
 		// s&box unpacks each lot in one go, so they're small enough not to be noticed. The decoder needs a few before it sounds right.
 		const int packetsAtOnce = 2000, runUp = 4;
 		var first = find is null ? Math.Clamp( (int)(skip / RdrAudio.PacketSeconds) - runUp, 0, opus.Packets.Min( x => x.Count ) - 1 ) : 0;

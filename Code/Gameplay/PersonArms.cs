@@ -108,6 +108,7 @@ internal sealed class PersonArms( RagePerson person ) : IArms
 		var way = (target - from).Normal;
 		if ( Vector3.Dot( way, muzzle.Rotation.Forward ) < 0.3f ) way = muzzle.Rotation.Forward;
 		effects.Shot( spec, new Transform( end, Rotation.LookAt( way ) ) );
+		person.Jolt( spec );
 		kit.Source.Sounds.Play( kit.Voice.Shot, end, 1, 16000 );
 		kit.Source.Sounds.Play( kit.Voice.Echo, end, 0.5f, 16000 );
 		if ( scared <= 0 ) { scared = 1.2f; RageEffects.Frighten( scene, person.WorldPosition, 35 ); }
@@ -209,6 +210,7 @@ internal sealed class PersonArms( RagePerson person ) : IArms
 	}
 
 	void IArms.Stow() => Stow();
+	bool IArms.Both => play.InHand && kit is { Spec.Carry: Carry.Long or Carry.Heavy };
 	public void Stow()
 	{
 		if ( stowed ) return;

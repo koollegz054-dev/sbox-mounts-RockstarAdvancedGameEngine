@@ -90,7 +90,10 @@ internal sealed class ArmSet
 					WeaponKind.Grenade or WeaponKind.Fire => "dyn", _ => "knf_base"
 				}
 			};
-		if ( game == RageGame.GtaV ) made.Five( spec, read, sets );
+		// GTA IV's guns have others to fall back on already, but what's swung doesn't
+		if ( game == RageGame.GtaIv && spec is { Game: not RageGame.GtaIv, Melee: true } ) spec = spec with { Group = spec.Kind == WeaponKind.Knife ? "melee_knife_core" : "melee_baseball_core" };
+		if ( game == RageGame.Rdr2 ) made.Red( spec, read );
+		else if ( game == RageGame.GtaV ) made.Five( spec, read, sets );
 		else if ( game == RageGame.GtaIv ) made.Gta( spec, read );
 		else made.Rdr( spec, read, new Reach( skeleton, axes ) );
 		return made;
@@ -265,6 +268,98 @@ internal sealed class ArmSet
 	/// <summary>A blow, or a throw, without the long while they take to stand easy again after it.</summary>
 	static Stroke Quick( RageClip clip ) => Quick( Blow( clip ) );
 	static Stroke Quick( Stroke made ) => made is null ? null : made with { To = Math.Min( made.To, made.From + made.Moment + 0.55f ) };
+
+	// ---- Red Dead Redemption 2. Most of its guns only say where somebody's hands have to be, and the game works out the rest.
+	// The few that have all of somebody written down stand in for the ones like them.
+
+	/// <summary>The gun that's most like another, among those with everything written down.</summary>
+	static string[] RedLike( WeaponSpec spec )
+	{
+		const string pistol = "mech_weapons_shortarms@base@weapon@", rifle = "mech_weapons_longarms@base@weapon@";
+		var own = spec.Game == RageGame.Rdr2 ? spec.Group : null;
+		bool Is( string name ) => own?.EndsWith( name, StringComparison.Ordinal ) == true;
+		return spec.Carry == Carry.Pistol
+			? [own ?? pistol + "semiauto", Is( "@doubleaction" ) || Is( "@schofield" ) ? pistol + "cattleman" : pistol + "semiauto", pistol + "cattleman"]
+			: [own ?? rifle + (spec.Kind == WeaponKind.Shotgun ? "pump_action" : "carbine"), Is( "@repeating" ) || Is( "@semiauto" ) ? rifle + "pump_action" : Is( "@carcano" ) ? rifle + "boltaction" : rifle + "winchester", rifle + "carbine"];
+	}
+
+	void Red( WeaponSpec spec, Func<string, Func<string, bool>, List<RageClip>> read )
+	{
+		const string pockets = "mech_inventory@equip@fallback@base@unarmed@", blows = "mech_melee@{0}@_male@_ambient@_healthy@";
+		static bool Any( string x ) => true;
+		static bool Blows( string x ) => x is "att_sucker_punch_dist_near_v1" or "att_high_hook_dist_near_v1" or "att_high_hook_dist_near_v2" or "att_low_kick_dist_near_v1"
+			or "att_combo_hook_pt1_rightside_dist_near_v1_att" or "att_combo_hook_pt1_leftside_dist_near_v1_att" or "att_combo_haymaker_pt1_rightside_dist_near_v1_att";
+		(Stroke, Stroke) Pocket( string where ) => read( pockets + where, Any ) is { } clips ? (Swap( Named( clips, "unholster" ) ), Swap( Named( clips, "holster" ) )) : (null, null);
+		if ( spec is null )
+		{
+			var fists = read( string.Format( blows, "unarmed" ) + "_noncombat", Blows );
+			Strikes = [.. new[] { "att_sucker_punch_dist_near_v1", "att_high_hook_dist_near_v1", "att_high_hook_dist_near_v2", "att_low_kick_dist_near_v1" }.Select( x => Quick( Named( fists, x ) ) ).OfType<Stroke>()];
+			return;
+		}
+		if ( spec.Melee )
+		{
+			var clips = read( string.Format( blows, "blade" ) + "_streamed", Blows );
+			Strikes = [.. new[] { "att_combo_hook_pt1_rightside_dist_near_v1_att", "att_combo_hook_pt1_leftside_dist_near_v1_att", "att_combo_haymaker_pt1_rightside_dist_near_v1_att" }.Select( x => Quick( Named( clips, x ) ) ).OfType<Stroke>()];
+			(Draw, Holster) = Pocket( "belt_melee@blade" );
+			Grip = Strikes.FirstOrDefault() is { } first ? first with { To = first.From + 0.04f, Cues = [] } : null;
+			return;
+		}
+		if ( spec.Thrown )
+		{
+			var (ready, what) = spec.Kind == WeaponKind.Blade ? ("high", spec.Game == RageGame.Rdr2 && spec.Group == "tomahawk" ? "tomahawk" : "knife") : ("low", "dynamite");
+			var from = $"mech_weapons_thrown@ready_{ready}@base@weapon@{what}";
+			static bool Throws( string x ) => x is "release_m_fb_forward" or "aim_med_0" or "grip" or "ignite" or "aim_m";
+			Throw = Thrown( Named( read( $"{from}@throw", Throws ), "release_m_fb_forward" ) );
+			Toss = Thrown( Named( read( $"{from}@toss", Throws ), "release_m_fb_forward" ) ) ?? Throw;
+			Hold = Stroke.Of( Named( read( $"mech_weapons_thrown@ready_{ready}@base@weapon@{(ready == "high" ? "knife" : what)}@sweep", Throws ), "aim_med_0" ) ?? Named( read( "mech_weapons_thrown@base", Throws ), "aim_m" ) );
+			if ( Hold is null && Throw is not null ) Hold = Throw with { To = Throw.From + 0.04f, Cues = [] };
+			if ( ready == "low" ) Light = Stroke.Of( Named( read( from, Throws ), "ignite" ) );
+			(Draw, Holster) = Pocket( spec.Kind switch { WeaponKind.Blade => what == "knife" ? "throwing_knife" : "tomahawk", WeaponKind.Fire => "satchel@firebottle", _ => "satchel@dynamite" } );
+			Grip = Hold is null ? null : Hold with { To = Hold.From + 0.04f };
+			return;
+		}
+
+		static bool Useful( string x ) => x is "idle_2_aim_fwd_med" or "aim_med_loop" or "aim_med_static" or "fire_med" or "w_fire" or "recoil" or "w_recoil" or "aim_med_0" or "reload_aim" or "w_reload_aim"
+			or "reload_start" or "reload_loop" or "reload_end" or "w_reload_start" or "w_reload_loop" or "w_reload_end";
+		var likes = RedLike( spec ).Distinct().ToArray();
+		List<List<RageClip>> Files( string end ) => [.. likes.Select( x => read( x + end, Useful ) ?? [] )];
+		var (files, loading) = (Files( "" ), Files( "_str" ));
+		static RageClip Look( List<List<RageClip>> files, string name ) => files.Select( x => Named( x, name ) ).FirstOrDefault( x => x is not null );
+		var pistol = spec.Carry == Carry.Pistol;
+		Raise = Stroke.Of( Look( files, "idle_2_aim_fwd_med" ) );
+		Hold = Stroke.Of( Look( files, "aim_med_loop" ) ?? Named( read( $"mech_weapons_{(pistol ? "short" : "long")}arms@base@sweep", Useful ), "aim_med_0" ) );
+		var parts = Named( files[0], "w_fire" ) ?? Named( files[0], "w_recoil" );
+		// Working a lever or a bolt takes all of them, and so it's only there for a few. For the others it's the kick alone.
+		var works = !pistol && !(spec.Group is null || spec.Group.EndsWith( "springfield" ) || spec.Group.EndsWith( "rollingblock" ) || spec.Group.EndsWith( "doublebarrel" ) || spec.Group.EndsWith( "@semiauto" ));
+		// Other games' guns have no lever, and some fire ten times a second
+		var strange = !pistol && spec.Game != RageGame.Rdr2;
+		var kick = strange ? null : Named( files[0], "fire_med" ) ?? (works ? Look( files, "fire_med" ) : null);
+		if ( kick is not null ) Fire = Stroke.Of( kick, parts: parts );
+		else if ( ((strange ? Named( read( "mech_weapons_longarms@base@weapon@springfield", Useful ), "recoil" ) : null) ?? Look( files, "recoil" )) is { } recoil && Hold is not null ) Fire = Stroke.Of( Over( recoil, Hold.Clip ), 0, 0.45f, parts );
+		if ( Look( loading, "reload_aim" ) is { } reload && !(likes[0].EndsWith( "pump_action" ) || likes[0].EndsWith( "repeating" ) || likes[0].EndsWith( "longarms@base@weapon@semiauto" ) || likes[0].EndsWith( "doublebarrel" )) )
+		{
+			var own = loading.FindIndex( x => Named( x, "reload_aim" ) is not null );
+			Load = Stroke.Of( reload, parts: own == 0 ? Named( loading[0], "w_reload_aim" ) : null );
+			Load = Load with { Moment = Stroke.When( reload, CueFlags.LoopStart ) ?? Load.Duration * 0.6f };
+		}
+		else
+		{
+			Stroke One( string name ) => Stroke.Of( Look( loading, name ), parts: Named( loading[0], name ) is null ? null : Named( loading[0], $"w_{name}" ) );
+			(Before, Load, After) = (One( "reload_start" ), One( "reload_loop" ), One( "reload_end" ));
+			ByOne = Load is not null;
+		}
+		(Draw, Holster) = Pocket( pistol ? "rhip" : "back@longarms" );
+		if ( Quick( Named( read( string.Format( blows, "unarmed" ) + "_noncombat", Blows ), "att_high_hook_dist_near_v1" ) ) is { } blow ) Strikes = [blow];
+		Grip = Hold is null ? null : Hold with { To = Hold.From + 0.04f, Cues = [] };
+	}
+
+	/// <summary>An animation that only moves some of them, with the rest as another has it.</summary>
+	static RageClip Over( RageClip some, RageClip rest )
+	{
+		var length = Math.Min( some.Duration, Math.Max( 0.1f, rest.Duration ) );
+		var made = rest.Named( some.Name, some.Hash, 0, length ).With( some.Named( some.Name, some.Hash, 0, length ), [.. some.Tracks.Where( x => x.Track == TrackId.BoneRotation ).Select( x => x.Bone )] );
+		return made.Saying( some.Cues() );
+	}
 
 	// ---- RDR1, where every moment is an animation of its own
 

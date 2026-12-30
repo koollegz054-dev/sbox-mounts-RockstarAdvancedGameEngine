@@ -1,3 +1,4 @@
+using RageMounts.Core.Graphics;
 using RageMounts.Core.Animation;
 using RageMounts.Mounting;
 
@@ -15,6 +16,8 @@ internal interface IArms
 	void Carry( RageRig rig, Transform root );
 	/// <summary>Has nothing in their hands, while they're sitting somewhere.</summary>
 	void Stow();
+	/// <summary>Whether they have hold of something with both of them.</summary>
+	bool Both { get; }
 }
 
 /// <summary>
@@ -67,6 +70,8 @@ public sealed class RageActor : Component
 
 	internal void Begin( RageRig rig, MoveSet moves )
 	{
+		// The others have all of that in their animations
+		Slack = Source?.Game == RageGame.Rdr2 ? new() : null;
 		Motion = new Locomotion( moves, seed: Random.Shared.Next() );
 		Motion.Reset( 0 );
 		Rig = rig;
@@ -87,8 +92,28 @@ public sealed class RageActor : Component
 		if ( Rig.Feet == 2 ) Plant( place, planted, Rig.Lift );
 		var at = place with { Position = place.Position + Vector3.Up * (Rig.Lift + sunk) };
 		Arms?.Point( Rig, at );
+		Give( at );
 		Show( at );
 		Arms?.Carry( Rig, at );
+	}
+
+	/// <summary>How they breathe and take the kick of a gun, for a game that has only their hand do that.</summary>
+	internal Slack Slack { get; private set; }
+	/// <summary>What they look at, or null for nothing in particular.</summary>
+	internal Vector3? Regards { get; set; }
+	float given;
+
+	/// <param name="root">Where they're going to be shown.</param>
+	void Give( Transform root )
+	{
+		if ( Slack is null ) return;
+		var busy = Motion.Pace / 3;
+		// Those far away aren't shown every time
+		var passed = Math.Clamp( Time.Now - given, 0, 0.1f );
+		Slack.Step( passed, busy );
+		given = Time.Now;
+		Slack.Look( Rig, Regards is { } at ? root.PointToLocal( at ) : null, 1 - 0.5f * Math.Clamp( busy, 0, 1 ), passed );
+		Slack.Show( Rig, busy, Arms?.Both == true );
 	}
 
 	/// <summary>Shows them doing something else altogether, such as sitting or lying down.</summary>
@@ -112,6 +137,7 @@ public sealed class RageActor : Component
 		Arms.Pose( Rig, layers );
 		var at = hips is { } seat ? place with { Position = place.PointToWorld( seat - Rig.Hips ) } : place;
 		Arms.Point( Rig, at );
+		Give( at );
 		Show( at );
 		Arms.Carry( Rig, at );
 		(raised[0], raised[1], sunk) = (0, 0, 0);

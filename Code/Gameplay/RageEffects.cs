@@ -38,7 +38,7 @@ public sealed class RageEffects : Component
 		foreach ( var name in new[] { spec is null ? "smoke" : Muzzle( spec ), "blood_shot", "blood_headshot", "exp_grenade", "fire", "impact", "smoke" } ) Particles.Read( source, EffectLooks.For( name ) );
 	}
 
-	static string Muzzle( WeaponSpec spec ) => $"{(spec.Game == RageGame.Rdr1 ? "muzzle_" : EffectLooks.Modern)}{(spec.Kind is WeaponKind.Pistol or WeaponKind.Smg ? "pistol" : spec.Kind == WeaponKind.Shotgun ? "shotgun" : "rifle")}";
+	static string Muzzle( WeaponSpec spec ) => $"{(spec.Game is RageGame.Rdr1 or RageGame.Rdr2 ? "muzzle_" : EffectLooks.Modern)}{(spec.Kind is WeaponKind.Pistol or WeaponKind.Smg ? "pistol" : spec.Kind == WeaponKind.Shotgun ? "shotgun" : "rifle")}";
 
 	protected override void OnUpdate() => particles?.Update();
 

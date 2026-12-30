@@ -8,8 +8,8 @@ namespace RageMounts.Gameplay;
 /// </summary>
 internal sealed class RageMinimap
 {
-	/// <summary>On a screen that's 1080 high: how far its middle is from the left and the bottom, and its radius. Sandbox has their health underneath.</summary>
-	const float Left = 178, Bottom = 300, Radius = 122;
+	/// <summary>On a screen that's 1080 high: how far its middle is from the left and the bottom, and its radius.</summary>
+	internal const float Left = 178, Bottom = 180, Radius = 122;
 	/// <summary>How far its left side and its top are from the same, with what the games draw around it.</summary>
 	internal const float Side = Left - Radius - 14, Top = Bottom + Radius + 22;
 	const int Sides = 1;
@@ -41,12 +41,14 @@ internal sealed class RageMinimap
 	(float East, float North) last;
 
 	/// <param name="heading">Which way they look, as a yaw.</param>
-	public void Draw( Scene scene, Vector3 position, float heading )
+	/// <param name="around">Draws what goes around it, under the lines of its frame.</param>
+	/// <returns>Whether it's there.</returns>
+	public bool Draw( Scene scene, Vector3 position, float heading, Action<Painter, Vector2, float> around )
 	{
-		if ( !RageSystem.Minimap || RageWorld.Current is not { Ready: true } world || !world.IsValid() || scene.Camera is not { } camera || !camera.IsValid() ) return;
+		if ( !RageSystem.Minimap || RageWorld.Current is not { Ready: true } world || !world.IsValid() || scene.Camera is not { } camera || !camera.IsValid() ) return false;
 		if ( game != world.Host ) { Close(); game = world.Host; }
 		if ( !looked ) { looked = true; _ = Open(); }
-		if ( sheet is null ) return;
+		if ( sheet is null ) return false;
 
 		var (east, north) = MapSheet.Flat( position );
 		var step = MathF.Sqrt( (east - last.East) * (east - last.East) + (north - last.North) * (north - last.North) );
@@ -103,6 +105,7 @@ internal sealed class RageMinimap
 				painter.Stroke = Stroke.None;
 			}
 		}
+		around( painter, middle, whole );
 		if ( front is not null ) painter.Texture( front, frame );
 		var up = MathF.PI / 180 * yaw;
 		Turned( painter, compass, middle + new Vector2( MathF.Sin( up ), -MathF.Cos( up ) ) * whole * sheet.Ring, sheet.CompassSize * radius, 0 );
@@ -119,6 +122,7 @@ internal sealed class RageMinimap
 			painter.Circle( middle + at, 6.5f * scale );
 		}
 		Forget();
+		return true;
 	}
 
 	static void Turned( Painter painter, Texture picture, Vector2 at, float size, float degrees )

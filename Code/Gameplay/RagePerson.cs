@@ -72,6 +72,8 @@ public sealed partial class RagePerson : RageBody, Component.IDamageable, Compon
 	/// <summary>Whether nothing keeps them from where they're going.</summary>
 	internal bool Resolved { get; set; }
 	internal bool Down => down > 0;
+	/// <summary>The gun in their hands went off.</summary>
+	internal void Jolt( Core.Weapons.WeaponSpec spec ) { if ( actor.IsValid() ) actor.Slack?.Shot( RageArms.Jolt( spec ) ); }
 	internal float Yaw => actor.IsValid() && actor.Ready ? actor.Motion.Yaw : WorldRotation.Yaw();
 
 	private protected override bool Apart => true;
@@ -86,7 +88,8 @@ public sealed partial class RagePerson : RageBody, Component.IDamageable, Compon
 	}
 
 	/// <summary>Nobody has an animation of falling over, as the games leave that to physics, but all have one of getting up from it.</summary>
-	static RageClip LyingDown( RageGameMount source, bool onBack ) => source.Game == RageGame.GtaV ? source.Action( onBack ? "back" : "front", "get_up@standard" ) : source.Game == RageGame.GtaIv
+	static RageClip LyingDown( RageGameMount source, bool onBack ) => source.Game == RageGame.GtaV ? source.Action( onBack ? "back" : "front", "get_up@standard" )
+		: source.Game == RageGame.Rdr2 ? source.Action( "get_up_0", $"ai_getup@directional_sweep@combat@cop@pistol@{(onBack ? "back" : "front")}" ) : source.Game == RageGame.GtaIv
 		? onBack ? source.Action( "getup_back_fast", "misseddie2", "missfaustin5" ) : source.Action( "getup_front", "missjimmy1" )
 		: source.Action( "hillb_crc_rfl_prone_getup", "fbi02_ambush" );
 
@@ -545,6 +548,8 @@ public sealed partial class RagePerson : RageBody, Component.IDamageable, Compon
 		actor.Motion.Advance( delta, wish, new Footing( true, 0, false ) );
 		Fight?.Arms.Update( delta, false, actor.Motion.Crouched );
 		var place = new Transform( WorldPosition, Rotation.FromYaw( actor.Motion.Yaw ) );
+		if ( actor.Slack is not null )
+			actor.Regards = Fight?.Arms.At ?? (away < 170 && Foe.Player( Scene ) is { } near && near.IsValid() ? near.WorldPosition + Vector3.Up * 62 : null);
 		actor.Pose( place, away < 700 );
 	}
 

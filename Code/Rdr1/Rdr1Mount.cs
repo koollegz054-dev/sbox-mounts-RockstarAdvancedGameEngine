@@ -99,7 +99,7 @@ public sealed partial class Rdr1Mount : RageGameMount
 		Register( context );
 		int Count( AssetKind kind ) => Models.Values.Count( x => x.Kind == kind );
 		Say( $"{archives.Count} archives, {names.Known} of {names.Wanted} names recovered, {Count( AssetKind.Weapon )} weapons, {Count( AssetKind.Vehicle )} vehicles, {Count( AssetKind.Character )} characters, {Cutscenes.Count} cutscenes. Nothing was copied or changed." );
-		Say( $"v36 mounted in {times}" );
+		Say( $"v39 mounted in {times}" );
 		IsMounted = archives.Count > 0;
 		return Task.CompletedTask;
 	}

@@ -99,6 +99,38 @@ internal static class StateSheet
 		}
 	}
 
+	/// <summary>One piece of a map there's no picture of, with nothing but its roads, in the same greys.</summary>
+	/// <param name="west">Where it starts, in metres, and the same for the north.</param>
+	public static RageTexture Roads( World.RoadMap roads, float west, float north, float metres, int size = 512 )
+	{
+		const float land = 34, road = 210, track = 120;
+		var much = new float[size * size];
+		var dot = metres / size;
+		var middle = new RVec3( west + metres / 2, north - metres / 2, 0 );
+		foreach ( var node in roads.Around( middle, 0, metres ) )
+			foreach ( var link in roads.From( node ) )
+			{
+				// Each is listed from both of its ends
+				if ( link.To < node && roads.From( link.To ).ToArray().Any( x => x.To == node ) ) continue;
+				RVec3 a = roads.Nodes[node], b = roads.Nodes[link.To];
+				float ax = (a.X - west) / dot, ay = (north - a.Y) / dot, bx = (b.X - west) / dot, by = (north - b.Y) / dot;
+				var half = Math.Max( 1.4f, (link.Out + link.Back) * roads.LaneWidth * 0.5f / dot );
+				var (dx, dy) = (bx - ax, by - ay);
+				var length = Math.Max( 0.0001f, dx * dx + dy * dy );
+				var bright = roads.Paved( node ) ? road : track;
+				for ( var y = Math.Max( 0, (int)(Math.Min( ay, by ) - half - 1) ); y <= Math.Min( size - 1, (int)(Math.Max( ay, by ) + half + 1) ); y++ )
+					for ( var x = Math.Max( 0, (int)(Math.Min( ax, bx ) - half - 1) ); x <= Math.Min( size - 1, (int)(Math.Max( ax, bx ) + half + 1) ); x++ )
+					{
+						float px = x + 0.5f - ax, py = y + 0.5f - ay, along = Math.Clamp( (px * dx + py * dy) / length, 0, 1 );
+						var away = MathF.Sqrt( (px - dx * along) * (px - dx * along) + (py - dy * along) * (py - dy * along) );
+						much[y * size + x] = Math.Max( much[y * size + x], Math.Clamp( half - away + 0.5f, 0, 1 ) * (bright - land) );
+					}
+			}
+		var data = new byte[size * size * 4];
+		for ( var i = 0; i < much.Length; i++ ) (data[i * 4], data[i * 4 + 1], data[i * 4 + 2], data[i * 4 + 3]) = ((byte)(land + much[i]), (byte)(land + much[i]), (byte)(land + much[i]), 255);
+		return new RageTexture { Name = $"roads_{west:0}_{north:0}", Width = size, Height = size, Mips = 1, Format = RageTextureFormat.Bgra8, Data = data, Size = data.Length };
+	}
+
 	/// <summary>Sixteen dots of a picture in DXT5, as red, green, blue and how solid they are.</summary>
 	static void Unpack( ReadOnlySpan<byte> from, Span<byte> into )
 	{

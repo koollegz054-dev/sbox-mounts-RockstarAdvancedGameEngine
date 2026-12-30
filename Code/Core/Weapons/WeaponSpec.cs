@@ -96,7 +96,45 @@ internal sealed record WeaponVoice
 
 	/// <param name="things">What everything in the game sounds like, by name. The first that has something is the one to go by.</param>
 	/// <param name="script">What each of the game's sounds is made of.</param>
-	public static WeaponVoice Of( WeaponSpec spec, IReadOnlyList<Audio.SoundTable> things, Audio.SoundScript script ) => spec?.Game == RageGame.GtaV ? Five( spec, things, script ) : Of( spec, things, script.Has );
+	public static WeaponVoice Of( WeaponSpec spec, IReadOnlyList<Audio.SoundTable> things, Audio.SoundScript script ) => spec?.Game == RageGame.GtaV ? Five( spec, things, script )
+		: spec?.Game == RageGame.Rdr2 ? Red( spec, things, script ) : Of( spec, things, script.Has );
+
+	/// <summary>
+	/// The same for Red Dead Redemption 2. Its guns also have one list for whoever's playing. What its animations name is mostly
+	/// "whatever this weapon has for that", so that's looked up here for each.
+	/// </summary>
+	/// <param name="spec">Null for bare hands.</param>
+	public static WeaponVoice Red( WeaponSpec spec, IReadOnlyList<Audio.SoundTable> things, Audio.SoundScript script )
+	{
+		uint Real( uint sound ) => sound != 0 && script.Everything( sound ).Count > 0 ? sound : 0;
+		uint Named( params string[] names ) => names.Select( RageHash.Of ).FirstOrDefault( x => Real( x ) != 0 );
+		var thud = Named( "PUNCH_BODY_MASTER", "MELEE_COMBAT_HIT_FIST" );
+		if ( spec is null ) return new() { Strike = thud };
+		uint Link( uint thing, int at ) => things.FirstOrDefault( x => x.Has( thing ) )?.Link( thing, at ) ?? 0;
+		// Other things in these lists have their names the wrong way round, but not the sounds they have
+		uint Thing( uint thing, int at ) => System.Buffers.Binary.BinaryPrimitives.ReverseEndianness( Link( thing, at ) );
+		var item = spec.Sound?.StartsWith( "0x", StringComparison.Ordinal ) == true && uint.TryParse( spec.Sound.AsSpan( 2 ), NumberStyles.HexNumber, null, out var named ) ? named : 0;
+		var own = Thing( item, 4 );
+		for ( var i = 0; i < Math.Min( Link( item, 8 ), 8 ); i++ ) if ( Link( item, 12 + i * 8 ) == RageHash.Of( "player" ) ) own = Thing( item, 16 + i * 8 );
+		uint Sound( int at ) => Real( Link( own, at ) );
+		var set = script.Set( Link( own, 68 ) );
+		uint Of( uint what ) => Real( set.GetValueOrDefault( what ) );
+		const uint reload = 0x23568AAE, draw = 0x9455112F, away = 0x7B48DBD3, thrown = 0x25904583, lit = 0x22B31A7C;
+		var heard = new Dictionary<uint, uint>();
+		foreach ( var (name, asks) in script.Borrowed() )
+			if ( asks[0] == RageHash.Of( "weapon" ) )
+				heard[name] = asks.Length == 2 && asks[1] == draw ? Sound( 184 ) : asks.Length == 2 && asks[1] == away ? Sound( 168 ) : asks.Length == 3 && asks[1] == reload ? Of( asks[2] ) : 0;
+		return new()
+		{
+			Shot = spec.Gun ? Sound( 8 ) : 0, Shell = spec.Gun ? Sound( 44 ) : 0, Click = spec.Gun ? Of( RageHash.Of( "cock" ) ) is var click and not 0 ? click : Of( 0x0CD6EC91 ) : 0,
+			Strike = spec.Melee || spec.Kind == WeaponKind.Blade ? Named( "KNIFE_STAB_MASTER" ) : thud, Swing = spec.Melee ? Named( "KNIFE_SLASH_MASTER" ) : Sound( 56 ),
+			Body = Named( "BULLET_BODY_MASTER" ), Head = Named( "BULLET_BODY_MASTER" ),
+			Throw = spec.Thrown ? spec.Kind == WeaponKind.Blade ? Named( "KNIFE_THROW_MASTER", "TOMAHAWK_THROW" ) : Of( thrown ) : 0, Light = spec.Thrown ? Of( lit ) : 0,
+			// Which of its explosions sounds how is a list by their numbers, and these are what the dynamite's and the fire bottle's come to
+			Burst = spec.Kind == WeaponKind.Fire ? Real( 0xB8C0C13B ) : spec.Blast > 0 ? Real( 0xF29F6E79 ) : 0,
+			Reload = heard
+		};
+	}
 
 	/// <summary>
 	/// The same for GTA V, whose weapons each have a list of them for whoever's playing and another for everyone else.

@@ -27,7 +27,8 @@ public sealed partial class Gta5Mount : RageGameMount
 	public override long? SteamAppId => AppId;
 	internal override RageGame Game => RageGame.GtaV;
 	internal override RageAxes Axes => RageAxes.ZUp;
-	internal override string[] DefaultCharacters => ["player_one", "player_zero", "player_two"];
+	/// <summary>Franklin wasn't in North Yankton.</summary>
+	internal override string[] DefaultCharacters => InYankton ? ["player_zero", "player_two", "player_one"] : ["player_one", "player_zero", "player_two"];
 
 	Rpf7Keys keys;
 	Rpf7Store store;
@@ -63,7 +64,7 @@ public sealed partial class Gta5Mount : RageGameMount
 
 		int Count( AssetKind kind ) => Models.Values.Count( x => x.Kind == kind );
 		Say( $"{store.Archives} archives with {store.Count} files, {Weapons.Count} weapons, {Count( AssetKind.Character )} characters, {Cutscenes.Count} cutscenes. Nothing was copied from the game" );
-		Say( $"v36 mounted in {times}" );
+		Say( $"v39 mounted in {times}" );
 		IsMounted = Models.Count > 0;
 		if ( !IsMounted ) Warn( "no models were found" );
 		return Task.CompletedTask;

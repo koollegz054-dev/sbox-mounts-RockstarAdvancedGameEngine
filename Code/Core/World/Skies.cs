@@ -411,8 +411,8 @@ internal sealed class FrontierSkies : Skies
 internal sealed class StateSkies : Skies
 {
 	static readonly float[] Hours = [0, 5, 6, 7, 10, 12, 16, 17, 18, 19, 20, 21, 22, 24];
-	/// <summary>The ones worth picking. The others are for snow, which this map doesn't get, and for making the game.</summary>
-	public static readonly string[] Files = ["extrasunny", "clear", "clouds", "smog", "overcast", "clearing", "foggy", "rain", "thunder", "halloween"];
+	/// <summary>The ones worth picking. The other is for making the game.</summary>
+	public static readonly string[] Files = ["extrasunny", "clear", "clouds", "smog", "overcast", "clearing", "foggy", "rain", "thunder", "halloween", "snowlight", "snow", "blizzard", "xmas"];
 	const float Rises = 5.2f, Sets = 20.8f, Tilt = 32;
 	/// <summary>How dark it still looks once the camera is used to it: nought for not at all, one for as dark as it is.</summary>
 	const float Dimming = 0.2f;
@@ -429,7 +429,9 @@ internal sealed class StateSkies : Skies
 	readonly List<string> order = [];
 
 	public override IReadOnlyList<string> Weathers => order;
-	public override (float, string) Usual => (10.4f, order[0]);
+	public override (float, string) Usual => (Starts.Hour, order.Contains( Starts.Weather ) ? Starts.Weather : order[0]);
+	/// <summary>What it's like until somebody wants something else.</summary>
+	public (float Hour, string Weather) Starts { get; init; } = (10.4f, "extrasunny");
 
 	/// <summary>All that's used of each file.</summary>
 	static readonly HashSet<string> used =
@@ -444,9 +446,10 @@ internal sealed class StateSkies : Skies
 	static IEnumerable<string> Three( params string[] names ) => names.SelectMany( x => new[] { x + "_r", x + "_g", x + "_b" } );
 
 	/// <param name="read">Gives the text of one of those, or null.</param>
-	public static StateSkies Read( Func<string, string> read )
+	/// <param name="starts">The hour and the weather to start with, if not the middle of a sunny morning.</param>
+	public static StateSkies Read( Func<string, string> read, (float Hour, string Weather)? starts = null )
 	{
-		var made = new StateSkies();
+		var made = new StateSkies { Starts = starts ?? (10.4f, "extrasunny") };
 		foreach ( var name in Files )
 		{
 			if ( read( name ) is not { } text || ReadCycle( text ) is not { Count: > 40 } cycle ) continue;

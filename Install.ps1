@@ -1,16 +1,16 @@
 # Adds the RAGE page to the Q menu, builds the mount, and starts s&box. Close s&box before running it.
-# "Install RAGE.cmd" runs this with -Map gtav -As gtav when double-clicked, which is gtaiv for whoever doesn't have GTA V.
-# -Map opens Sandbox on that game's map, gtaiv, rdr1 or gtav. -As plays as a game's lead, gtaiv, rdr1 or gtav. -Play opens it in a cutscene instead, such as rdr1/marston_death_seq.
+# "Install RAGE.cmd" runs this with -Flat when double-clicked, which opens Sandbox on Flatgrass once everything is installed.
+# -Map opens Sandbox on that game's map, gtaiv, rdr1 or gtav, or on GTA V's North Yankton, prologue or hatchet. -As plays as a game's lead, gtaiv, rdr1, gtav or rdr2. -Play opens it in a cutscene instead, such as rdr1/marston_death_seq.
 # -Samples also copies a few files of each game into game\logs\rage-samples-gtaiv.zip and rage-samples-rdr1.zip (GTA IV's
 # opening scene, and Red Dead Redemption's sounds, ground and characters), so they can be checked. The games aren't changed.
 param(
-	[string] $Sbox, [switch] $NoStart, [switch] $Samples, [string] $Play, [ValidateSet( "", "gtaiv", "rdr1", "gtav" )] [string] $As, [ValidateSet( "", "gtaiv", "rdr1", "gtav" )] [string] $Map,
+	[string] $Sbox, [switch] $NoStart, [switch] $Flat, [switch] $Samples, [string] $Play, [ValidateSet( "", "gtaiv", "rdr1", "gtav", "rdr2" )] [string] $As, [ValidateSet( "", "gtaiv", "rdr1", "gtav", "prologue", "hatchet" )] [string] $Map,
 	[string] $GtaIv = "C:\Program Files (x86)\Steam\steamapps\common\Grand Theft Auto IV",
 	[string] $Rdr1 = "C:\Program Files (x86)\Steam\steamapps\common\Red Dead Redemption",
-	[string] $GtaV
+	[string] $GtaV, [string] $Rdr2
 )
 $ErrorActionPreference = "Stop"
-$Version = 36
+$Version = 39
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if ( -not $Sbox ) {
 	# Beside the folder this one is in, or where it usually is when this was unzipped somewhere else
@@ -51,17 +51,23 @@ Write-Host "`n== Adding the RAGE page to the Q menu" -ForegroundColor Cyan
 Copy-Item -LiteralPath (Join-Path $Here "Gamemode\addons\sandbox") -Destination (Join-Path $Sbox "game\addons") -Recurse -Force
 if ( -not (Test-Path -LiteralPath (Join-Path $Sbox "game\addons\sandbox\Code\UI\SpawnMenu\RagePage.cs")) ) { Stop-With "The page wasn't copied." }
 
-# ---- GTA V
+# ---- GTA V and Red Dead Redemption 2
 
-# Its archives are locked with two things: a key inside the game's own program, and tables that haven't been in there for years.
-# CodeWalker, which everybody uses to open this game, has those in a file that's useless without the first. It's got from
-# CodeWalker's own page, at a version that can't change, and only used if it's exactly the file that's expected. A copy beside
-# this script is used instead, for a PC that isn't online.
-$TablesFrom = "https://raw.githubusercontent.com/dexyfex/CodeWalker/485d56bec00262ed7fa472261cce7bbc6202b96e/CodeWalker.Core/Resources/magic.dat"
-$TablesAre = "DC35981F822E892CED3AA81D31E7A96927D573EE28F67417592B5AFEAF330832"
+# The archives of both are locked with two things: a key inside the game's own program, and a file that's useless without it.
+# For GTA V that's tables which haven't been in the program for years, and CodeWalker, which everybody uses to open that game,
+# has them. For Red Dead Redemption 2 it's the rest of its keys, and ragetools has those. Each is got from its own project's
+# page, at a version that can't change, and only used if it's exactly the file that's expected. A copy beside this script is
+# used instead, for a PC that isn't online.
+$Locked = @(
+	@{ Ident = "gtav"; Title = "GTA V"; Folder = $GtaV; Steam = "Grand Theft Auto V Enhanced"; Code = "Code\GtaV\Rpf7Locked.cs"
+		File = "magic.dat"; From = "https://raw.githubusercontent.com/dexyfex/CodeWalker/485d56bec00262ed7fa472261cce7bbc6202b96e/CodeWalker.Core/Resources/magic.dat"
+		Is = "DC35981F822E892CED3AA81D31E7A96927D573EE28F67417592B5AFEAF330832"; Says = "CodeWalker's magic.dat (150 KB) from github.com/dexyfex/CodeWalker" },
+	@{ Ident = "rdr2"; Title = "Red Dead Redemption 2"; Folder = $Rdr2; Steam = "Red Dead Redemption 2"; Code = "Code\Rdr2\Rpf8Locked.cs"
+		File = "rdr2_magic.dat"; From = "https://raw.githubusercontent.com/ragetools/openrage/5f5c0d5dd4e38c6938434a289377b9694ededafc/crates/io/or-io/data/rdr2_magic.dat"
+		Is = "892E2DC82E36EFE215E702FEABF014CD780A53E5470A9838BBECB6FA81F0BD12"; Says = "ragetools' rdr2_magic.dat (650 KB) from github.com/ragetools/openrage" }
+)
 
-function Find-GtaV {
-	if ( $GtaV ) { return $GtaV }
+function Find-Game( $Name ) {
 	$steam = "C:\Program Files (x86)\Steam"
 	try { $steam = (Get-ItemProperty -Path "HKCU:\Software\Valve\Steam" -ErrorAction Stop).SteamPath.Replace( "/", "\" ) } catch { }
 	$places = @( $steam )
@@ -69,44 +75,45 @@ function Find-GtaV {
 	$list = "$steam\steamapps\libraryfolders.vdf"
 	if ( Test-Path -LiteralPath $list ) { foreach ( $found in [regex]::Matches( [System.IO.File]::ReadAllText( $list ), '"path"\s+"([^"]+)"' ) ) { $places += $found.Groups[1].Value.Replace( "\\", "\" ) } }
 	foreach ( $place in $places ) {
-		$folder = "$place\steamapps\common\Grand Theft Auto V Enhanced"
+		$folder = "$place\steamapps\common\$Name"
 		if ( Test-Path -LiteralPath $folder ) { return $folder }
 	}
 	return $null
 }
 
-$HasGtaV = $false
-$folder = Find-GtaV
-$locked = Join-Path $Here "Code\GtaV\Rpf7Locked.cs"
-if ( $folder -and (Test-Path -LiteralPath $locked) ) {
-	Write-Host "`n== Getting ready for GTA V" -ForegroundColor Cyan
-	$code = [System.IO.File]::ReadAllText( $locked )
-	if ( $code -notmatch 'Data = ""' ) { $HasGtaV = $true; Write-Host "That was done before." }
-	else {
-		$tables = Join-Path $Here "magic.dat"
-		$fetched = $null
-		try {
-			if ( -not (Test-Path -LiteralPath $tables) ) {
-				$fetched = Join-Path ([System.IO.Path]::GetTempPath()) "rage-magic-$PID.dat"
-				$tables = $fetched
-				Write-Host "Downloading CodeWalker's magic.dat (150 KB) from github.com/dexyfex/CodeWalker."
-				[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-				$ProgressPreference = "SilentlyContinue"
-				Invoke-WebRequest -UseBasicParsing -Uri $TablesFrom -OutFile $tables
-			}
-			if ( (Get-FileHash -LiteralPath $tables -Algorithm SHA256).Hash -ne $TablesAre ) { throw "it isn't the file that was expected" }
-			$text = [Convert]::ToBase64String( [System.IO.File]::ReadAllBytes( $tables ) )
-			[System.IO.File]::WriteAllText( $locked, $code.Replace( 'Data = ""', "Data = `"$text`"" ) )
-			$HasGtaV = $true
-			Write-Host "Done."
-		}
-		catch { Write-Host "GTA V won't be there this time, because magic.dat couldn't be used: $($_.Exception.Message). GTA IV and RDR1 aren't affected. Run this again to try once more." -ForegroundColor Yellow }
-		finally { if ( $fetched -and (Test-Path -LiteralPath $fetched) ) { Remove-Item -LiteralPath $fetched -Force } }
+$Ready = @( "gtaiv", "rdr1" )
+foreach ( $game in $Locked ) {
+	$folder = if ( $game.Folder ) { $game.Folder } else { Find-Game $game.Steam }
+	$path = Join-Path $Here $game.Code
+	if ( -not $folder -or -not (Test-Path -LiteralPath $path) ) {
+		if ( $game.Ident -eq $As -or $game.Ident -eq $Map ) { Write-Host "`n$($game.Steam) wasn't found, so only the other games will be there." -ForegroundColor Yellow }
+		continue
 	}
+	Write-Host "`n== Getting ready for $($game.Title)" -ForegroundColor Cyan
+	$code = [System.IO.File]::ReadAllText( $path )
+	if ( $code -notmatch 'Data = ""' ) { $Ready += $game.Ident; Write-Host "That was done before."; continue }
+	$tables = Join-Path $Here $game.File
+	$fetched = $null
+	try {
+		if ( -not (Test-Path -LiteralPath $tables) ) {
+			$fetched = Join-Path ([System.IO.Path]::GetTempPath()) "rage-$PID-$($game.File)"
+			$tables = $fetched
+			Write-Host "Downloading $($game.Says)."
+			[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+			$ProgressPreference = "SilentlyContinue"
+			Invoke-WebRequest -UseBasicParsing -Uri $game.From -OutFile $tables
+		}
+		if ( (Get-FileHash -LiteralPath $tables -Algorithm SHA256).Hash -ne $game.Is ) { throw "it isn't the file that was expected" }
+		$text = [Convert]::ToBase64String( [System.IO.File]::ReadAllBytes( $tables ) )
+		[System.IO.File]::WriteAllText( $path, $code.Replace( 'Data = ""', "Data = `"$text`"" ) )
+		$Ready += $game.Ident
+		Write-Host "Done."
+	}
+	catch { Write-Host "$($game.Title) won't be there this time, because $($game.File) couldn't be used: $($_.Exception.Message). The other games aren't affected. Run this again to try once more." -ForegroundColor Yellow }
+	finally { if ( $fetched -and (Test-Path -LiteralPath $fetched) ) { Remove-Item -LiteralPath $fetched -Force } }
 }
-elseif ( $As -eq "gtav" -or $Map -eq "gtav" ) { Write-Host "`nGTA V Enhanced wasn't found, so only the other games will be there." -ForegroundColor Yellow }
-if ( $As -eq "gtav" -and -not $HasGtaV ) { $As = "gtaiv" }
-if ( $Map -eq "gtav" -and -not $HasGtaV ) { $Map = "gtaiv" }
+if ( $As -and $As -notin $Ready ) { $As = "gtaiv" }
+if ( $Map -in "gtav", "prologue", "hatchet" -and "gtav" -notin $Ready ) { $Map = "gtaiv" }
 
 Invoke-Step "Building the mount" @( "build-mount", "--project", (Join-Path $Here ".sbproj") )
 Invoke-Step "Building the menus" @( "build-addons", "--seed-only" )
@@ -137,6 +144,7 @@ if ( $Samples ) {
 
 Write-Host "`nVersion $Version is installed." -ForegroundColor Green
 if ( $Logging ) { Stop-Transcript | Out-Null }
+if ( $Flat -and -not $NoStart ) { & (Join-Path $Here "Play.ps1") -Flat -As $As -Sbox $Sbox; exit $LASTEXITCODE }
 if ( $Play -and -not $NoStart ) { & (Join-Path $Here "Play.ps1") $Play -Sbox $Sbox; exit $LASTEXITCODE }
 if ( $Map -and -not $NoStart ) { & (Join-Path $Here "Play.ps1") -Map $Map -As $As -Sbox $Sbox; exit $LASTEXITCODE }
 if ( $As -and -not $NoStart ) {

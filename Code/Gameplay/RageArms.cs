@@ -16,6 +16,8 @@ internal sealed class Arm
 	public RageWeapon Item;
 	/// <summary>Everything needed to use it, once that's been read.</summary>
 	public Kit Kit;
+	/// <summary>Where it is while it's put away, on their hips or their back. Red Dead Redemption 2's guns don't say, so it's where their hand has left it or taken it from.</summary>
+	public Transform? Worn;
 
 	public RageGameMount Source => Sandbox.Mounting.Directory.Get( Mount ) as RageGameMount;
 	public WeaponSpec Spec => Source?.Weapons.GetValueOrDefault( Name );
@@ -41,6 +43,8 @@ internal sealed partial class RageArms : IArms
 	/// <summary>What's in their hand, and what's hanging from them.</summary>
 	readonly Figure hand, hip, back;
 	Arm atHip, onBack;
+	/// <summary>Whether what they have was in their hand a moment ago.</summary>
+	bool showed;
 	float flinch, frightened, named, zoom = 1, waited, hitMark;
 	bool stowed, swapping;
 	/// <summary>Where the middle of the screen is pointing at, and what that's on.</summary>
@@ -157,6 +161,10 @@ internal sealed partial class RageArms : IArms
 
 	/// <summary>Whether everything else is slowed down.</summary>
 	public bool Focused => focused;
+	/// <summary>How much Dead Eye there is, from 0 to 1.</summary>
+	public float EyeLeft => eye.Left;
+	/// <summary>Whether to show that here, for when it isn't around the map.</summary>
+	public bool ShowsEye { get; set; } = true;
 	internal DeadEye Eye => eye;
 	/// <summary>How much more than usual their hits do, and who to tell when somebody dies of one, with whether that was in the head.</summary>
 	internal float Harder { get; set; } = 1;
@@ -249,14 +257,14 @@ internal sealed partial class RageArms : IArms
 	void Walk( MoveSet moves ) => pawn.Motion.Change( moves ?? pawn.Actor.Rig.Moves );
 
 	/// <summary>
-	/// Dead Eye, for Red Dead's people with a gun up. A key starts it, another marks whoever they point at, and firing goes
+	/// Dead Eye, for either Red Dead's people with a gun up. A key starts it, another marks whoever they point at, and firing goes
 	/// to all of the marks. Without any it's a shot like every other, with all the time in the world.
 	/// </summary>
 	/// <returns>Whether the trigger is pulled, or null if that's up to whoever is playing.</returns>
 	bool? Focus( bool control, float delta )
 	{
 		bool? fires = null;
-		var can = body.Game == RageGame.Rdr1 && held?.Spec is { Gun: true } && !swapping && !stowed;
+		var can = Frontier && held?.Spec is { Gun: true } && !swapping && !stowed;
 		if ( eye.On && (!can || !eye.Firing && !aiming) ) eye.End();
 		var key = control && (Input.Keyboard.Pressed( "CAPSLOCK" ) || Input.Keyboard.Pressed( "MOUSE3" ));
 		if ( key && can && aiming && Pointing && !eye.On ) eye.Begin();
@@ -285,6 +293,8 @@ internal sealed partial class RageArms : IArms
 		return fires;
 	}
 	bool slowed;
+	/// <summary>Whether they're from one of the two games where there's Dead Eye.</summary>
+	bool Frontier => body.Game is RageGame.Rdr1 or RageGame.Rdr2;
 	/// <summary>Only the player at this PC may slow a game down, and only while nobody else is in it.</summary>
 	void Slow( bool on )
 	{
@@ -325,8 +335,8 @@ internal sealed partial class RageArms : IArms
 			case Happens.Click: kit.Source.Sounds.Play( kit.Voice.Click, place ); LeadVoice.Current?.Clicked( play.Spare <= 0 ); break;
 			case Happens.Heard: body.Sounds.Play( kit.Heard( body, happening.Sound ), place, 0.9f ); break;
 			// GTA IV's animations have this in them already
-			case Happens.Shown when body.Game == RageGame.Rdr1 && !Heard( kit.Arms.Draw, "DRAW" ): kit.Source.Sounds.Play( kit.Voice.Draw, place ); break;
-			case Happens.Hidden when body.Game == RageGame.Rdr1 && !kit.Spec.Thrown && !Heard( kit.Arms.Holster, "HOLSTER" ): kit.Source.Sounds.Play( kit.Voice.Away, place ); break;
+			case Happens.Shown when Frontier && !Heard( kit.Arms.Draw, "DRAW" ): kit.Source.Sounds.Play( kit.Voice.Draw, place ); break;
+			case Happens.Hidden when Frontier && !kit.Spec.Thrown && !Heard( kit.Arms.Holster, "HOLSTER" ): kit.Source.Sounds.Play( kit.Voice.Away, place ); break;
 			case Happens.Lit: kit.Source.Sounds.Play( kit.Voice.Light, place ); break;
 			case Happens.Thrown: Throw( kit, happening.Far ); break;
 			case Happens.Hit: Strike( kit ); break;
@@ -335,6 +345,9 @@ internal sealed partial class RageArms : IArms
 
 	/// <summary>Whether an animation has a sound like that in it already. Some only say that there should be one.</summary>
 	bool Heard( Stroke stroke, string word ) => stroke?.Cues.Any( x => x.Name?.Contains( word ) == true && body.Sounds.Has( WeaponVoice.Heard( x ) ) ) == true;
+
+	/// <summary>How hard a gun kicks.</summary>
+	internal static float Jolt( WeaponSpec spec ) => spec.Kind switch { WeaponKind.Shotgun => 2.2f, WeaponKind.Sniper => 2.4f, WeaponKind.Launcher => 1.6f, WeaponKind.Rifle => spec.Interval < 0.2f ? 0.55f : 1.6f, WeaponKind.Smg => 0.4f, _ => 0.9f };
 
 	void Shoot( Kit kit )
 	{
@@ -351,7 +364,8 @@ internal sealed partial class RageArms : IArms
 		kit.Source.Sounds.Play( kit.Voice.Shot, end, 1, 16000 );
 		kit.Source.Sounds.Play( kit.Voice.Echo, end, 0.55f, 16000 );
 		if ( kit.Voice.Shell != 0 ) later.Add( (Time.Now + 0.42f, kit.Voice.Shell, kit.Source, pawn.WorldPosition, 0.5f) );
-		var kick = spec.Kind switch { WeaponKind.Shotgun => 2.2f, WeaponKind.Sniper => 2.4f, WeaponKind.Launcher => 1.6f, WeaponKind.Rifle => spec.Interval < 0.2f ? 0.55f : 1.6f, WeaponKind.Smg => 0.4f, _ => 0.9f };
+		var kick = Jolt( spec );
+		pawn.Actor?.Slack?.Shot( kick );
 		// What fires fifty times a second would have them looking at the sky before long
 		kick *= Math.Clamp( spec.Interval / 0.07f, 0.12f, 1 );
 		flinch += kick * 1.6f;
@@ -425,16 +439,18 @@ internal sealed partial class RageArms : IArms
 		var from = riding is null ? pawn.WorldPosition + Vector3.Up * (pawn.Height * 0.72f) : Chest;
 		var reach = riding is not null ? 62 : spec is null ? 34 : spec.Kind == WeaponKind.Knife ? 40 : 52;
 		var tr = Trace( from, from + way * reach, 9 );
-		LeadVoice.Current?.Swung( tr.Hit && tr.Component?.GetComponentInParent<Component.IDamageable>() is RagePerson, spec?.Kind == WeaponKind.Knife );
+		// It can be gone once it's been hit, so who it is has to be known before
+		var struck = tr.Hit && tr.Component.IsValid() ? tr.Component.GetComponentInParent<Component.IDamageable>() : null;
+		LeadVoice.Current?.Swung( struck is RagePerson, spec?.Kind == WeaponKind.Knife );
 		if ( !tr.Hit ) { kit.Source.Sounds.Play( kit.Voice.Swing, from + way * 20 ); return; }
 		var damage = (spec?.Damage ?? 14) * Harder;
-		var standing = tr.Component?.GetComponentInParent<RagePerson>() is { Dead: false };
+		var standing = struck is RagePerson { Dead: false };
 		BaseCombatWeapon.ShootBullet( tr, damage, damage * 130, player.GameObject, held?.Item.IsValid() == true ? held.Item.GameObject : pawn.GameObject, new TagSet { spec?.Kind == WeaponKind.Knife ? "slash" : "blunt" }, false );
 		kit.Source.Sounds.Play( kit.Voice.Strike, tr.HitPosition );
-		if ( tr.Component?.GetComponentInParent<Component.IDamageable>() is RagePerson or RageAnimal )
+		if ( struck is RagePerson or RageAnimal )
 		{
 			hitMark = 0.16f;
-			if ( standing && tr.Component.GetComponentInParent<RagePerson>() is { Dead: true } ) Killed?.Invoke( false );
+			if ( standing && struck is RagePerson { Dead: true } ) Killed?.Invoke( false );
 			if ( spec?.Kind == WeaponKind.Knife ) RageEffects.For( pawn.Scene, kit.Source ).Burst( "blood_shot", tr.HitPosition, tr.Normal, 0.6f );
 		}
 	}
@@ -475,7 +491,17 @@ internal sealed partial class RageArms : IArms
 	void IArms.Carry( RageRig rig, Transform root )
 	{
 		var kit = held?.Kit;
-		if ( kit is not null && play.InHand && rig.Hand >= 0 )
+		var shows = kit is not null && play.InHand && rig.Hand >= 0;
+		if ( Second && kit is { Spec.Gun: true } && shows != showed && rig.Hand >= 0 && rig.Skeleton.IndexOfName( On( held ) ) is >= 0 and var part && (!shows || held.Worn is null) )
+		{
+			var hung = kit.In( rig.Bone( rig.Hand ) );
+			// Their coat is thicker than whoever this was made with
+			if ( kit.Spec.Long ) hung.Position += Rotation.FromYaw( rig.Facing ).Backward * 1.8f;
+			held.Worn = rig.Bone( part ).ToLocal( hung );
+			if ( kit.Spec.Kind == WeaponKind.Pistol ) atHip = held; else onBack = held;
+		}
+		showed = shows;
+		if ( shows )
 		{
 			var gun = root.ToWorld( kit.In( rig.Bone( rig.Hand ) ) );
 			hand.Show( kit, gun, play.Moving );
@@ -486,21 +512,22 @@ internal sealed partial class RageArms : IArms
 			hand.Hide();
 			muzzle = rig.Hand < 0 ? root : root.ToWorld( rig.Bone( rig.Hand ) );
 		}
-		// Red Dead's people wear their guns
+		// Both Red Deads' people wear their guns
 		Hang( hip, atHip, "pistol" );
 		Hang( back, onBack, "rifle" );
 		void Hang( Figure on, Arm arm, string bone )
 		{
-			var at = rig.Skeleton.IndexOfName( bone );
-			if ( arm?.Kit is not { Holster: { } hangs } kit || at < 0 || arm == held && play.InHand || !owned.Contains( arm ) ) { on.Hide(); return; }
-			on.Show( kit, root.ToWorld( rig.Bone( at ).ToWorld( Kit.Inverse( hangs ) ) ) );
+			var at = rig.Skeleton.IndexOfName( Second && arm is not null ? On( arm ) : bone );
+			if ( arm?.Kit is not { } kit || (Second ? arm.Worn : kit.Holster is { } own ? Kit.Inverse( own ) : null) is not { } hangs || at < 0 || arm == held && play.InHand || !owned.Contains( arm ) ) { on.Hide(); return; }
+			on.Show( kit, root.ToWorld( rig.Bone( at ).ToWorld( hangs ) ) );
 		}
+		static string On( Arm arm ) => arm.Spec?.Kind == WeaponKind.Pistol ? "SKEL_Pelvis" : "SKEL_Spine3";
 	}
 
 	/// <summary>Whether this is one of the two that show while they aren't in anyone's hands: the last pistol and the last long gun they had.</summary>
 	bool Hangs( Arm arm )
 	{
-		if ( body.Game != RageGame.Rdr1 || arm.Spec is not { Game: RageGame.Rdr1, Gun: true } spec ) return false;
+		if ( !Frontier || arm.Spec is not { Gun: true } spec || spec.Game != body.Game || Second && arm.Worn is null ) return false;
 		if ( spec.Kind == WeaponKind.Pistol )
 		{
 			if ( held?.Spec?.Kind == WeaponKind.Pistol ) atHip = held;
@@ -513,6 +540,7 @@ internal sealed partial class RageArms : IArms
 	}
 
 	void IArms.Stow() => Stow();
+	bool IArms.Both => play.InHand && held?.Kit is { Spec.Carry: Carry.Long or Carry.Heavy };
 	public void Stow()
 	{
 		if ( stowed ) return;

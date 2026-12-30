@@ -102,6 +102,9 @@ internal sealed class Rpf7Store( IRageStorage storage, Rpf7Keys keys )
 		foreach ( var next in inside.OrderBy( x => x.Start ) ) Open( stream, next, open );
 	}
 
+	string last;
+	List<int> inLast;
+
 	void Keep( in Rpf7Entry entry, int owner )
 	{
 		var length = Encoding.Latin1.GetByteCount( entry.Path );
@@ -111,9 +114,13 @@ internal sealed class Rpf7Store( IRageStorage storage, Rpf7Keys keys )
 		var marks = (ushort)((entry.IsPacked ? Packed : 0) | (entry.IsLocked ? Locked : 0) | (entry.IsResource ? Resource : 0));
 		if ( entry.Path.LastIndexOf( '/' ) is var cut and > 0 )
 		{
-			var folder = entry.Path[..cut];
-			if ( !folders.TryGetValue( folder, out var list ) ) folders[folder] = list = [];
-			list.Add( slots.Count );
+			// They come one folder after the other
+			if ( last is null || !entry.Path.AsSpan( 0, cut ).SequenceEqual( last ) )
+			{
+				last = entry.Path[..cut];
+				if ( !folders.TryGetValue( last, out inLast ) ) folders[last] = inLast = [];
+			}
+			inLast.Add( slots.Count );
 		}
 		slots.Add( new( named, (ushort)length, marks, owner, entry.Stored, entry.Offset, entry.IsResource ? entry.Virtual : entry.Length, entry.Physical ) );
 		named += length;
@@ -129,23 +136,31 @@ internal sealed class Rpf7Store( IRageStorage storage, Rpf7Keys keys )
 		return (ulong)name << 32 | kind;
 	}
 
+	/// <summary>Straight from the names as they're kept, as making a text of each of hundreds of thousands is a hundred megabytes to throw away.</summary>
 	void Sort()
 	{
 		if ( order is not null ) return;
 		var made = new ulong[slots.Count];
 		var list = new int[slots.Count];
+		Span<char> after = stackalloc char[16];
 		for ( var i = 0; i < list.Length; i++ )
 		{
-			var path = PathOf( slots[i] );
-			var dot = path.LastIndexOf( '.' );
-			if ( dot < 0 || dot < path.LastIndexOf( '/' ) ) dot = path.Length;
-			(made[i], list[i]) = (Key( RageHash.Of( path[..dot] ), path.AsSpan( dot ) ), i);
+			var path = names.AsSpan( slots[i].NameAt, slots[i].NameLength );
+			var dot = path.LastIndexOf( (byte)'.' );
+			if ( dot < 0 || dot < path.LastIndexOf( (byte)'/' ) ) dot = path.Length;
+			var extension = path[dot..];
+			if ( extension.Length > after.Length ) extension = extension[..after.Length];
+			for ( var k = 0; k < extension.Length; k++ ) after[k] = (char)extension[k];
+			(made[i], list[i]) = (Key( RageHash.Of( path[..dot] ), after[..extension.Length] ), i);
 		}
+		Array.Sort( made, list );
 		// By which wins and then by which came later, for those with the same name
-		var weight = new long[list.Length];
-		for ( var i = 0; i < list.Length; i++ ) weight[i] = ((long)archives[slots[i].Owner].Rank << 32) + i;
-		Array.Sort( list, ( a, b ) => made[a] != made[b] ? made[a].CompareTo( made[b] ) : weight[a].CompareTo( weight[b] ) );
-		(which, order) = (list, [.. list.Select( x => made[x] )]);
+		for ( int i = 0, end; i < list.Length; i = end )
+		{
+			for ( end = i + 1; end < list.Length && made[end] == made[i]; end++ ) { }
+			if ( end - i > 1 ) list.AsSpan( i, end - i ).Sort( ( a, b ) => archives[slots[a].Owner].Rank is var x && archives[slots[b].Owner].Rank is var y && x != y ? x.CompareTo( y ) : a.CompareTo( b ) );
+		}
+		(which, order) = (list, made);
 	}
 
 	int IndexOf( uint name, ReadOnlySpan<char> extension )
@@ -252,6 +267,6 @@ internal sealed class Rpf7Store( IRageStorage storage, Rpf7Keys keys )
 
 	public void Clear()
 	{
-		lock ( gate ) { archives.Clear(); slots.Clear(); closed.Clear(); folders.Clear(); (names, named, order, which) = ([], 0, null, null); }
+		lock ( gate ) { archives.Clear(); slots.Clear(); closed.Clear(); folders.Clear(); (names, named, order, which, last) = ([], 0, null, null, null); }
 	}
 }
