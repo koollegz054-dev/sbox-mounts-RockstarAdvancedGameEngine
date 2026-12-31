@@ -81,7 +81,7 @@ public sealed partial class Rdr2Mount
 	/// <summary>Which texture dictionary to look in after each.</summary>
 	Dictionary<uint, uint> parents;
 	/// <summary>Pieces of ground that belong to a piece of the map that isn't there.</summary>
-	HashSet<uint> noGround;
+	HashSet<uint> noGround, activePieces;
 	/// <summary>Pieces of the map that plants are in, and every piece of what's solid.</summary>
 	(uint Name, RVec3 Min, RVec3 Max, int Groves, int Grass)[] plants;
 	bool mapOpen;
@@ -106,6 +106,7 @@ public sealed partial class Rdr2Mount
 				return true;
 			} );
 			times.Measure( "lists", () => { ReadPlaces( 0 ); return true; } );
+			activePieces = Start8.Epilogue( store.All( "ymap" ).ToHashSet() );
 			parents = times.Measure( "textures", ReadParents );
 			mapOpen = true;
 			Say( $"opened {store.Archives - before} archives of the map, with {parents.Count} shared textures in {times}" );
@@ -123,7 +124,7 @@ public sealed partial class Rdr2Mount
 		{
 			var root = new PsoFile( lists[i].Read() ).Root;
 			// What missions bring in has its ground listed with it, which would otherwise be there without the rest
-			stood[i] = [.. root.Items( "MapDataGroups" ).SelectMany( x => x.Ints( "Bounds" ).Select( y => (Start8.Pieces.Contains( x.Hashed( "Name" ) ), (uint)y) ) )];
+			stood[i] = [.. root.Items( "MapDataGroups" ).SelectMany( x => x.Ints( "Bounds" ).Select( y => (activePieces.Contains( x.Hashed( "Name" ) ), (uint)y) ) )];
 			return root.Items( "txdRelationships" ).Where( x => x.Text( "child" ) is { Length: > 0 } && x.Text( "parent" ) is { Length: > 0 } )
 				.Select( x => (RageHash.Of( x.Text( "child" ) ), RageHash.Of( x.Text( "parent" ) )) ).ToList();
 		}, [] ) );
@@ -166,7 +167,7 @@ public sealed partial class Rdr2Mount
 
 	// ---- What's where
 
-	string SavedAs( string what ) => $"rage:{Ident}:{what}:v1:{Open.File}:{store.Mark:x16}";
+	string SavedAs( string what ) => $"rage:{Ident}:{what}:v2:{Open.File}:{store.Mark:x16}";
 
 	internal override WorldMap ReadWorld()
 	{
@@ -211,15 +212,18 @@ public sealed partial class Rdr2Mount
 			{
 				var (min, max, groves, grass) = Map7Reader.Measure( r );
 				if ( IsGuarma( (min + max) * 0.5f ) != here ) return false;
-				if ( groves + grass > 0 ) growing[i] = (names[i], min, max, groves, grass);
 				pieces[i] = Map7Reader.ReadPiece( r );
+				if ( groves + grass > 0 && pieces[i] is { } piece && Active( piece ) )
+					growing[i] = (names[i], min, max, groves, grass);
 				return true;
 			} ) );
 		} );
-		var there = pieces.Where( x => x is not null && (!x.Scripted || Start8.Pieces.Contains( x.Name )) ).ToList();
+		var there = pieces.Where( x => x is not null && Active( x ) ).ToList();
+
+		bool Active( Piece7 piece ) => activePieces.Contains( piece.Name ) || (!piece.Scripted && !Start8.Pieces.Contains( piece.Name ));
 		var had = types is not null;
 		LeaveOuter( there );
-		var made = StateMap.Build( Types(), there, _ => false, _ => null );
+		var made = StateMap.Build( Types(), there, _ => false, _ => null, frontier: true );
 		// Only what grows needs a few of those, and it's a lot to keep
 		if ( !had ) lock ( mapLock ) types = null;
 		return (made, [.. growing.Where( x => x.Groves + x.Grass > 0 )]);
@@ -298,7 +302,7 @@ public sealed partial class Rdr2Mount
 	{
 		var file = kind.Dictionary != 0 ? store.Find( kind.Dictionary, "ydd" ) : null;
 		file ??= store.Find( kind.Hash, kind.Form == 1 ? "yft" : "ydr" ) ?? store.Find( kind.Hash, kind.Form == 1 ? "ydr" : "yft" );
-		return file is null ? null : new( file, kind.Hash, [.. PicturesFor( kind.Textures )] ) { Tint = kind.Tint, Lights = LampsOf( kind.Hash ) };
+		return file is null ? null : new( file, kind.Hash, [.. PicturesFor( kind.Textures != 0 ? kind.Textures : kind.Hash ).DistinctBy( f => f.Source )] ) { Tint = kind.Tint, Lights = LampsOf( kind.Hash ) };
 	}
 
 	IReadOnlyList<RageLight> LampsOf( uint model )
@@ -310,13 +314,15 @@ public sealed partial class Rdr2Mount
 		}
 	}
 
+	internal override IEnumerable<RageFile> PicturesOf( string name ) => TexturesOf( HashOf( name ) );
+
 	/// <summary>The texture dictionaries a piece of the map can take from, its own first.</summary>
 	IEnumerable<RageFile> PicturesFor( uint name )
 	{
 		OpenMap();
 		for ( var i = 0; i < 8 && name != 0; i++ )
 		{
-			if ( store.Find( name, "ytd" ) is { } file ) yield return file;
+			foreach ( var dictionary in TexturesOf( name ) ) yield return dictionary;
 			if ( !parents.TryGetValue( name, out name ) ) yield break;
 		}
 	}
@@ -439,7 +445,7 @@ public sealed partial class Rdr2Mount
 			if ( !had ) lock ( mapLock ) types = null;
 		}
 		var (textures, kind) = grown.GetValueOrDefault( name );
-		return (store.Find( name, kind == 1 ? "yft" : "ydr" ) ?? store.Find( name, kind == 1 ? "ydr" : "yft" )) is { } file ? new( file, name, [.. PicturesFor( textures )] ) : null;
+		return (store.Find( name, kind == 1 ? "yft" : "ydr" ) ?? store.Find( name, kind == 1 ? "ydr" : "yft" )) is { } file ? new( file, name, [.. PicturesFor( textures != 0 ? textures : name )] ) : null;
 	}
 	Dictionary<uint, (uint Textures, int Kind)> grown;
 
@@ -485,7 +491,7 @@ public sealed partial class Rdr2Mount
 		var solidOf = Types().Values.Where( x => x.SolidFile != 0 && !x.IsInterior ).ToDictionary( x => x.Name, x => x.SolidFile );
 		lock ( mapLock ) types = null;
 		if ( pieces.Length == 0 ) Warn( "it doesn't say where the ground is" );
-		var nodes = ((PackedNodes)map.Nodes).All;
+		var standing = StandingOn( map, i => map.Kinds[i] is { Solid: true, IsFar: false, Door: false } );
 		return new SolidMap( map, square =>
 		{
 			float x = square.X * SolidMap.Size, y = square.Y * SolidMap.Size;
@@ -493,15 +499,11 @@ public sealed partial class Rdr2Mount
 			var found = new List<SolidSource>();
 			foreach ( var (name, min, max) in pieces ) if ( Here( min, max ) ) found.Add( Piece( name, $"{name:x8}", RVec3.Zero, RQuat.Identity ) );
 			foreach ( var r in map.Rooms ) if ( Here( r.Middle - r.Half, r.Middle + r.Half ) ) found.Add( Piece( r.Model, $"{r.Model:x8}@{r.Position.X:0}_{r.Position.Y:0}_{r.Position.Z:0}", r.Position, r.Rotation ) );
-			for ( var i = 0; i < nodes.Length; i++ )
+			if ( standing.TryGetValue( square, out var nearby ) )
+			foreach ( var i in nearby )
 			{
-				ref readonly var one = ref nodes[i];
-				if ( one.Room || one.Kind < 0 || MathF.Abs( one.X - x - SolidMap.Size / 2 ) > SolidMap.Size || MathF.Abs( one.Y - y - SolidMap.Size / 2 ) > SolidMap.Size ) continue;
-				var kind = map.Kinds[one.Kind];
-				if ( !kind.Solid || kind.IsFar || kind.Door ) continue;
 				var node = map.Nodes[i];
-				if ( node.Middle.X < x || node.Middle.X >= x + SolidMap.Size || node.Middle.Y < y || node.Middle.Y >= y + SolidMap.Size ) continue;
-				found.Add( Prop( kind, node ) );
+				found.Add( Prop( map.Kinds[node.Kind], node ) );
 			}
 			return found;
 		} );
@@ -536,15 +538,15 @@ public sealed partial class Rdr2Mount
 		("fin1_ext2", 21.5f, "misty_finale1"), ("fin1_ext", 4, "misty_finale1"), ("fin2_ext", 10, "snowlight_finale2"), ("fin2", 14, "snowlight_finale2"), ("win1", 20.5f, "whiteout_winter1"), ("win2", 11, "blizzard_winter2"), ("win4", 10, "snowclearing_winter4"),
 		("mud1_int", 8, "snowclearing_mud1"), ("trn1", 9, "misty_train1"), ("brt3", 21, "misty_braithwaites3")
 	];
-	internal override (float Hour, string Weather)? SkyOf( string scene, (float? Hour, uint Weather) said, Skies skies )
+	internal override (float? Hour, string Weather)? SkyOf( string scene, (float? Hour, uint Weather) said, Skies skies )
 	{
 		if ( scene is null || skies is not RedSkies red ) return null;
 		var (usual, now) = (skies.Usual, (Hour: (float?)null, Weather: (string)null));
-		foreach ( var (scenes, hour, weather) in MadeFor ) if ( scene.StartsWith( scenes, StringComparison.OrdinalIgnoreCase ) && red.Add( weather, Cycle ) is { } known ) { now = (hour, known); break; }
+		foreach ( var (scenes, hour, weather) in MadeFor ) if ( scene.StartsWith( scenes, StringComparison.OrdinalIgnoreCase ) ) { now = (hour, red.Add( weather, Cycle ) ?? usual.Weather); break; }
 		// What the scene itself says counts for more. A few have hours that go on as it's watched.
 		if ( said.Hour is { } then ) now.Hour = then;
 		if ( said.Weather != 0 && red.Weathers.FirstOrDefault( x => RageHash.Of( x ) == said.Weather ) is { } called ) now.Weather = called;
-		return now.Hour is null && now.Weather is null ? null : (now.Hour ?? usual.Hour, now.Weather ?? usual.Weather);
+		return now.Hour is null && now.Weather is null ? null : now;
 	}
 
 	// ---- What there isn't yet

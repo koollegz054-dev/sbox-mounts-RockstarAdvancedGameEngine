@@ -13,13 +13,13 @@ namespace RageMounts.Gameplay;
 internal sealed class LeadVoice
 {
 	/// <summary>How many different lines of each kind are kept. Once all of them were heard others take their place.</summary>
-	const int Each = 5;
+	const int Each = 9;
 	/// <summary>Seconds they're quiet for after a line, at least and at most.</summary>
 	const float Quiet = 4.5f, Quietest = 9;
 	/// <summary>Inches within which somebody is part of the fight.</summary>
 	const float Near = 3200;
 
-	sealed class Lines { public List<(SoundFile File, float Loud)> Some = []; public int Next; public bool Reading, None; }
+	sealed class Lines { public List<(SoundFile File, float Loud)> Some = []; public int Next; public SoundFile Last; public bool Reading, None; }
 
 	public static LeadVoice Current { get; private set; }
 
@@ -199,7 +199,10 @@ internal sealed class LeadVoice
 
 	SoundHandle Play( Lines from )
 	{
+		if ( from.Some.Count > 1 && from.Some[from.Next].File == from.Last )
+			from.Next = (from.Next + 1) % from.Some.Count;
 		var (file, loud) = from.Some[from.Next++];
+		from.Last = file;
 		if ( from.Next >= from.Some.Count ) from.Next = 0;
 		if ( Sound.PlayFile( file ) is not { } handle || !handle.IsValid() ) return null;
 		(handle.Position, handle.Volume, handle.Distance) = (Mouth, loud, 2600);
@@ -218,14 +221,22 @@ internal sealed class LeadVoice
 	Lines Get( string voice, Moment moment, Rival rival )
 	{
 		var cry = moment is Moment.Cries or Moment.Screams;
-		foreach ( var situation in LeadLines.Situations( game.Game, moment, rival ) )
+		var situations = LeadLines.Situations( game.Game, moment, rival );
+		var start = cry || situations.Length < 2 ? 0 : Game.Random.Int( 0, situations.Length - 1 );
+		bool queued = false;
+		for ( var i = 0; i < situations.Length; i++ )
 		{
+			var situation = situations[(start + i) % situations.Length];
 			var name = $"{voice}|{situation}";
 			if ( !lines.TryGetValue( name, out var some ) ) lines[name] = some = new();
 			if ( some.None ) continue;
 			// All of them were heard, so it's time for some others
-			if ( !some.Reading && some.Next == 0 && (some.Some.Count == 0 || some.Some.Count == Each && !cry) ) _ = Read( some, voice, situation );
-			return some.Some.Count > 0 ? some : null;
+			if ( !queued && !some.Reading && some.Next == 0 && (some.Some.Count == 0 || !cry && some.Last is not null) )
+			{
+				queued = true;
+				_ = Read( some, voice, situation );
+			}
+			if ( some.Some.Count > 0 ) return some;
 		}
 		return null;
 	}
@@ -237,7 +248,7 @@ internal sealed class LeadVoice
 		{
 			var found = await game.Voices.Some( voice, situation, Each );
 			if ( found.Count == 0 ) { into.None = into.Some.Count == 0; return; }
-			(into.Some, into.Next) = (found, 0);
+			(into.Some, into.Next) = (found.DistinctBy( x => x.Item1 ).ToList(), 0);
 		}
 		finally { into.Reading = false; }
 	}

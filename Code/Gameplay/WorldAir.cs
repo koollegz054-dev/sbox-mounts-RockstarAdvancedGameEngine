@@ -121,17 +121,35 @@ public sealed class WorldAir : Rung7
 	protected override void OnUpdate()
 	{
 		if ( skies is null || !sky.IsValid() || !sun.IsValid() || !fog.IsValid() ) return;
-		// A cutscene that's on may have an hour and a weather of its own, for whoever hasn't picked any
+		// Save the running clock across cuts and skips.
 		var scene = RageCutscenePlayer.Setting is not null ? game.SkyOf( RageCutscenePlayer.Named, RageCutscenePlayer.Sky, skies ) : null;
-		var usual = scene ?? skies.Usual;
+		if ( scene?.Hour is not null && !clockHeld ) (savedHour, savedRequest) = (Hour, RageSystem.Hour);
+		if ( scene?.Hour is null && clockHeld )
+		{
+			Hour = savedHour;
+			asked = Hour >= 0 && savedRequest == RageSystem.Hour ? savedRequest : float.NaN;
+			stale = true;
+		}
+		if ( inScene != (scene is not null) ) nextDome = nextLight = nextColour = 0;
+		var usual = skies.Usual;
 		if ( usual.Hour != usualHour ) { usualHour = usual.Hour; if ( RageSystem.Hour < 0 ) asked = float.NaN; }
-		var wanted = skies.Weathers.FirstOrDefault( x => x.Equals( RageSystem.Weather, StringComparison.OrdinalIgnoreCase ) ) ?? usual.Weather;
+		var wanted = scene?.Weather ?? skies.Weathers.FirstOrDefault( x => x.Equals( RageSystem.Weather, StringComparison.OrdinalIgnoreCase ) ) ?? usual.Weather;
 		if ( weather != wanted ) { (before, weather, turning, stale) = (weather, wanted, weather is null || scene is not null || inScene ? 1 : 0, true); }
 		inScene = scene is not null;
+		clockHeld = scene?.Hour is not null;
 		if ( turning < 1 ) { turning = Math.Min( 1, turning + Time.Delta / WeatherTakes ); stale = true; }
 
-		if ( RageSystem.Hour is var asks && asks != asked ) (asked, Hour, stale) = (asks, asks < 0 ? usual.Hour : asks % 24, true);
-		if ( RageSystem.TimePasses ) (Hour, stale) = ((Hour + Time.Delta / HourLasts) % 24, true);
+		if ( scene?.Hour is { } specified )
+		{
+			var hour = (specified % 24 + 24) % 24;
+			if ( hour != Hour ) (Hour, stale) = (hour, true);
+		}
+		else
+		{
+			if ( RageSystem.Hour is var asks && asks != asked ) (asked, Hour, stale) = (asks, asks < 0 ? usual.Hour : asks % 24, true);
+			if ( RageSystem.TimePasses ) (Hour, stale) = ((Hour + Time.Delta / HourLasts) % 24, true);
+		}
+		Interior();
 		var sight = Sight( game );
 		if ( sight != shownSight ) (shownSight, stale) = (sight, true);
 		Visit();
@@ -153,7 +171,35 @@ public sealed class WorldAir : Rung7
 		RageSystem.SkyStatus = $"{Hour.ToString( "0.00", System.Globalization.CultureInfo.InvariantCulture )}|{weather}|{string.Join( ",", skies.Weathers )}";
 	}
 	float asked = float.NaN, shownSight, usualHour = float.NaN;
-	bool inScene;
+	bool inScene, clockHeld;
+	float savedHour, savedRequest, checkRoom, room, inside, litRoom;
+	internal bool Indoors => room > 0.5f;
+
+	// Room bounds include some pavements. Require a roof over the camera as well.
+	void Interior()
+	{
+		if ( RealTime.Now >= checkRoom )
+		{
+			checkRoom = RealTime.Now + 0.2f;
+			inside = 0;
+			if ( Scene.Camera is { } camera && camera.IsValid() && RageWorld.Current is { Ready: true } world && world.Host == game )
+			{
+				var eye = camera.WorldPosition;
+				var here = game.Axes.FromPosition( new( eye.x, eye.y, eye.z ) );
+				foreach ( var building in world.Map.Rooms )
+				{
+					var d = here - building.Middle;
+					if ( MathF.Abs( d.X ) > building.Half.X || MathF.Abs( d.Y ) > building.Half.Y || MathF.Abs( d.Z ) > building.Half.Z ) continue;
+					var roof = Scene.Trace.Ray( eye + Vector3.Up * 480, eye ).WithTag( "world" ).Run();
+					if ( roof.Hit && !roof.StartedSolid ) inside = 1;
+					break;
+				}
+			}
+		}
+		if ( room == inside ) return;
+		room = Math.Clamp( room + (inside > room ? 1 : -1) * RealTime.Delta * 3, 0, 1 );
+		stale = true;
+	}
 	Vector3 shining;
 
 	/// <summary>How hard it snows in one of the games' weathers.</summary>
@@ -163,7 +209,7 @@ public sealed class WorldAir : Rung7
 	void Visit()
 	{
 		var (found, much) = ((string)null, 0f);
-		if ( string.IsNullOrEmpty( RageSystem.Weather ) && Scene.Camera is { } camera )
+		if ( !inScene && string.IsNullOrEmpty( RageSystem.Weather ) && Scene.Camera is { } camera )
 		{
 			var place = RageCutscenePlayer.Setting ?? game.Axes.FromPosition( new( camera.WorldPosition.x, camera.WorldPosition.y, camera.WorldPosition.z ) );
 			foreach ( var zone in game.WeatherZones ) if ( zone.At( place, Hour ) is var here && here > much ) (found, much) = (zone.Weather, here);
@@ -210,7 +256,7 @@ public sealed class WorldAir : Rung7
 
 	void Show( Mood mood, float sight )
 	{
-		sun.LightColor = Tint( mood.Light );
+		sun.LightColor = Tint( mood.Light ) * (1 - room * 0.84f);
 		// All of the shadows have to be drawn again whenever it moves
 		var way = Plain( mood.LightWay );
 		if ( Vector3.Dot( way, shining ) < 0.99997f ) { shining = way; sun.WorldRotation = Rotation.LookAt( -way ); }
@@ -218,13 +264,13 @@ public sealed class WorldAir : Rung7
 		if ( mood.Dome is not null ) Paint( mood );
 		else
 		{
-			(fog.Mode, fog.ColorSource, fog.Color, fog.ColorScale) = (FogMode.Distance, FogColorSource.Constant, Tint( mood.Haze ), 1);
+			(fog.Mode, fog.ColorSource, fog.Color, fog.ColorScale) = (FogMode.Distance, FogColorSource.Constant, Tint( mood.Haze * 0.45f + mood.Horizon * 0.45f + mood.Zenith * 0.1f ), 1);
 			var start = Math.Min( mood.HazeStart, sight * 0.25f );
 			(fog.DistanceRange, fog.FalloffExponent, fog.MaximumOpacity) = (new Vector2( start, sight ) * RageAxes.InchesPerMetre, mood.HazeBend, mood.HazeMost);
 		}
 		if ( curve is not null && lens.IsValid() )
 		{
-			curve.Set( "g_flExposure", mood.Exposure );
+			curve.Set( "g_flExposure", mood.Exposure * (1 - room * 0.2f) );
 			curve.Set( "g_flWhite", mood.White );
 			last = mood;
 			Colour();
@@ -233,14 +279,15 @@ public sealed class WorldAir : Rung7
 		else if ( picture.IsValid() ) picture.Saturation = mood.Saturation;
 
 		// Only when it makes a difference anyone could see
-		var light = cubes[current] is null || RealTime.Now > nextLight && ((mood.Above - litAbove).LengthSquared > 0.0002f || (mood.Below - litBelow).LengthSquared > 0.0002f);
+		var light = cubes[current] is null || Math.Abs( litRoom - room ) > 0.24f || (room == inside && litRoom != room) || RealTime.Now > nextLight && ((mood.Above - litAbove).LengthSquared > 0.0002f || (mood.Below - litBelow).LengthSquared > 0.0002f);
 		if ( light )
 		{
 			nextLight = RealTime.Now + LightEvery;
 			(litAbove, litBelow) = (mood.Above, mood.Below);
 			current = 1 - current;
 			var old = cubes[current];
-			cubes[current] = Ambience( mood );
+			litRoom = room;
+			cubes[current] = Ambience( mood, 1 - room * 0.57f );
 			materials[current].Set( "g_tSkyTexture", cubes[current] );
 			// The other one still shows the one before this, and this was the one before that
 			old?.Dispose();
@@ -276,7 +323,7 @@ public sealed class WorldAir : Rung7
 	/// </summary>
 	void Paint( Mood mood )
 	{
-		if ( far is null || RealTime.Now >= nextDome )
+		if ( far is null || RealTime.Now >= nextDome || painted is not null && (painted.Horizon - mood.Horizon).LengthSquared > 0.015f )
 		{
 			nextDome = RealTime.Now + DomeEvery;
 			if ( dome is not null ) { old.Enqueue( dome ); old.Enqueue( far ); }
@@ -370,7 +417,7 @@ public sealed class WorldAir : Rung7
 	/// The light from all around as a tiny picture: the sky's from above, what the ground sends back from below, and some of
 	/// both from the sides.
 	/// </summary>
-	static Texture Ambience( Mood mood )
+	static Texture Ambience( Mood mood, float strength )
 	{
 		var data = new byte[6 * CubeSize * CubeSize * 8];
 		var at = 0;
@@ -384,7 +431,7 @@ public sealed class WorldAir : Rung7
 					var side = 1 - MathF.Abs( way.z );
 					var towards = Math.Max( 0, Vector3.Dot( way, Plain( mood.SunWay ) ) );
 					var colour = mood.Below + (mood.Above - mood.Below) * (up * up * (3 - 2 * up)) + mood.Horizon * (0.16f * side) + mood.Glow * (towards * towards * 0.12f);
-					Write( data, ref at, colour );
+					Write( data, ref at, colour * strength );
 				}
 		return Texture.CreateCube( CubeSize, CubeSize ).WithFormat( ImageFormat.RGBA16161616F ).WithData( data ).Finish();
 	}

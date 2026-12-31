@@ -21,6 +21,12 @@ internal static class RdrCutReader
 	public static CutsceneDescription Read( RbfNode root, string name )
 	{
 		var result = new CutsceneDescription { Name = name };
+		if ( (root["fTimeOfDay"]?.Number ?? root["iHour"]?.Number ?? root["iHours"]?.Number) is float hour && hour is >= 0 and < 24 )
+		{
+			var clock = hour + Math.Clamp( root["iMinute"]?.Number ?? root["iMinutes"]?.Number ?? 0, 0, 59 ) / 60f;
+			result.Skies.Add( new( 0, 0, clock, clock, 0 ) );
+		}
+		if ( root["cWeather"]?.Text is { Length: > 0 } weather ) result.Skies.Add( new( 0, 0, 0, 0, RageHash.Of( weather.ToLowerInvariant() ) ) );
 		var section = new CutsceneSection { ClipDictionary = name };
 		result.Sections.Add( section );
 

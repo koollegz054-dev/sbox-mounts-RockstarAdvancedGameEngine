@@ -386,6 +386,7 @@ public abstract class RageMission : Rung4, ICameraModifier
 		if ( tr.Hit && !tr.StartedSolid ) there = tr.HitPosition;
 		var one = Scene.CreateObject( false );
 		one.Name = $"Mission {name}";
+		one.Tags.Add( "ragemission" );
 		one.Flags |= GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
 		one.WorldTransform = new Transform( there + (typeof( T ) == typeof( RageVehicle ) ? Vector3.Up * 28 : 0), Rotation.FromYaw( heading ) );
 		var body = one.AddComponent<T>();
@@ -497,6 +498,7 @@ public abstract class RageMission : Rung4, ICameraModifier
 		if ( RageGameMount.ModelPath( Host, name ) is not { } path || await Model.LoadAsync( path ) is not { IsError: false } model || !this.IsValid() ) return null;
 		var one = Scene.CreateObject( true );
 		one.Name = $"Mission {name}";
+		one.Tags.Add( "ragemission" );
 		one.Flags |= GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
 		one.WorldTransform = new Transform( There( at ), Rotation.FromYaw( heading ) );
 		one.AddComponent<ModelRenderer>().Model = model;

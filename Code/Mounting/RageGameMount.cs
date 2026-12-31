@@ -189,7 +189,11 @@ public abstract class RageGameMount : BaseGameMount
 	/// <summary>What its skies are like, or null if that's not to be found. Any thread.</summary>
 	internal abstract Skies ReadSkies();
 	/// <summary>The hour and the weather a cutscene is made for, or null if it takes whatever there is.</summary>
-	internal virtual (float Hour, string Weather)? SkyOf( string scene, (float? Hour, uint Weather) said, Skies skies ) => null;
+	internal virtual (float? Hour, string Weather)? SkyOf( string scene, (float? Hour, uint Weather) said, Skies skies )
+	{
+		var weather = said.Weather == 0 ? null : skies.Weathers.FirstOrDefault( x => RageHash.Of( x ) == said.Weather );
+		return said.Hour is null && weather is null ? null : (said.Hour, weather);
+	}
 	/// <summary>Where the weather is always the same. Safe on any thread.</summary>
 	internal virtual IReadOnlyList<WeatherZone> WeatherZones => [];
 	/// <summary>Where snow can lie on the map, as a picture of all of it from above, and what it looks like close up. Null if it never snows.</summary>
@@ -583,9 +587,13 @@ public abstract class RageGameMount : BaseGameMount
 		var source = model.Textures.GetValueOrDefault( name );
 		RageFile from = null;
 		// Red Dead's models carry tiny copies of textures that a file beside them has in full
-		var tiny = Game == RageGame.Rdr1 && source is { Width: <= 128 };
+		var compare = Game is RageGame.Rdr1 or RageGame.Rdr2;
 		foreach ( var file in dictionaries )
-			if ( (source is null || tiny) && Dictionary( file )?.GetValueOrDefault( name ) is { } other && (source is null || other.Width > source.Width) ) (source, from, tiny) = (other, file, false);
+		{
+			if ( source is not null && (!compare || RageTexture.Most > 0 && Math.Max( source.Width, source.Height ) >= RageTexture.Most) ) break;
+			if ( Dictionary( file )?.GetValueOrDefault( name ) is not { } other ) continue;
+			if ( source is null || other.Area > source.Area ) (source, from) = (other, file);
+		}
 		if ( source is null ) { Missing( name, model.Name ); return null; }
 		if ( mask is not { } channels ) return new PreparedTexture( source );
 		lock ( cacheLock ) if ( masks.TryGetValue( (source, channels), out var known ) ) return new PreparedTexture( known );
@@ -623,6 +631,9 @@ public abstract class RageGameMount : BaseGameMount
 	internal virtual PreparedModel ReadBody( ModelAsset asset, string path, bool forScene, CutsceneActor actor ) => null;
 	/// <summary>Adds the files with the textures some models name, for a game that has those all over the place.</summary>
 	internal virtual void FindTextures( IReadOnlyList<RageModel> parts, List<RageFile> dictionaries ) { }
+
+	/// <summary>Some map textures have a separate dictionary named for the texture itself.</summary>
+	internal virtual IEnumerable<RageFile> PicturesOf( string name ) => [];
 
 	/// <summary>A grey texture with its colours, or null if it hasn't got any. Safe on any thread.</summary>
 	internal virtual PreparedTexture Dyed( RageMaterial material, RageModel model, IReadOnlyList<RageFile> dictionaries ) =>

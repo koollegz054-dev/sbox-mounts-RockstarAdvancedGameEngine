@@ -25,6 +25,7 @@ static class CoreChecks
 
 	public static readonly (string Name, Action Run)[] All =
 	[
+		.. TrackerChecks.All,
 		( "Drawables match the independent reader", Drawables ),
 		( "Embedded textures are found by the material that uses them", Textures ),
 		( "Textures are handed over with the smallest copy first", MipOrder ),

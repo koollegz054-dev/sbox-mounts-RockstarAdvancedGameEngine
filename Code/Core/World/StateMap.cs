@@ -22,7 +22,7 @@ internal static class StateMap
 	/// <param name="pieces">What's always there.</param>
 	/// <param name="hasSet">Whether something that comes and goes is in a building, by the hash of its name.</param>
 	/// <param name="called">What a model is called, from the hash of that.</param>
-	public static WorldMap Build( IReadOnlyDictionary<uint, Type7> types, List<Piece7> pieces, Func<uint, bool> hasSet, Func<uint, string> called )
+	public static WorldMap Build( IReadOnlyDictionary<uint, Type7> types, List<Piece7> pieces, Func<uint, bool> hasSet, Func<uint, string> called, bool frontier = false )
 	{
 		// Each gets a number: where its piece starts, and where it is in that
 		var start = new int[pieces.Count + 1];
@@ -77,9 +77,10 @@ internal static class StateMap
 			if ( node.Kind < 0 && children[number] == 0 ) return false;
 			var radius = node.Kind < 0 ? 1 : kinds[node.Kind].Radius * MathF.Max( node.Across, node.Up );
 			var reach = node.Reach > 0 ? node.Reach : types.GetValueOrDefault( thing.Type )?.Reach ?? 0;
+			if ( frontier ) reach = Math.Max( reach, children[number] > 0 ? 100 : Math.Clamp( radius * 30, 35, 85 ) );
 			node = PackedNode.Of( node.Position, node.Rotation, node.Across, node.Up, node.Kind, reach, parent[number] < 0, parent[number] >= 0 && (radius < MinorMetres || radius < larger * MinorShare) );
 			// From inside of it, what it's made of has to be there, however soon it says it gives way
-			if ( children[number] > 0 ) node.Split = PackedNode.Metres( Math.Max( thing.ChildReach, radius * 1.1f ) );
+			if ( children[number] > 0 ) node.Split = PackedNode.Metres( Math.Max( thing.ChildReach, frontier ? Math.Max( 48, radius * 1.5f ) : radius * 1.1f ) );
 			if ( children[number] > 0 && node.Kind >= 0 ) stands.Add( node.Kind );
 			return true;
 		}

@@ -29,11 +29,12 @@ public sealed partial class Rdr2Mount
 
 	void Dream( CutsceneDescription scene, List<(uint File, HashSet<uint> Clips)> clips, Func<uint, string> modelOf )
 	{
-		// From the last, so that the numbers of those before are still right
-		foreach ( var (_, after, what, animal, wears) in Dreams.Where( x => x.Scene.Equals( scene.Name, StringComparison.OrdinalIgnoreCase ) ).Reverse() )
+		// A local honor score selects just one of the optional inserts.
+		var high = Gameplay.RageSystem.Honor >= 0;
+		foreach ( var (_, after, what, animal, wears) in Dreams.Where( x => x.Scene.Equals( scene.Name, StringComparison.OrdinalIgnoreCase ) && (x.After == 3) == high ) )
 		{
 			if ( scene.Sections.Count < after || store.Find( what, "yas" ) is not { } file ) continue;
-			var (dream, more) = Try( file.Name, () => YasReader.Read( file.Read(), scene.Name, null, modelOf, NamesOf ) );
+			var (dream, more) = Try( file.Name, () => YasReader.Read( file.Read(), scene.Name, null, hash => hash == RageHash.Of( animal ) ? animal : modelOf( hash ), NamesOf ) );
 			if ( dream is null ) continue;
 			for ( var i = 0; i < dream.Sections.Count; i++ )
 			{
@@ -79,6 +80,7 @@ public sealed partial class Rdr2Mount
 		foreach ( var note in scene.Notes.Take( 3 ) ) Warn( $"{name}: {note}" );
 		pauses = [];
 		Dream( scene, more.Clips, x => people.GetValueOrDefault( x )?.Name );
+		lock ( mixed ) mixed.Clear();
 		lock ( sceneLock ) (playing, music) = ((name, more.Clips), scene.Music);
 		foreach ( var actor in scene.Sections.SelectMany( x => x.Actors ) ) actor.Face = Face8.In( name, actor.Model );
 		Speak( scene );
@@ -208,7 +210,11 @@ public sealed partial class Rdr2Mount
 		return Try( file.Name, () =>
 		{
 			if ( file.Look( x => Awc8.ReadRecording( x ) ) is not { } pcm ) return null;
-			var made = new Recording( Scored( name, Paused( name, pcm ) ), null );
+			// Avoid doubling a baked score. Some installations have dialogue-only masters,
+			// so allow opting back into separate score playback on the next scene.
+			var recording = Paused( name, pcm );
+			var mastered = file.Name.EndsWith( "_mastered_only.awc", StringComparison.OrdinalIgnoreCase );
+			var made = new Recording( mastered && !Gameplay.RageSystem.SeparateScore ? recording : Scored( name, recording ), null );
 			lock ( mixed ) mixed[name] = new( made );
 			return made;
 		} );

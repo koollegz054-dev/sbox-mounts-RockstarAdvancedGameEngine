@@ -9,6 +9,13 @@ namespace RageMounts.Core.Driving;
 /// </summary>
 internal sealed record CarHandling
 {
+	/// <summary>Vertical correction in inches after a GTA IV impact. Ignore isolated kerbs and cap each step.</summary>
+	public static float ImpactLift( int wheels, int contacts, float depth )
+	{
+		if ( contacts < 2 || contacts * 2 < wheels || contacts > wheels || !float.IsFinite( depth ) ) return 0;
+		return Math.Clamp( depth / contacts, 0, 8 );
+	}
+
 	public float Mass { get; init; } = 1600;
 	/// <summary>How much the air slows it down.</summary>
 	public float Drag { get; init; } = 6;

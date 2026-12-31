@@ -119,7 +119,9 @@ public sealed partial class Rdr1Mount
 	static string GroundFile( int x, int z ) => (x + 6144).ToString( "x4", CultureInfo.InvariantCulture ) + (z + 6144).ToString( "x4", CultureInfo.InvariantCulture ) + "_bnd.wtb";
 
 	/// <summary>Places that are another state of one that's there already: after something was blown up, or only in a mission.</summary>
-	bool IsOther( string place ) => IsAlternative( place ) || place.StartsWith( "butterbridge" ) && place.Length == 13 && place != "butterbridgeb";
+	bool IsOther( string place ) => place.StartsWith( "dlc" ) ||
+		place.EndsWith( "before", StringComparison.OrdinalIgnoreCase ) && Find( $"{place[..^6]}after.wsi" ) is not null ||
+		place.StartsWith( "butterbridge" ) && place.Length == 13 && place != "butterbridgeb";
 
 	internal override WorldFile FindWorldFile( WorldKind kind )
 	{

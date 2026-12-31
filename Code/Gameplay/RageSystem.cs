@@ -12,6 +12,29 @@ public sealed class RageSystem : GameObjectSystem<RageSystem>
 	[ConVar( "rage.character", Help = "Which character to play as, by the name of their model. Empty picks the game's lead." )]
 	public static string Character { get; set; } = "";
 
+	[ConVar( "rage.civilian.odds", ConVarFlags.Saved, Help = "One in this many civilians carries a sidearm. Zero disables it." )]
+	public static int CivilianOdds { get; set; } = 6;
+
+	[ConVar( "rage.honor", ConVarFlags.Saved, Help = "Local RDR2 honor, from -8 to 8." )]
+	public static int Honor { get; set; } = 4;
+	internal static int HonorChange;
+	internal static float HonorUntil;
+
+	internal static void Reputation( int change )
+	{
+		if ( Controller != "rdr2" ) return;
+		var before = Math.Clamp( Honor, -8, 8 );
+		Honor = Math.Clamp( before + change, -8, 8 );
+		if ( before == Honor ) return;
+		(HonorChange, HonorUntil) = (change, RealTime.Now + 2.4f);
+	}
+
+	[ConVar( "rage.cutscene.separatescore", ConVarFlags.Saved, Help = "Use the separate RDR2 score even for mastered recordings that contain only dialogue and effects." )]
+	public static bool SeparateScore { get; set; }
+
+	[ConVar( "rage.horse", Help = "Spawn a rideable RDR1 horse near the local player." )]
+	public static string Horse { get; set; } = "";
+
 	[ConVar( "rage.cutscene", Help = "Plays a cutscene, by name or as game/name. Empty stops it. Works as a launch option too." )]
 	public static string Cutscene { get; set; } = "";
 
@@ -120,6 +143,9 @@ public sealed class RageSystem : GameObjectSystem<RageSystem>
 	/// <summary>For the RAGE page: where there is to go on the map that's open, and how it's doing.</summary>
 	[ConVar( "rage.world.places", Help = "The places on the map that's open." )]
 	public static string WorldPlaces { get; set; } = "";
+	[ConVar( "rage.world", Help = "The mount of the open world." )]
+	public static string OpenWorld { get; set; } = "";
+
 	[ConVar( "rage.world.status", Help = "What the map that's open is doing." )]
 	public static string WorldStatus { get; set; } = "";
 	/// <summary>The hour, the weather, and every weather there is.</summary>
@@ -172,6 +198,7 @@ public sealed class RageSystem : GameObjectSystem<RageSystem>
 		Settle();
 		Adopt();
 		UpdateController();
+		if ( Horse.Length > 0 ) { Horse = ""; _ = SpawnHorse(); }
 		UpdateMission();
 		UpdateCutscene();
 		UpdateTravel();
@@ -179,6 +206,26 @@ public sealed class RageSystem : GameObjectSystem<RageSystem>
 		UpdateLaw();
 		UpdateWeapons();
 		if ( RageController.Current.IsValid() ) RageController.Current.Early();
+	}
+
+	async Task SpawnHorse()
+	{
+		var player = Scene.GetAllComponents<PlayerController>().FirstOrDefault( x => !x.IsProxy );
+		if ( !player.IsValid() || await Sandbox.Mounting.Directory.Mount( "rdr1" ) is not Mounting.RageGameMount { IsMounted: true } source ) return;
+		if ( !await source.PrepareAsync() || !player.IsValid() || player.Scene != Scene ) return;
+		var horses = source.Models.Where( x => x.Value.Kind == Mounting.AssetKind.Character && Core.Animation.AnimalMoves.IsHorse( Mounting.ModelShelf.NameOf( x.Key ) ) ).Select( x => x.Key ).ToArray();
+		if ( horses.Length == 0 ) { Log.Info( "No rideable horses found in RDR1" ); return; }
+		var forward = Rotation.FromYaw( player.EyeAngles.yaw );
+		var at = player.WorldPosition + forward.Forward * 150;
+		var floor = Scene.Trace.Ray( at + Vector3.Up * 70, at + Vector3.Down * 160 ).WithoutTags( "player", "trigger", "ragefolk" ).Run();
+		if ( !floor.Hit || floor.StartedSolid || floor.Normal.z < 0.6f ) { Log.Info( "Find some level ground in front of you" ); return; }
+		var made = Scene.CreateObject( false );
+		made.Flags |= GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
+		made.Name = Game.Random.FromArray( horses );
+		made.WorldTransform = new Transform( floor.HitPosition + Vector3.Up * 3, forward );
+		var horse = made.AddComponent<RageAnimal>();
+		(horse.Mount, horse.Named, horse.Stays) = ("rdr1", made.Name, true);
+		made.Enabled = true;
 	}
 
 	int weaponsSaid = -1;
@@ -389,6 +436,7 @@ public sealed class RageSystem : GameObjectSystem<RageSystem>
 		if ( listed != (open ? world : null) )
 		{
 			listed = open ? world : null;
+			OpenWorld = open ? world.Host.Ident : "";
 			WorldPlaces = open ? string.Join( '|', world.Map.Places.Select( x => x.Name ) ) : "";
 		}
 		if ( !open ) { going = null; return; }

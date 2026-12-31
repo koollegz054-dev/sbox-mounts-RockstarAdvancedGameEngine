@@ -408,11 +408,13 @@ internal sealed class ArmSet
 		static RageClip Like( List<List<RageClip>> files, string stance, string end ) => files.SelectMany( x => x.Where( c => c.Name.Contains( stance ) && c.Name.Contains( end ) ).OrderBy( c => !c.Name.EndsWith( end, StringComparison.Ordinal ) ).ThenBy( c => c.Name.Length ) ).FirstOrDefault();
 		Take( normal, "_nor_", null, Like, Part, spec );
 		Draw = Stroke.Of( Like( normal, "_nor_", "_stn_drw" ) ?? Like( Files( "_base" ), "_nor_", "_stn_drw" ) );
-		Holster = Stroke.Of( Like( normal, "_nor_", $"{kind}_stn_hls" ) );
+		Holster = Stroke.Of( Like( normal, "_nor_", $"{kind}_stn_hls" ) ?? Like( normal, "_nor_", "_stn_hls" ) ?? Like( Files( "_base" ), "_nor_", "_stn_hls" ) );
 		Low = new ArmSet { Draw = Draw, Holster = Holster };
 		var low = Files( "_crc" );
-		low.AddRange( Files( "" ) );
+		low.AddRange( normal );
 		Low.Take( low, "_crc_", this, Like, Part, spec );
+		Low.Draw = Stroke.Of( Like( low, "_crc_", "_stn_drw" ) ) ?? Draw;
+		Low.Holster = Stroke.Of( Like( low, "_crc_", "_stn_hls" ) ) ?? Holster;
 
 		var riding = Files( "_hrs" ).Concat( normal ).ToList();
 		// The plain rifle has some that point the wrong way, which the lever-action ones don't

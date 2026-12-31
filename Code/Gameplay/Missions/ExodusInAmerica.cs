@@ -280,6 +280,26 @@ public sealed class ExodusInAmerica : RageMission
 		Print( "INTRO01_STOP_NEXT_TO_JAKE", 7.5f, "Stop your horse next to Jake." );
 		if ( !await Till( () => { Point( his.GameObject ); Ride( AboveFort, 0 ); return You.WorldPosition.Distance( his.WorldPosition ) < 9 * RageAxes.InchesPerMetre && (!Mounted || horse.Speed < 60); } ) ) return;
 		Talk.Stop();
+		// Some editions number the scenes differently. Identify the confrontation by cast.
+		var host = Host;
+		var bill = await GameTask.RunInThreadAsync( () =>
+		{
+			foreach ( var name in host.Cutscenes.Where( x => x.StartsWith( "intro01_", StringComparison.OrdinalIgnoreCase ) || x.StartsWith( "intro_01_", StringComparison.OrdinalIgnoreCase ) ).OrderByDescending( x => x == "intro01_cs03" ) )
+			{
+				var description = host.ReadCutscene( name );
+				if ( description is not null && description.Sections.SelectMany( x => x.Actors ).Any( x => x.Model?.Contains( "firstoldfriend", StringComparison.OrdinalIgnoreCase ) == true || x.Model?.Contains( "williamson", StringComparison.OrdinalIgnoreCase ) == true ) ) return name;
+			}
+			return "intro01_cs03";
+		} );
+		if ( !this.IsValid() ) return;
+		if ( !bill.Equals( "intro01_cs02", StringComparison.OrdinalIgnoreCase ) && Host.Cutscenes.Contains( "intro01_cs02", StringComparer.OrdinalIgnoreCase ) )
+		{
+			Let( false );
+			await Dim( 1, 0.8f );
+			await Show( "intro01_cs02", 19, () => { } );
+			await Dim( 0, 0.5f );
+			Let( true );
+		}
 		left = true;
 		Status = "going up to the fort";
 		Print( "INTRO01_OBJ06", 7.5f, "Approach Fort Mercer." );
@@ -293,7 +313,7 @@ public sealed class ExodusInAmerica : RageMission
 		Guide.Clear();
 		Let( false );
 		await Dim( 1, 0.8f );
-		await Show( "intro01_cs02", 19, () => { } );
+		if ( !await Show( bill, 19, () => { } ) ) host.Warn( $"Fort Mercer scene '{bill}' could not be played" );
 		Let( true );
 		Pass();
 	}

@@ -21,7 +21,8 @@ public sealed class RagePage : UtilityPage
 	readonly Panel _play, _missions, _missionList, _list, _characterRow, _weapons, _world, _sky, _traffic, _law, _wanted;
 	readonly Label _missionNote, _weaponNote, _worldNote, _trafficNote, _lawNote;
 	readonly TextEntry _filter;
-	readonly UIButton _stop, _stopMission;
+	readonly UIButton _stop, _stopMission, _horse;
+	readonly Label _honor;
 	string _shown, _offered;
 
 	/// <summary>Only offered to people who have one of the games installed.</summary>
@@ -49,7 +50,10 @@ public sealed class RagePage : UtilityPage
 		_characterRow = sheet.Add.Panel( "sheet-row" );
 		_characterRow.AddChild( new UIHintLabel { Text = "Character", Hint = "Who to play as. Everyone the game has is in the list, with the ones you'd know first." } ).AddClass( "label" );
 		_character = _characterRow.Add.Panel( "control" ).AddChild( new RageCharacterPicker() );
-		_play.AddChild( new Label { Text = "WASD walks, hold Run to jog and tap it to sprint. Jump, and Duck to crouch. Use gets into cars and wagons and onto horses.", Classes = "note" } );
+		_horse = _play.AddChild( new UIButton { Text = "Spawn RDR1 horse", Icon = "add_circle" } );
+		_horse.AddEventListener( "onclick", () => ConsoleSystem.SetValue( "rage.horse", "spawn" ) );
+		_honor = _play.AddChild( new Label { Classes = "note", Tokenize = false } );
+		_play.AddChild( new Label { Text = "WASD walks, hold Run to jog and tap it to sprint. Jump, and Duck to crouch. Press V in GTA V or RDR2 for first person. Use gets into cars and wagons and onto horses.", Classes = "note" } );
 
 		_play.AddChild( new Label { Text = "Weapons", Classes = "section-header" } );
 		_weapons = _play.Add.Panel();
@@ -159,6 +163,10 @@ public sealed class RagePage : UtilityPage
 		TickMissions();
 		_stop.Style.Display = string.IsNullOrEmpty( ConsoleSystem.GetValue( "rage.cutscene" ) ) ? DisplayMode.None : DisplayMode.Flex;
 		_characterRow.Style.Display = _character.Ident is null ? DisplayMode.None : DisplayMode.Flex;
+		_horse.Style.Display = Playing == "rdr1" || ConsoleSystem.GetValue( "rage.world" ) == "rdr1" ? DisplayMode.Flex : DisplayMode.None;
+		_honor.Style.Display = Playing == "rdr2" ? DisplayMode.Flex : DisplayMode.None;
+		if ( Playing == "rdr2" && int.TryParse( ConsoleSystem.GetValue( "rage.honor" ), out var honor ) )
+			_honor.Text = $"Honor  {honor:+0;-0;0}   •   {(honor >= 0 ? "High" : "Low")}     Hold Run while talking to ask someone to follow you.";
 		var armed = RageWeaponPicker.Weapons.Length > 0;
 		_weapons.Style.Display = armed ? DisplayMode.Flex : DisplayMode.None;
 		_weaponNote.Text = !armed ? "Mount a game under Cutscenes below, or play as someone, to get its weapons."
@@ -265,7 +273,13 @@ public sealed class RagePage : UtilityPage
 		public ControllerStyle Controller
 		{
 			get => ConsoleSystem.GetValue( "rage.controller" ) switch { "gtaiv" => ControllerStyle.GtaIv, "rdr1" => ControllerStyle.Rdr1, "gtav" => ControllerStyle.GtaV, "rdr2" => ControllerStyle.Rdr2, _ => ControllerStyle.Off };
-			set => ConsoleSystem.SetValue( "rage.controller", value switch { ControllerStyle.GtaIv => "gtaiv", ControllerStyle.Rdr1 => "rdr1", ControllerStyle.GtaV => "gtav", ControllerStyle.Rdr2 => "rdr2", _ => "off" } );
+			set
+			{
+				var next = value switch { ControllerStyle.GtaIv => "gtaiv", ControllerStyle.Rdr1 => "rdr1", ControllerStyle.GtaV => "gtav", ControllerStyle.Rdr2 => "rdr2", _ => "off" };
+				if ( next == ConsoleSystem.GetValue( "rage.controller" ) ) return;
+				ConsoleSystem.SetValue( "rage.character", "" );
+				ConsoleSystem.SetValue( "rage.controller", next );
+			}
 		}
 	}
 
@@ -324,6 +338,13 @@ public sealed class RagePage : UtilityPage
 		{
 			get => IsOn;
 			set => ConsoleSystem.SetValue( "rage.traffic", value ? "1" : "0" );
+		}
+
+		[Property, Title( "Armed civilians (1 in N)" ), Description( "Zero switches off concealed sidearms." ), Range( 0, 50 ), Step( 1 )]
+		public int Odds
+		{
+			get => int.TryParse( ConsoleSystem.GetValue( "rage.civilian.odds" ), out var v ) ? v : 6;
+			set => ConsoleSystem.SetValue( "rage.civilian.odds", value.ToString() );
 		}
 
 		[Property, Title( "Amount" ), Description( "How many of them there are, compared to the usual. Less is faster." ), Range( 0.25f, 2 ), Step( 0.25f )]
@@ -419,7 +440,7 @@ public sealed class RageCharacterPicker : DropDown
 	};
 
 	/// <summary>The game being played as, or null.</summary>
-	public string Ident { get; private set; }
+	public string Ident => RagePage.Playing;
 
 	string _labelled;
 
@@ -437,9 +458,11 @@ public sealed class RageCharacterPicker : DropDown
 	/// <summary>Everyone who can be played, in the order to list them. Animals are characters too, but nobody can walk about as one. Hats, wounds and cutscene doubles of the same person are at the end of their names.</summary>
 	List<(string Model, string Name)> Everyone()
 	{
-		if ( Ident is null || Mounting.Directory.Get( Ident ) is not { IsIndexed: true } mount ) return [];
+		if ( Ident is null ) return [];
+		if ( Mounting.Directory.Get( Ident ) is not { IsIndexed: true } mount ) return [.. Known[Ident]];
 		var known = Known[Ident];
 		var have = mount.GetAll( ResourceType.PrefabFile ).Where( x => x.Tags.Contains( "npc" ) && !x.Tags.Contains( "animal" ) ).Select( x => x.Name ).ToHashSet( StringComparer.OrdinalIgnoreCase );
+		if ( have.Count == 0 ) return [.. known];
 		var rest = have.Where( x => known.All( k => !k.Model.Equals( x, StringComparison.OrdinalIgnoreCase ) ) && !(x.EndsWith( "_cs" ) && have.Contains( x[..^3] )) )
 			.Select( x => (Model: x, Name: Nice( x )) ).OrderBy( x => x.Name, StringComparer.OrdinalIgnoreCase );
 		return [.. known.Where( x => have.Contains( x.Model ) ), .. rest];
@@ -459,7 +482,6 @@ public sealed class RageCharacterPicker : DropDown
 	public override void Tick()
 	{
 		base.Tick();
-		Ident = RagePage.Playing;
 		if ( Ident is null ) return;
 		var mount = Mounting.Directory.Get( Ident );
 		var label = $"{Ident}/{Chosen}/{mount?.IsIndexed}";
@@ -467,7 +489,7 @@ public sealed class RageCharacterPicker : DropDown
 		_labelled = label;
 		// Somebody from another game, or nobody, means the lead
 		var there = mount is { IsIndexed: true } && mount.GetAll( ResourceType.PrefabFile ).Any( x => x.Tags.Contains( "npc" ) && x.Name.Equals( Chosen, StringComparison.OrdinalIgnoreCase ) );
-		var model = there ? Chosen : Known[Ident][0].Model;
+		var model = there || Known[Ident].Any( x => x.Model == Chosen ) ? Chosen : Known[Ident][0].Model;
 		Text = Known[Ident].FirstOrDefault( x => x.Model.Equals( model, StringComparison.OrdinalIgnoreCase ) ).Name ?? Nice( model );
 	}
 

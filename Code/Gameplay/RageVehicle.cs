@@ -133,6 +133,7 @@ public sealed class RageVehicle : RageBody, Component.IPressable, Component.ICol
 		collider.Enabled = true;
 		var balance = ModelFactory.ToVector( Source.Axes.Position( Spec.Handling.Balance ) );
 		Body = Add<Rigidbody>();
+		if ( Source.Game == Core.Graphics.RageGame.GtaIv ) Body.EnhancedCcd = true;
 		(Body.MassOverride, Body.OverrideMassCenter, Body.MassCenterOverride) = (Spec.Handling.Mass, true, balance);
 		(Body.Gravity, Body.LinearDamping, Body.AngularDamping) = (false, 0, 0.05f);
 		Body.Enabled = true;
@@ -501,6 +502,7 @@ public sealed class RageVehicle : RageBody, Component.IPressable, Component.ICol
 	void ICollisionListener.OnCollisionStart( Collision collision )
 	{
 		var hard = MathF.Abs( collision.Contact.NormalSpeed );
+		if ( hard > 180 && Source.Game == Core.Graphics.RageGame.GtaIv ) recoverFor = 0.65f;
 		if ( hard < 45 ) return;
 		asleep = false;
 		// Its lane won't take it through whatever that was. Someone walking into it is nothing to a car, and two that are both in
@@ -519,6 +521,12 @@ public sealed class RageVehicle : RageBody, Component.IPressable, Component.ICol
 		if ( Railed ) return;
 		// Until the ground comes in there'd be nothing to stop it
 		if ( !Solid ) { (Body.Velocity, Body.AngularVelocity) = (0, 0); return; }
+
+		if ( recoverFor > 0 )
+		{
+			recoverFor -= Time.Delta;
+			RecoverSuspension();
+		}
 
 		var driver = Local( Wheel.Chair );
 		var controls = driver is not null ? Read( driver ) : Wheel.Rider.IsValid() ? Controls : new( 0, 0, true );
@@ -547,6 +555,31 @@ public sealed class RageVehicle : RageBody, Component.IPressable, Component.ICol
 		if ( speed > 0 && team?.Blocked == true ) speed = 0;
 		var behind = (speed - Speed) / 60;
 		return speed == 0 && MathF.Abs( Speed ) < 25 ? new( 0, steer, true ) : new( Math.Clamp( behind, speed > 0 && Speed > 40 ? -0.6f : -1, 1 ), steer, false );
+	}
+
+	float recoverFor;
+
+	// A wheel ray starting below a thin street cannot see it. Recover only when at least
+	// half the wheels agree the road is above the fully compressed tyre contact patch.
+	void RecoverSuspension()
+	{
+		var up = WorldRotation.Up;
+		if ( up.z < 0.72f || Body.Velocity.z > 80 ) return;
+		float lift = 0;
+		int sunk = 0;
+		foreach ( var wheel in Chassis.Wheels )
+		{
+			var bottom = WorldTransform.PointToWorld( wheel.Rest.Position ) + up * (Chassis.Handling.Up * Core.RageAxes.InchesPerMetre - wheel.Radius);
+			var road = Scene.Trace.Ray( bottom + Vector3.Up * 36, bottom ).WithTag( "world" ).Run();
+			if ( !road.Hit || road.StartedSolid || road.Normal.z < 0.7f || road.Distance >= 34 ) continue;
+			sunk++;
+			lift += 36 - road.Distance;
+		}
+		var correction = CarHandling.ImpactLift( Chassis.Wheels.Count, sunk, lift );
+		if ( correction <= 0 ) return;
+		WorldPosition += Vector3.Up * correction;
+		if ( Body.Velocity.z < 0 ) Body.Velocity = Body.Velocity.WithZ( 0 );
+		asleep = false;
 	}
 
 	Contact Under( Vector3 from, Vector3 way, float distance )

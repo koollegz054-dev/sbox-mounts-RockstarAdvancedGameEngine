@@ -32,6 +32,8 @@ internal sealed record Face8( uint Head, uint Hair, uint[] Beard, (byte, byte, b
 	/// <summary>Which face somebody has in a scene, or 0 for the one they always have.</summary>
 	public static uint In( string scene, string who ) => last.Contains( scene ?? "" ) && known.GetValueOrDefault( who ?? "" ) is { } one ? one.Sick : 0;
 
+	internal static bool IsBeard( Piece8 piece ) => piece.Albedo == bristles || known.Values.Any( x => Array.IndexOf( x.Beard, piece.Drawable ) >= 0 );
+
 	/// <summary>Adds what an outfit leaves out. One without a head is only clothes, so that stays as it is.</summary>
 	/// <param name="face">The hash of the picture of their face, when it isn't the one the outfit has.</param>
 	public static Outfit8 Finish( string who, Outfit8 outfit, uint face = 0 )
@@ -39,9 +41,9 @@ internal sealed record Face8( uint Head, uint Hair, uint[] Beard, (byte, byte, b
 		if ( outfit is null || known.GetValueOrDefault( who ) is not { } one || !outfit.Pieces.Any( x => x.Drawable == one.Head ) ) return outfit;
 		var (first, second, third) = one.Tint;
 		var pieces = new List<Piece8>( outfit.Pieces );
-		if ( !pieces.Exists( x => x.Albedo == strands ) )
+		if ( !pieces.Exists( x => x.Albedo == strands || x.Drawable == one.Hair ) )
 			pieces.Add( new( one.Hair, strands, RageHash.Of( "hair_gen_999_c0_999_nm" ), 0x51536762, colours, first, second, third ) );
-		if ( !pieces.Exists( x => x.Albedo == bristles ) )
+		if ( !pieces.Exists( IsBeard ) )
 			foreach ( var piece in one.Beard ) pieces.Add( new( piece, bristles, RageHash.Of( "beard_mr1_000_c0_000_nm" ), 0xf4fd0d09, colours, first, second, third ) );
 		if ( face != 0 )
 		{

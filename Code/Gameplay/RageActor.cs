@@ -61,7 +61,7 @@ public sealed class RageActor : Component
 	/// <summary>Reads how they move, on another thread.</summary>
 	internal async Task Learn()
 	{
-		var rig = Renderer.IsValid() ? RageRig.For( Renderer.Model ) : null;
+		var rig = Renderer.IsValid() ? RageRig.For( Renderer.Model )?.Instance() : null;
 		if ( rig is null || Source is not { IsMounted: true } source ) return;
 		var name = System.IO.Path.GetFileNameWithoutExtension( Renderer.Model.Name );
 		var moves = await GameTask.RunInThreadAsync( () => source.MovesOf( name, rig ) );

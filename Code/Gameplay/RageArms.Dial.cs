@@ -30,7 +30,17 @@ internal sealed partial class RageArms
 	(float X, float Y) WayTo( int place ) => Five ? FiveDial.Place( place ) : Second ? RedDial.Place( place ) : WeaponDial.Place( (DialSlot)place );
 	int Towards( Vector2 way ) => Five ? FiveDial.Towards( way.x, way.y ) : Second ? RedDial.Towards( way.x, way.y ) : (int)WeaponDial.Towards( way.x, way.y );
 	/// <summary>What they have for one of its places. Bare hands are in one of them, and nothing is what stands for those.</summary>
-	Arm[] In( int place ) => [.. owned.Where( x => x.Spec is { } spec && PlaceOf( spec ) == place ), .. PlaceOf( null ) == place ? new Arm[] { null } : []];
+	Arm[] In( int place )
+	{
+		if ( Second && (place is RedDial.OffHand or RedDial.Pair) )
+		{
+			var main = Shown( RedDial.Hip );
+			var extras = owned.Where( x => x != main && x.Spec is { Game: RageGame.Rdr2, Kind: WeaponKind.Pistol, Gun: true } ).ToArray();
+			if ( place == RedDial.OffHand ) return extras;
+			return main?.Spec is { Game: RageGame.Rdr2, Kind: WeaponKind.Pistol, Gun: true } && extras.Length > 0 ? [main] : [];
+		}
+		return [.. owned.Where( x => x.Spec is { } spec && PlaceOf( spec ) == place ), .. PlaceOf( null ) == place ? new Arm[] { null } : []];
+	}
 	/// <summary>Which of the weapons in one of its places shows there.</summary>
 	Arm Shown( int place ) => In( place ) is { Length: > 0 } here ? here.Contains( picked[place] ) ? picked[place] : here[0] : null;
 	/// <summary>What's in their hands, or will be in a moment.</summary>
@@ -49,8 +59,9 @@ internal sealed partial class RageArms
 		if ( down ) Input.Clear( DialKey );
 		if ( down && !dialing )
 		{
-			(dialing, slot, pointer, opened) = (true, PlaceOf( Now?.Spec ), 0, RealTime.Now);
+			(dialing, slot, pointer, opened) = (true, partner is not null ? RedDial.Pair : offOnly ? RedDial.OffHand : PlaceOf( Now?.Spec ), 0, RealTime.Now);
 			picked[slot] = Now;
+			if ( partner is not null ) (picked[RedDial.Hip], picked[RedDial.OffHand]) = (Now, partner);
 			var (x, y) = WayTo( slot );
 			pointer = new Vector2( x, y ).Normal * (Nearest + 1);
 			Skin?.Opened();
@@ -61,7 +72,12 @@ internal sealed partial class RageArms
 		{
 			Shut();
 			// Pointing at nothing changes nothing
-			if ( may && In( slot ).Length > 0 && Shown( slot ) is var chosen && chosen != Now ) Choose( chosen );
+			if ( may && In( slot ).Length > 0 )
+			{
+				var chosen = Shown( slot );
+				if ( Second && slot == RedDial.Pair ) Choose( chosen, Shown( RedDial.OffHand ) );
+				else if ( chosen != Now || partner is not null || offOnly ) Choose( chosen, left: Second && slot == RedDial.OffHand );
+			}
 			return;
 		}
 		var look = Input.AnalogLook;

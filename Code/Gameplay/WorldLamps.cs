@@ -94,6 +94,7 @@ internal sealed class WorldLamps( RageWorld world )
 	void Choose( Vector3 eye, Vector3 forward, float hour )
 	{
 		var most = Math.Clamp( RageSystem.Lamps, 0, 256 );
+		var indoors = WorldAir.Current is { Indoors: true };
 		best.Clear();
 		foreach ( var lamp in lit ) lamp.Chosen = false;
 		foreach ( var (node, all) in lamps )
@@ -104,7 +105,8 @@ internal sealed class WorldLamps( RageWorld world )
 				var light = lamp.Light;
 				var towards = lamp.At - eye;
 				var away = towards.Length / RageAxes.InchesPerMetre;
-				if ( away > (light.Sight > 0 ? light.Sight : 100) + light.Reach || !IsOn( lamp, hour ) ) continue;
+				var localLight = indoors && away < 9 && light.Reach < 12;
+				if ( away > (light.Sight > 0 ? light.Sight : 100) + light.Reach || !localLight && !IsOn( lamp, hour ) ) continue;
 				// How much of what's in view it lights, and how brightly
 				var near = light.Reach / Math.Max( light.Reach * 0.5f, away );
 				lamp.Weight = light.Strength * near * near * (lamp.Level > 0 ? Stays : 1);
@@ -112,11 +114,13 @@ internal sealed class WorldLamps( RageWorld world )
 				best.Add( lamp );
 			}
 		}
-		if ( best.Count > most ) best.Sort( ( a, b ) => b.Weight.CompareTo( a.Weight ) );
+		if ( best.Count > most || indoors ) best.Sort( ( a, b ) => b.Weight.CompareTo( a.Weight ) );
 		for ( var i = 0; i < Math.Min( most, best.Count ); i++ )
 		{
 			best[i].Chosen = true;
 			if ( best[i].Lit is null ) { Light( best[i] ); lit.Add( best[i] ); }
+			var shadow = indoors && i < 4 && best[i].Light.Reach < 12;
+			if ( best[i].Lit.ShadowsEnabled != shadow ) best[i].Lit.ShadowsEnabled = shadow;
 		}
 		best.Clear();
 	}

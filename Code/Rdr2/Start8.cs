@@ -7,8 +7,7 @@ namespace RageMounts.Rdr2;
 
 /// <summary>
 /// Two thousand pieces of Red Dead Redemption 2's map come and go as its story does: camps, shops that shut at night, a mansion
-/// before and after it burns down. Only the game's scripts know which are there when. These are the ones for a day early in the
-/// story, with Horseshoe Overlook lived in and nothing blown up yet. They're picked by what they're called.
+/// before and after it burns down. Only the game's scripts know which are there when. The original list supplies defaults where no later variant is indexed.
 /// </summary>
 internal static class Start8
 {
@@ -42,6 +41,38 @@ internal static class Start8
 
 	/// <summary>A piece can have others of the same name that are for seeing it from afar, or that say what it hides.</summary>
 	static readonly string[] Along = ["", "_lod", "_slod", "_occ", "_occlusion"];
+
+	// Use only stages that exist in this installation. Retain the base piece if no
+	// replacement can be found, except for the temporary occupied camp.
+	public static HashSet<uint> Epilogue( HashSet<uint> available )
+	{
+		var result = new HashSet<uint>( Pieces );
+		void Select( string before, params string[] after )
+		{
+			var next = after.FirstOrDefault( x => available.Contains( RageHash.Of( x ) ) );
+			if ( next is null ) return;
+			foreach ( var suffix in Along )
+			{
+				result.Remove( RageHash.Of( before + suffix ) );
+				result.Add( RageHash.Of( next + suffix ) );
+			}
+		}
+		foreach ( var piece in All.Split( [' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries ) )
+		{
+			if ( piece.StartsWith( "hso_" ) || piece == "n_09p_hso_running_veg" )
+				foreach ( var suffix in Along ) result.Remove( RageHash.Of( piece + suffix ) );
+			if ( piece.StartsWith( "bee_" ) && piece != "bee_01_shack_stage01" && piece.EndsWith( "_stage01" ) )
+				Select( piece, Enumerable.Range( 2, 8 ).Reverse().Select( i => $"{piece[..^2]}{i:00}" ).ToArray() );
+			if ( piece.StartsWith( "p_06" ) && piece.EndsWith( "_pre" ) ) Select( piece, piece[..^4] + "_post" );
+		}
+		Select( "bee_01_shack_stage01", "bee_01_house_stage05", "bee_01_house_stage04", "bee_01_house_stage03" );
+		Select( "bra_mansion_01", "bra_mansion_burned", "bra_mansion_burnt", "bra_mansion_02" );
+		if ( !result.Contains( RageHash.Of( "bra_mansion_01" ) ) )
+			foreach ( var piece in new[] { "bra_mansion_01_lights", "bra_mansion_int_01", "bra_mansion_shutters_main" } )
+				foreach ( var suffix in Along ) result.Remove( RageHash.Of( piece + suffix ) );
+		Select( "des_trn3_bridge_start", "des_trn3_bridge_repaired", "des_trn3_bridge_end" );
+		return result;
+	}
 
 	public static readonly HashSet<uint> Pieces = [.. All.Split( [' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries ).SelectMany( x => Along.Select( y => RageHash.Of( x + y ) ) )];
 }

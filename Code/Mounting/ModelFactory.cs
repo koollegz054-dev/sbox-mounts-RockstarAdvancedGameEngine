@@ -81,9 +81,26 @@ internal static class ModelFactory
 			var first = result.Materials.Count;
 			// Hair is drawn again for its soft edges, over what's left of it once it's cut out
 			var soft = new Dictionary<int, PreparedMaterial>();
+			// On masonry, neutral vertex channels usually store lighting. Only preserve actual paint.
+			if ( mount.Game == RageGame.Rdr1 && take is not null && part.Skeleton is null && part.Lods.Count > 0 )
+			{
+				foreach ( var surface in part.Lods[0] )
+				{
+					if ( surface.Material < 0 || surface.Material >= part.Materials.Length || part.Materials[surface.Material] is not { Ground: null, Water: false, Transparent: false, AlphaTest: false } paint ) continue;
+					int coloured = 0, count = 0;
+					for ( var j = 0; j < surface.Vertices.Length; j += Math.Max( 1, surface.Vertices.Length / 32 ) )
+					{
+						ref readonly var v = ref surface.Vertices[j];
+						if ( Math.Max( v.R, Math.Max( v.G, v.B ) ) - Math.Min( v.R, Math.Min( v.G, v.B ) ) > 12 ) coloured++;
+						count++;
+					}
+					if ( coloured * 2 > count ) paint.Tinted = true;
+				}
+			}
 			foreach ( var x in part.Materials )
 			{
-				var color = find( x.Diffuse, part, x.Mask );
+				var color = x.SignTexture is not null ? find( x.SignTexture, part, null ) : null;
+				color ??= find( x.Diffuse, part, x.Mask );
 				if ( x.Palette is not null && mount.Dyed( x, part, dictionaries ) is { } dyed ) color = dyed;
 				if ( x.Tints is not null && !x.Tinted )
 					x.Tinted = mount.Look( x.Tints, part, dictionaries, ( tints, pixels ) =>
@@ -308,6 +325,7 @@ internal struct CornerReader
 	readonly Transform place;
 	Vector3 min, max;
 	bool any;
+	readonly bool materialAlpha;
 
 	public CornerReader( RageAxes axes, RageMesh mesh, RageMaterial material, Transform[] bind )
 	{
@@ -315,6 +333,7 @@ internal struct CornerReader
 		// Overlays are coloured by their vertices, and anything see-through can fade out with them. On other models these
 		// hold lighting for the game's own renderer.
 		coloured = material?.Mask is not null || material is { Tinted: true };
+		materialAlpha = material?.Mask is not null || material is { AlphaTest: true } || axes != RageAxes.YUp;
 		fades = material is { Transparent: true, CornersFade: true };
 		ground = material?.Ground;
 		(shaded, layers) = (material is { Shaded: true } ? material : null, material?.Layers);
@@ -349,7 +368,7 @@ internal struct CornerReader
 			Tangent = new Vector4( tangent.x, tangent.y, tangent.z, v.Tangent.W < 0 ? -1 : 1 ),
 			TexCoord = new Vector2( v.U, v.V ),
 			TexCoord2 = new Vector2( v.U2, v.V2 ),
-			Color = layers is { Red: true } ? new Color32( v.Red2, v.Green2, v.Blue2, 255 ) : shaded is not null ? Shade( v ) : ground is not null ? new Color32( v.R, v.G, v.B, over ?? v.Over ) : coloured ? new Color32( v.R, v.G, v.B, v.A ) : new Color32( 255, 255, 255, fades ? v.A : (byte)255 )
+			Color = layers is { Red: true } ? new Color32( v.Red2, v.Green2, v.Blue2, 255 ) : shaded is not null ? Shade( v ) : ground is not null ? new Color32( v.R, v.G, v.B, over ?? v.Over ) : coloured ? new Color32( v.R, v.G, v.B, fades || materialAlpha ? v.A : (byte)255 ) : new Color32( 255, 255, 255, fades ? v.A : (byte)255 )
 		};
 	}
 
@@ -673,7 +692,7 @@ internal sealed class PreparedModel( RageGameMount mount, string path )
 		if ( source.AtNight ) material.Set( "g_flAtNight", 1f );
 		if ( source.Shaded ) material.Set( "g_flShaded", 1f );
 		if ( source.Water ) material.Set( "g_flWater", 1f );
-		if ( source.Hair ) material.Set( "g_flHair", 1f );
+		if ( source.Hair ) material.Set( "g_flHair", mount.Game == RageGame.Rdr2 ? 2f : 1f );
 		if ( source.Paint > 0 && mount.Paint.Pick( colours, source.Paint ) is var paint ) material.Set( "g_vPaint", new Vector4( paint.X, paint.Y, paint.Z, Math.Min( source.Paint, 4 ) ) );
 		return material;
 	}
@@ -712,9 +731,9 @@ internal sealed class RageModelLoader( ModelAsset asset ) : LoaderRung3
 	static PreparedModel ReadFive( RageGameMount mount, ModelAsset asset, string path, IReadOnlyDictionary<int, PedPiece> outfit, CutsceneActor actor )
 	{
 		List<RageFile> dictionaries = [.. asset.Shared.Prepend( asset.Textures ).OfType<RageFile>()];
-		var forScene = outfit is not null;
+		var forScene = outfit is not null || actor is not null;
 		// Even a crate has four times as many pixels here as anything in the other two games
-		using var limit = Gameplay.Room.IsSmall && !(asset.Kind == AssetKind.Character && asset.Name.StartsWith( "player_", StringComparison.OrdinalIgnoreCase )) ? new RageTexture.Limit( RageGameMount.ForThings ) : default( RageTexture.Limit? );
+		using var limit = Gameplay.Room.IsSmall && !(forScene && (asset.Kind == AssetKind.Character || asset.Name.Contains( "hat", StringComparison.OrdinalIgnoreCase ))) && !(asset.Kind == AssetKind.Character && asset.Name.StartsWith( "player_", StringComparison.OrdinalIgnoreCase )) ? new RageTexture.Limit( RageGameMount.ForThings ) : default( RageTexture.Limit? );
 		if ( asset.Kind != AssetKind.Character || asset.Prop )
 		{
 			if ( Single( asset ) is not { } thing ) return null;
@@ -819,11 +838,11 @@ internal sealed class RageModelLoader( ModelAsset asset ) : LoaderRung3
 
 	static PreparedModel Read( RageGameMount mount, ModelAsset asset, string path, IReadOnlyDictionary<int, PedPiece> outfit, CutsceneActor actor )
 	{
-		if ( mount.Game == RageGame.Rdr2 && asset is { Kind: AssetKind.Character, Prop: false } ) return mount.ReadBody( asset, path, outfit is not null, actor );
+		if ( mount.Game == RageGame.Rdr2 && asset is { Kind: AssetKind.Character, Prop: false } ) return mount.ReadBody( asset, path, outfit is not null || actor is not null, actor );
 		if ( mount.Game is RageGame.GtaV or RageGame.Rdr2 ) return ReadFive( mount, asset, path, outfit, actor );
 		List<RageFile> dictionaries = [.. asset.Shared.Prepend( asset.Textures ).OfType<RageFile>()];
 		// Only cutscenes say what's worn
-		var forScene = outfit is not null;
+		var forScene = outfit is not null || actor is not null;
 		var whole = asset.Skeleton is null ? null : mount.Try( asset.Skeleton.Name, () => asset.Skeleton.Take( r => DrawableReader.ReadFragment( r, mount.Game, asset.Name ) ) );
 		var skeleton = whole?.Skeleton;
 		if ( asset.Pieces is not null ) return ModelFactory.Prepare( mount, path, Assemble( mount, asset, outfit, dictionaries ), skeleton, dictionaries, Outline.None, forScene );
@@ -859,7 +878,7 @@ internal sealed class RageModelLoader( ModelAsset asset ) : LoaderRung3
 			// What they wear is only listed in the simpler version
 			if ( whole is not null ) { body.Extras = whole.Extras; parts.AddRange( Hats( mount, body, body.Lods.Count, dictionaries, actor ) ); }
 		}
-		else parts = Dress( mount, asset, DrawableReader.ReadDictionary( resource, mount.Game, asset.Name, mount.Warn ), outfit );
+		else parts = Dress( mount, asset, DrawableReader.ReadDictionary( resource, mount.Game, asset.Name, mount.Warn, external: skeleton ), outfit );
 		skeleton ??= parts.Select( x => x.Skeleton ).FirstOrDefault( x => x is not null );
 		if ( asset.Props is not null && skeleton is not null )
 		{

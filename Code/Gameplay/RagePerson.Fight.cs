@@ -52,19 +52,33 @@ public sealed partial class RagePerson
 		(waits, home) = (2, WorldPosition);
 	}
 
+	internal bool FiredAtPlayer;
 	Temper? temper;
+	bool? carries;
+	bool Carries => carries ??= RageSystem.CivilianOdds > 0 && Game.Random.Int( 1, Math.Clamp( RageSystem.CivilianOdds, 1, 10000 ) ) == 1;
 	internal Temper Temper => temper ??= Tempers.Of( Source, Named );
 
 	/// <summary>What they do about somebody who's hurt or threatened them: some don't stand for it.</summary>
 	/// <returns>Whether they'll fight rather than run.</returns>
 	bool Resist( GameObject by, bool hurt )
 	{
-		if ( Fight is not null ) { if ( hurt && Fight.Foe is null && by.IsValid() ) Fight.Foe = by; return true; }
+		if ( Fight is not null )
+		{
+			if ( hurt && !GameObject.Tags.Has( "ragemission" ) && by.IsValid() && by != GameObject && Foe.Alive( by ) )
+			{
+				Fight.Foe = by;
+				Fight.Tell( by.WorldPosition );
+			}
+			return true;
+		}
 		if ( dead || Chair is not null || !Ready || !by.IsValid() || by == GameObject || !Foe.Alive( by ) ) return false;
 		var kind = Temper;
-		if ( kind == Temper.Meek || kind == Temper.Brave && !hurt ) return false;
+		var civilian = !GameObject.Tags.Has( "ragemission" ) && (kind is Temper.Meek or Temper.Brave or Temper.Armed);
+		if ( !civilian && (kind == Temper.Meek || kind == Temper.Brave && !hurt) ) return false;
+		if ( civilian && !Carries && (kind == Temper.Meek || !hurt) ) return false;
 		Say( kind == Temper.Law ? Topic.Arrest : Topic.Angry, true );
-		var fight = Hate( by, kind == Temper.Brave ? null : Tempers.Weapon( Source, Named ) );
+		var weapon = civilian ? Carries ? Source.Weapons.Values.FirstOrDefault( x => x.Kind == WeaponKind.Pistol && x.Gun ) : null : kind == Temper.Brave ? null : Tempers.Weapon( Source, Named );
+		var fight = Hate( by, weapon );
 		(fight.Tires, fight.Skill) = (kind == Temper.Brave ? 7 : 18, kind == Temper.Law ? 0.45f : 0.3f);
 		return true;
 	}

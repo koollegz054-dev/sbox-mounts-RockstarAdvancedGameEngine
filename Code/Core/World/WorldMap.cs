@@ -197,6 +197,7 @@ internal sealed class WorldLook( WorldMap map )
 	public List<int> Shown { get; } = [];
 	/// <summary>The ones that would be, if something bigger weren't in front of them.</summary>
 	public List<int> Hidden { get; } = [];
+	readonly List<int> before = [];
 	/// <summary>The models that are needed or soon will be, and how badly: less is more.</summary>
 	public Dictionary<int, float> Wanted { get; } = [];
 	/// <summary>How many of the simpler models the city says can't be seen from here.</summary>
@@ -238,7 +239,9 @@ internal sealed class WorldLook( WorldMap map )
 		(sight, rush, hurry, Late, Gaps) = (within, AheadMetres + spare, MathF.Sqrt( going.LengthSquared ), 0, 0);
 		others = also ?? [];
 		heading = hurry > 0.1f ? going * (1 / hurry) : default;
-		var before = Shown.Concat( Hidden ).ToArray();
+		before.Clear();
+		before.AddRange( Shown );
+		before.AddRange( Hidden );
 		foreach ( var node in before ) visible[node] = true;
 		Shown.Clear(); Hidden.Clear(); Wanted.Clear(); hidden.Clear();
 		(eye, forward, stretch, states, Blind) = (from, towards, detail, known, 0);

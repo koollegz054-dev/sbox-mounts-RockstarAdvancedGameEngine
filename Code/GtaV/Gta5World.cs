@@ -23,7 +23,7 @@ public sealed partial class Gta5Mount
 	internal override (byte, byte, byte) Sea => (24, 58, 68);
 
 	/// <summary>
-	/// Pieces of the map that the game's missions bring in and take away, as they are when the story begins. Everything else like
+	/// Pieces of the map that the game's missions bring in and take away, with mutually exclusive states selected below. Everything else like
 	/// that isn't there. Only its scripts know, so this is a list by hand.
 	/// </summary>
 	static readonly string[] AtTheStart = Named( """
@@ -49,6 +49,19 @@ public sealed partial class Gta5Mount
 		trevorstrailercollision ufo vb_29_night vb_30_night_shutter vb_33_night
 		""" );
 
+	// Match the visual alternatives and their collision exclusions. North Yankton has
+	// its own explicit timeline and never goes through this selection.
+	static readonly string[] Retired = Named( """
+		bh1_47_joshhse_unburnt des_farmhouse des_farmhs_start_occl des_farmhs_startimap farm farm_props farmint
+		des_stilthouse_imapstart dt1_05_fib2_normal dt1_05_hc_remove id2_14_pre_no_int railing_start rc12b_default scafstartimap
+		""" );
+	static readonly string[] Completed = Named( """
+		bh1_47_joshhse_burnt des_farmhs_endimap farm_burnt farmint_cap des_stilthouse_rebuild dt1_05_hc_end
+		fbi_repair id2_14_post_no_int railing_end rc12b_fixed scafendimap chophillskennel
+		""" );
+	static readonly string[] EndGame = [.. AtTheStart.Except( Retired ).Union( Completed )];
+	static readonly string[] Excluded = [.. NotYet.Except( Completed ).Union( Retired )];
+
 	internal override WorldMap ReadWorld()
 	{
 		lock ( worldLock )
@@ -56,7 +69,7 @@ public sealed partial class Gta5Mount
 			if ( world is not null ) return world;
 			OpenMap();
 			var timer = System.Diagnostics.Stopwatch.StartNew();
-			var key = $"rage:{Ident}:world:v3:{store.Mark:x16}";
+			var key = $"rage:{Ident}:world:v4:{store.Mark:x16}";
 			// The other one is so small that it's put together in no time
 			world = InYankton ? null : Try( "the saved map", () => LoadWorld( key ) );
 			var saved = world is not null;
@@ -103,8 +116,9 @@ public sealed partial class Gta5Mount
 
 	WorldMap BuildWorld()
 	{
-		var usual = InYankton ? PiecesOf( Open ) : AtTheStart.SelectMany( x => new[] { x, x + "_lod" } ).Select( RageHash.Of ).ToHashSet();
-		var names = store.All( ".ymap" ).Select( x => x.Path[..^5] ).Distinct( StringComparer.OrdinalIgnoreCase ).Where( x => !IsApart( x ) && (!InYankton || usual.Contains( RageHash.Of( x ) )) ).ToArray();
+		var usual = InYankton ? PiecesOf( Open ) : EndGame.SelectMany( x => new[] { x, x + "_lod" } ).Select( RageHash.Of ).ToHashSet();
+		var excludedMaps = Excluded.SelectMany( x => new[] { x, x + "_lod", x + "_slod" } ).ToHashSet( StringComparer.OrdinalIgnoreCase );
+		var names = store.All( ".ymap" ).Select( x => x.Path[..^5] ).Distinct( StringComparer.OrdinalIgnoreCase ).Where( x => !IsApart( x ) && (InYankton || !excludedMaps.Contains( x )) && (!InYankton || usual.Contains( RageHash.Of( x ) )) ).ToArray();
 		var pieces = new Piece7[names.Length];
 		SideBySide( names.Length, i => pieces[i] = store.Find( names[i], ".ymap" ) is { } file ? Try( file.Name, () => file.Take( r => Map7Reader.ReadPiece( r ) ) ) : null );
 		var there = pieces.Where( x => x is not null && (!x.Scripted || usual.Contains( x.Name )) ).ToList();
@@ -255,10 +269,11 @@ public sealed partial class Gta5Mount
 		const uint shots = 1;
 		// Of the other map only what one version of it has
 		var there = InYankton ? SolidsOf( Open.Pieces ) : null;
-		if ( !InYankton ) inside.UnionWith( SolidsOf( NotYet ) );
+		if ( !InYankton ) inside.UnionWith( SolidsOf( Excluded ) );
 		var pieces = Data( "gta5_cache_y", ".dat" ) is { } cache ? Map7Reader.ReadSolids( cache.Read() ).Where( x => x.Layer != shots && !inside.Contains( x.Name ) && (there is null || there.Contains( x.Name )) ).ToArray() : [];
 		if ( pieces.Length == 0 ) Warn( "it doesn't say where the ground is" );
-		var nodes = ((PackedNodes)map.Nodes).All;
+		// Index prop centres once instead of scanning the entire city per streamed square.
+		var standing = StandingOn( map, i => map.Kinds[i] is { Solid: true, IsFar: false, Door: false } );
 		return new SolidMap( map, square =>
 		{
 			float x = square.X * SolidMap.Size, y = square.Y * SolidMap.Size;
@@ -267,16 +282,11 @@ public sealed partial class Gta5Mount
 			var found = new List<SolidSource>();
 			foreach ( var (name, min, max, _) in pieces ) if ( Here( min, max ) ) found.Add( Piece( name, $"{name:x8}", RVec3.Zero, RQuat.Identity ) );
 			foreach ( var r in map.Rooms ) if ( Here( r.Middle - r.Half, r.Middle + r.Half ) ) found.Add( Piece( r.Model, $"{r.Model:x8}@{r.Position.X:0}_{r.Position.Y:0}_{r.Position.Z:0}", r.Position, r.Rotation ) );
-			// Going through all of them takes a few milliseconds, and a list of what's in each square would take as many megabytes
-			for ( var i = 0; i < nodes.Length; i++ )
+			if ( standing.TryGetValue( square, out var nearby ) )
+			foreach ( var i in nearby )
 			{
-				ref readonly var one = ref nodes[i];
-				if ( one.Room || one.Kind < 0 || MathF.Abs( one.X - x - SolidMap.Size / 2 ) > SolidMap.Size || MathF.Abs( one.Y - y - SolidMap.Size / 2 ) > SolidMap.Size ) continue;
-				var kind = map.Kinds[one.Kind];
-				if ( !kind.Solid || kind.IsFar || kind.Door ) continue;
 				var node = map.Nodes[i];
-				if ( node.Middle.X < x || node.Middle.X >= x + SolidMap.Size || node.Middle.Y < y || node.Middle.Y >= y + SolidMap.Size ) continue;
-				found.Add( Prop( kind, node ) );
+				found.Add( Prop( map.Kinds[node.Kind], node ) );
 			}
 			return found;
 		} );

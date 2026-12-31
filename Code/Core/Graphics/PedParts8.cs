@@ -12,7 +12,7 @@ namespace RageMounts.Core.Graphics;
 internal static class PedParts8
 {
 	/// <summary>Bones that are needed whether or not anything's on them: what animations move, and where things are held.</summary>
-	static bool IsNeeded( string name ) => name.StartsWith( "SKEL_", StringComparison.OrdinalIgnoreCase ) || name is "PH_L_Hand" or "PH_R_Hand" or "IK_L_Hand" or "IK_R_Hand" or "PH_Head" or "Hat_Loc" or "OH_LookDir";
+	static bool IsNeeded( string name ) => name.StartsWith( "SKEL_", StringComparison.OrdinalIgnoreCase ) || name is "PH_L_Hand" or "PH_R_Hand" or "IK_L_Hand" or "IK_R_Hand" or "PH_Head" or "Hat_Loc" or "OH_LookDir" or "PH_R_Holster" or "PH_Holster_R" or "MH_R_Holster";
 
 	/// <summary>Somebody's body with everything on it that their clothes and head bring along.</summary>
 	public static RageSkeleton Whole( RageSkeleton body, IEnumerable<RageModel> pieces )
@@ -146,6 +146,7 @@ internal static class PedParts8
 				foreach ( ref readonly var v in mesh.Vertices.AsSpan() ) { own[v.Bone0] += v.Weight0; own[v.Bone1] += v.Weight1; own[v.Bone2] += v.Weight2; own[v.Bone3] += v.Weight3; }
 			}
 			if ( piece.Tags is { } known && Enumerable.Range( 0, Math.Min( known.Length, own.Length ) ).Where( i => own[i] > 0 && places.ContainsKey( known[i] ) ).ToArray() is { Length: > 0 } there ) usual[piece] = places[known[there.MaxBy( i => own[i] )]];
+			else if ( piece.FallbackBone is { } fallback && places.TryGetValue( fallback, out var parent ) ) usual[piece] = parent;
 			for ( var i = 0; i < own.Length; i++ ) if ( own[i] > 0 ) carries[PlaceOf( piece, i )] += own[i];
 		}
 		// People look at faces, and nobody at whether a cuff creases

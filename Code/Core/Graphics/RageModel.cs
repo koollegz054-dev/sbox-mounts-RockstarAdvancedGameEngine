@@ -153,7 +153,7 @@ internal sealed class RageOver { public string Colour, Bump, Surface, Mix; }
 internal sealed class RageMaterial
 {
 	public string Shader = "";
-	public string Diffuse, Normal, Specular;
+	public string Diffuse, Normal, Specular, SignTexture;
 	/// <summary>
 	/// For GTA V, the picture that has the colours for its texture, which is grey, or for its corners, which only say which
 	/// one they have. See <see cref="Palettes7"/>.
@@ -246,6 +246,8 @@ internal sealed class RageModel
 	/// stands for. And bones they bring that nobody else has, with the number of the one those hang from.
 	/// </summary>
 	public ushort[] Tags;
+	/// <summary>For a wearable without any usable bone tags, the bone it follows instead of the root.</summary>
+	public ushort? FallbackBone;
 	public List<(RageSkeleton Bones, ushort At)> Brings = [];
 	public RageMaterial[] Materials = [];
 	/// <summary>Meshes per level of detail, most detailed first.</summary>
@@ -271,6 +273,7 @@ internal sealed class RageTexture
 {
 	public string Name;
 	public int Width, Height, Mips;
+	public long Area => Width > 0 && Height > 0 ? (long)Width * Height : 0;
 	public RageTextureFormat Format;
 	/// <summary>Null once it's on the graphics card and no longer needed here.</summary>
 	public byte[] Data;

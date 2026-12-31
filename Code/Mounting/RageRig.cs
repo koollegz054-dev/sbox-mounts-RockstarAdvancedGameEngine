@@ -22,6 +22,14 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 	readonly Legs legs = new( skeleton, axes );
 
 	internal RageSkeleton Skeleton => skeleton;
+
+	// Share immutable skeletons and animation sets, never the current pose. Otherwise
+	// a later pedestrian using the same model can change a rider or camera's bones.
+	internal RageRig Instance() => new( axes, skeleton, names, controls, expressions )
+	{
+		Moves = Moves, Animal = Animal, Lift = Lift, Wheels = Wheels, Shell = Shell, Sole = Sole,
+		Front = Front, Marks = Marks, relaxed = relaxed
+	};
 	internal RageAxes Axes => axes;
 	/// <summary>Whether it's in somebody's hand, so that its animations don't take it anywhere. GTA V's are all made a metre up.</summary>
 	internal bool Carried { get; set; }
@@ -85,7 +93,7 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 	/// <param name="upper">What their arms are doing. As in an animation of all of them.</param>
 	/// <param name="share">How much of that shows.</param>
 	/// <param name="whole">How much of it their legs do too.</param>
-	public void Evaluate( IReadOnlyList<Layer> layers, IReadOnlyList<Layer> upper, float share, float whole )
+	public void Evaluate( IReadOnlyList<Layer> layers, IReadOnlyList<Layer> upper, float share, float whole, bool steadyHead = false )
 	{
 		Blend( layers, local );
 		if ( holding is { } around )
@@ -108,6 +116,10 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 			for ( var i = 0; i < local.Length; i++ )
 			{
 				var much = above.Contains( i ) ? Math.Max( share, whole ) : whole;
+				if ( steadyHead && skeleton.Bones[i].Name is { } name && (name.StartsWith( "neck", StringComparison.OrdinalIgnoreCase )
+					|| name.Equals( "head", StringComparison.OrdinalIgnoreCase ) || name.StartsWith( "SKEL_Neck", StringComparison.OrdinalIgnoreCase )
+					|| name.Equals( "SKEL_Head", StringComparison.OrdinalIgnoreCase )) )
+					much *= 0.12f;
 				if ( much > 0.001f ) local[i] = (local[i].Position + (raised[i].Position - local[i].Position) * much, RQuat.Blend( local[i].Rotation, raised[i].Rotation, much ));
 			}
 			var hips = Standing( local, skeleton.Bones[top].Parent );
@@ -152,6 +164,10 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 	/// <summary>The right hand, where a gun goes. Minus one if they have none these games know.</summary>
 	public int Hand => hand ??= new[] { "Char_R_Hand", "wrist_r_Attachment", "wrist_r", "PH_R_Hand", "SKEL_R_Hand" }.Select( skeleton.IndexOfName ).Where( x => x >= 0 ).FirstOrDefault( -1 );
 	int? hand;
+	internal int LeftHand => leftHand ??= new[] { "PH_L_Hand", "SKEL_L_Hand" }.Select( skeleton.IndexOfName ).FirstOrDefault( x => x >= 0, -1 );
+	internal int Head => head ??= new[] { "SKEL_Head", "SKEL_Neck1", "SKEL_Neck0" }.Select( skeleton.IndexOfName ).FirstOrDefault( x => x >= 0, -1 );
+	internal int Holster => holster ??= new[] { "PH_R_Holster", "PH_Holster_R", "SKEL_R_Holster", "MH_R_Holster", "SKEL_Pelvis" }.Select( skeleton.IndexOfName ).FirstOrDefault( x => x >= 0, -1 );
+	int? leftHand, head, holster;
 
 	/// <summary>Which way something goes, in degrees to the left and up.</summary>
 	internal static (float Yaw, float Pitch) Way( Vector3 v ) => (MathF.Atan2( v.y, v.x ) * (180 / MathF.PI), MathF.Atan2( v.z, MathF.Sqrt( v.x * v.x + v.y * v.y ) ) * (180 / MathF.PI));

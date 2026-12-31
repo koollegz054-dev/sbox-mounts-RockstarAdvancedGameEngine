@@ -194,7 +194,20 @@ public sealed class RageAnimal : RageBody, Component.IPressable, Component.IDama
 		foreach ( var layer in layers )
 			if ( riding.GetValueOrDefault( layer.Clip ) is { } rider )
 				seated.Add( layer with { Clip = rider, Time = Math.Min( layer.Time / Math.Max( 0.01f, layer.Clip.Duration ), 1 ) * rider.Duration, Heading = 0 } );
-		return seated.Count == 0 ? null : new( shown, null, seated );
+		if ( Source.Game != Core.Graphics.RageGame.Rdr1 ) return seated.Count == 0 ? null : new( shown, null, seated );
+		if ( seated.Count == 0 && riding.Values.FirstOrDefault() is { } fallback )
+			seated.Add( new Layer( fallback, 0, 1, false, 0 ) );
+		// The rider clips can have a ground-relative root. Pin the animated pelvis to the back
+		// in horse model space for both the player and ambient riders.
+		return seated.Count == 0 ? null : new( shown, SaddlePoint(), seated );
+	}
+
+	Vector3 SaddlePoint()
+	{
+		var back = saddleBone >= 0 ? Rig.Bone( saddleBone ).Position : Vector3.Zero;
+		if ( Source.Game != Core.Graphics.RageGame.Rdr1 ) return back + Vector3.Up * 3;
+		if ( saddleBone < 0 || back.z + lift is < 28 or > 82 ) return Vector3.Up * (60 - lift);
+		return back + Vector3.Up * 6;
 	}
 
 	IReadOnlyList<Act> ISeating.GetIn( BaseChair chair ) => Speed < 30 && on is { } clip ? [new( clip, null, null, null )] : [];
@@ -328,9 +341,9 @@ public sealed class RageAnimal : RageBody, Component.IPressable, Component.IDama
 		shown = new Transform( WorldPosition + Vector3.Up * lift, Rotation.From( pitch, Motion.Yaw, -roll ) );
 		Renderer.WorldTransform = shown;
 		Rig.Apply( Renderer, shown );
-		if ( Saddle.IsValid() && saddleBone >= 0 )
+		if ( Saddle.IsValid() && (saddleBone >= 0 || Source.Game == Core.Graphics.RageGame.Rdr1) )
 			// Goes up and down with the horse's back
-			Saddle.GameObject.WorldTransform = new Transform( shown.PointToWorld( Rig.Bone( saddleBone ).Position + Vector3.Up * 3 ) - Vector3.Up * 14, shown.Rotation );
+			Saddle.GameObject.WorldTransform = new Transform( shown.PointToWorld( SaddlePoint() ) - Vector3.Up * 14, shown.Rotation );
 		Clop( away );
 	}
 

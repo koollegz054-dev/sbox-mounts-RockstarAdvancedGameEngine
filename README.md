@@ -7,7 +7,11 @@ copied or changed, and archive keys are found in your own game executable, never
 The maps come in around you as you move, and go again behind you. Cars, wagons, stagecoaches and horses can be driven and ridden,
 traffic and people can be switched on, and the law comes after you the way each game's does. Four missions can be played, see "Missions". Nothing starts one but you.
 
-**This is the Missionsplinter**, a separate try at missions. The version on GitHub doesn't have them.
+**Version 40, Missionsplinter with tracker revisions.** The [review log](ASTRA_CHANGELOG.md) covers the changes, remaining gaps, and checks awaiting player testing.
+
+- Press **V** in GTA V or RDR2 to switch views. First person uses the character rig and the existing seat system. Dedicated first-person arms are still missing.
+- Under **Q → RAGE**, select RDR1 for **Spawn RDR1 horse**. Face a clear patch of ground. In RDR2 this page displays local honor. Use **Run + Use** to ask a civilian to follow you or dismiss them.
+- The armed civilian setting is one in six by default. Set `rage.civilian.odds` to `0` to disable this for newly encountered civilians.
 
 ## Disclaimer
 
@@ -195,7 +199,7 @@ It isn't in the zip. If the PC isn't online, put a copy of `rdr2_magic.dat` besi
 | | |
 | --- | --- |
 | Cutscenes | 638 of them. 145 were played and drawn here, the ones whose files could be copied: people in the clothes the scene gives them, hats, faces, horses, cameras, cuts, lights, subtitles and recordings. With the map open they play where they happen, and without it there's no set around them. How strong the lights look is judged by eye |
-| Cutscene music | 166 of the 638 scenes have some. 96 say themselves what the music does and when. For 55 the missions' scripts do, which aren't read here, so those go by the names of both and begin with the scene. The other 15 are what's shown between the names at the end, where how far the song has got is a guess. Three more scenes ask for songs whose files couldn't be told by name. It's put in with the voices, a little under them. 23 of the 154 songs were read here, with up to 24 channels in one. How loud it is under the voices is judged by numbers, not by ear |
+| Cutscene music | Mastered recordings play on their own by default to avoid an echo. If a master contains dialogue and effects only, set `rage.cutscene.separatescore 1` and restart the scene. |
 | Characters | 685 of the people in it were put together here. Everyone is a body with a dozen or two pieces on it, and wears what the game's own list has them wear. Beards, long hair and braids follow the head and the shoulders. Arthur has a short beard and John stubble and longer hair, as the game keeps those apart from their clothes. In the two scenes he dies in, `fin1_ext` and `fin1_ext2`, Arthur has the face the game has for when he's ill, and no hat. What only springs move in the game, such as a coat tail in the wind, stays where the animation has it |
 | Playing as someone | Simulated with Arthur, John, Sadie and nine others: walking, jogging, sprinting, jumping, crouching. Arthur, John and the gang each have their own walk. Sprinting takes breath, and once it's gone they jog until some is back. They look where you look, breathe, shift about while they stand, and give way when a gun kicks. The game's program works most of that out itself, so how much is judged by eye |
 | Weapons | 26: seven sidearms, twelve long guns, a hunting knife, a hatchet, a machete, throwing knives, a tomahawk, dynamite and a fire bottle. Damage, rate of fire, rounds, range, sounds and animations are the game's own. What you've put away hangs at your hip or on your back, right where your hand left it. Working the lever or the bolt is borrowed from another rifle for some of them, as those animations only move what the game's own program works out the rest from |
@@ -207,10 +211,10 @@ It isn't in the zip. If the PC isn't online, put a copy of `rdr2_magic.dat` besi
 `rage.cutscene rdr2/wnt1_int_wagon` plays one, or pick it on the RAGE page, where you can search. Names start with the mission's, and end in `int` for how it begins, `mcs` for what's in the middle and `ext` for how it ends.
 Some to start with: `wnt1_int_wagon`, `mud1_int`, `mud4_mcs3`, `brt1_ext`, `gry1_int`, `fin1_int` and `mar8_ext`. Those with `fin` in front are the end of the story.
 
-**The wheel.** Hold **Tab**, point with the mouse and let go. At the top is what's at your hip, and then clockwise bare hands, blades, shotguns and scoped rifles, what can be thrown, and repeaters and rifles.
+**The wheel.** Hold **Tab**, point with the mouse and let go. In RDR2 the top left selects the off-hand pistol, the top right selects the main pistol and the top center selects both. The pair requires two different owned sidearms. Press fire repeatedly to alternate them. Reload applies to both.
 The mouse wheel goes through all of a kind. Time goes at a fifth of its speed meanwhile, if nobody else is in your game.
 
-**Not there yet**: people and animals on its map, vehicles and riding, the bow, the lasso, a second gun in the other hand, cleaning guns, and other people's voices.
+RDR2 still lacks ambient populations, native vehicles and riding, the bow, the lasso, gun cleaning and other people's voices.
 
 ### The map of Red Dead Redemption 2
 
@@ -224,12 +228,12 @@ gigabytes of files, and it was made for much better PCs than most, so expect to 
 | Trees and grass | Seven million trees, bushes and stones and thirty million tufts, where the game has them. Only what's near is read |
 | Water | Rivers and lakes are the game's own, in the colour it gives them. The sea is made here, as the game doesn't have it in a file. You can swim in the sea, the great river and Flat Iron Lake, and wade through the rest |
 | Sky and fog | The game describes its air and lets its program work out the rest. That's done here too, by the hour and for 22 weathers: how blue it is, what the sun turns it into when it's low, how far you see. Near you the mist is a real volume that the sun shines through, in its own colour, if your s&box has that turned on. There's always snow falling in the west of the Grizzlies |
-| How things are | As early in the story: Horseshoe Overlook is lived in, the Braithwaites have their house, the bridge stands. The game's scripts decide that, and this goes by what the pieces are called, so something can be there twice or not at all |
+| World state | The loader prefers available late-story variants for selected buildings and removes the occupied Horseshoe Overlook camp. The game's full mission scripts are still missing, so some locations can show an earlier state. |
 | What's solid | Checked in seven places. What it's made of, for how steps sound, is a guess by where it is, as the files only have numbers for that |
 | Doors and lamps | Doors open as on the other maps. 804 kinds of things give light, by the game's hours |
 | Cutscenes | Play right where they happen, by the hour and weather they ask for. For the ones that don't say, a few have it from their mission's name and the rest have what you've picked |
 
-**The end of the story.** `fin1_ext` has both ways it ends, one after the other. After the first comes the deer and after the second the coyote, each at its own place on the map, in the light the game has for them. The music goes on over them.
+**The end of the story.** `fin1_ext` contains both endings. The mount chooses one spirit-animal insert from your local `rage.honor` when the scene loads. Zero and above selects the buck, below zero selects the coyote. The required scene files must be present.
 
 There's nobody about, no traffic, no animals and no minimap on it yet, and the police stay away.
 
@@ -505,9 +509,7 @@ whole game has been read.
 
 ## 2. Install it
 
-The folder has to be called `RAGE`, as s&box names the mount after it. The Missionsplinter only comes as a zip: put the `RAGE` folder that's in it where the old one is, in its place.
-
-To go back to the version without missions, get that from GitHub. Run this in any folder that's right beside `sbox-public`, and install it the same way:
+The folder must be called `RAGE`, as s&box names the mount after it. If you're using Git, clone the project beside `sbox-public` with this command.
 
 ```powershell
 git clone https://github.com/koollegz054-dev/sbox-mounts-RockstarAdvancedGameEngine RAGE

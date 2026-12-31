@@ -82,7 +82,7 @@ internal static class CityMap
 			return new WorldNode
 			{
 				Kind = kind, Position = p.Position, Rotation = p.Rotation, Scale = 1, Middle = p.Position + p.Rotation.Rotate( type.Center ), Radius = type.Radius,
-				Reach = p.Reach > 0 ? p.Reach : type.DrawDistance, Apart = !inside
+				Reach = p.Reach > 0 ? p.Reach : type.DrawDistance > 0 ? type.DrawDistance : Math.Clamp( type.Radius * 50, 40, 240 ), Apart = !inside
 			};
 		}
 

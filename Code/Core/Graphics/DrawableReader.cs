@@ -65,13 +65,14 @@ internal sealed class DrawableReader
 	/// A dictionary of drawables keyed by name hash (.wdd, .wvd). One bad drawable doesn't lose the rest, it's reported.
 	/// </summary>
 	/// <param name="only">Hashes to read, or null for all of them.</param>
-	public static List<(uint Hash, RageModel Model)> ReadDictionary( RageResource resource, RageGame game, string name, Action<string> report = null, IReadOnlySet<uint> only = null ) => [.. ReadEach( resource, game, name, report, only )];
+	public static List<(uint Hash, RageModel Model)> ReadDictionary( RageResource resource, RageGame game, string name, Action<string> report = null, IReadOnlySet<uint> only = null, RageSkeleton external = null ) =>
+		game == RageGame.GtaIv && external is not null ? [.. Each( resource, game, name, report, only, external )] : [.. ReadEach( resource, game, name, report, only )];
 
 	/// <summary>The same, but each is only read once whoever's asking gets to it.</summary>
 	public static IEnumerable<(uint Hash, RageModel Model)> ReadEach( RageResource resource, RageGame game, string name, Action<string> report = null, IReadOnlySet<uint> only = null ) =>
 		game is RageGame.GtaV or RageGame.Rdr2 ? Drawable7Reader.ReadEach( resource, name, report, only ) : Each( resource, game, name, report, only );
 
-	static IEnumerable<(uint Hash, RageModel Model)> Each( RageResource resource, RageGame game, string name, Action<string> report, IReadOnlySet<uint> only )
+	static IEnumerable<(uint Hash, RageModel Model)> Each( RageResource resource, RageGame game, string name, Action<string> report, IReadOnlySet<uint> only, RageSkeleton external = null )
 	{
 		var reader = new DrawableReader( resource, game );
 		// RDR1's visual dictionary header has two more fields before the arrays
@@ -90,7 +91,7 @@ internal sealed class DrawableReader
 			RageModel model;
 			try
 			{
-				model = reader.Drawable( drawables[i], $"{name}_{hashes[i]:x8}" );
+				model = reader.Drawable( drawables[i], $"{name}_{hashes[i]:x8}", external );
 				if ( game == RageGame.GtaIv ) reader.Lights( drawables[i] + 0x80, model );
 			}
 			catch ( RageFormatException e ) { report?.Invoke( $"{name} drawable {i}: {e.Message}" ); continue; }
@@ -260,14 +261,15 @@ internal sealed class DrawableReader
 		}
 	}
 
-	RageModel Drawable( uint p, string name )
+	RageModel Drawable( uint p, string name, RageSkeleton external = null )
 	{
 		var model = new RageModel { Name = name };
 		var shaders = r.U32( p + 8, "shader group" );
 		if ( shaders != 0 ) model.Materials = Materials( shaders, model.Textures );
 		var skeleton = r.U32( p + 12, "skeleton" );
 		if ( skeleton != 0 ) model.Skeleton = Skeleton( skeleton );
-		foreach ( var (meshes, distance) in Lods( p, model.Skeleton ) )
+		// NPC clothing often stores skin weights in the dictionary and the rig in its fragment.
+		foreach ( var (meshes, distance) in Lods( p, model.Skeleton ?? external ) )
 		{
 			foreach ( var mesh in meshes ) Crop( mesh, model.Materials );
 			model.Lods.Add( meshes );
@@ -505,7 +507,13 @@ internal sealed class DrawableReader
 			for ( var i = 0; i < count; i++ )
 			{
 				if ( values[i] == 0 ) continue;
-				if ( types[i] == 0 ) Assign( material, hashes[i], TextureReader.ReadName( r, values[i], game ) );
+				if ( types[i] == 0 )
+				{
+					var texture = TextureReader.ReadName( r, values[i], game );
+					if ( SignSamplers.Contains( hashes[i] ) && !string.IsNullOrEmpty( texture ) && !texture.Equals( "givemechecker", StringComparison.OrdinalIgnoreCase ) )
+						material.SignTexture = texture;
+					Assign( material, hashes[i], texture );
+				}
 				else if ( types[i] == 1 && hashes[i] == DirtMaskHash ) material.Mask = r.Vec3( values[i], "dirt mask" );
 				// A colour of two stands for one of the car's own, and what follows says which. The fifth is no paint.
 				else if ( types[i] == 1 && hashes[i] == PaintHash && r.Vec3( values[i], "paint" ) is { X: 2, Y: 1 or 2 or 3 or 4 } paint ) material.Paint = (int)paint.Y;
@@ -580,6 +588,7 @@ internal sealed class DrawableReader
 	}
 
 	static readonly uint DirtMaskHash = RageHash.Of( "dirtDecalMask" ), PaintHash = RageHash.Of( "matDiffuseColor" );
+	static readonly uint[] SignSamplers = [RageHash.Of( "EmissiveSampler" ), RageHash.Of( "EmissiveTextureSampler" ), RageHash.Of( "AnimatedTextureSampler" )];
 	static readonly uint[] DiffuseNames = [DiffuseHash, RageHash.Of( "DiffuseSampler" ), RageHash.Of( "TextureSampler" ), RageHash.Of( "DiffuseTexSampler" ), RageHash.Of( "ColorSampler" )];
 	static readonly uint[] NormalNames = [NormalHash, RageHash.Of( "BumpSampler" ), RageHash.Of( "NormalSampler" )];
 	static readonly uint[] SpecularNames = [SpecularHash, RageHash.Of( "SpecSampler" ), RageHash.Of( "SpecularSampler" )];
@@ -597,7 +606,7 @@ internal sealed class DrawableReader
 
 	static void Classify( RageMaterial m, int bucket )
 	{
-		m.Glows = m.Shader.Contains( "emissive" );
+		m.Glows = m.Shader.Contains( "emissive" ) || m.Shader.Contains( "billboard" ) || m.SignTexture is not null;
 		m.AlphaTest = m.Shader.Contains( "cutout" ) || m.Shader.Contains( "hair" ) || bucket == 3;
 		m.Transparent = !m.AlphaTest && (m.Shader.Contains( "alpha" ) || m.Shader.Contains( "glass" ) || m.Shader.Contains( "decal" ) || bucket is 1 or 2);
 	}

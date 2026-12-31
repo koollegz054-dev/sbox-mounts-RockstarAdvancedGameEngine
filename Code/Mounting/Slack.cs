@@ -35,7 +35,8 @@ internal sealed class Slack
 
 	/// <summary>The arm with the gun, their back, and the arm that only hangs there, which is last to find out.</summary>
 	Spring arm = new( 24, 0.6f ), back = new( 13, 0.55f ), free = new( 8, 0.3f );
-	float breath = Random.Shared.NextSingle() * 10, rushed;
+	float breath = Random.Shared.NextSingle() * 10, rushed, previousPace;
+	Spring sway = new( 11, 0.62f );
 	/// <summary>How many seconds a breath takes at ease, and how much shorter it is when they've been running.</summary>
 	const float Breath = 4.2f, Rushed = 0.5f;
 
@@ -57,6 +58,9 @@ internal sealed class Slack
 		arm.Step( delta );
 		back.Step( delta );
 		free.Step( delta );
+		sway.Throw( Math.Clamp( busy - previousPace, -1, 1 ) );
+		previousPace = busy;
+		sway.Step( delta );
 		rushed += (Math.Clamp( busy, 0, 1 ) - rushed) * Math.Min( 1, delta * (busy > rushed ? 0.25f : 0.08f) );
 		breath += delta / (Breath * (1 - Rushed * rushed));
 	}
@@ -70,6 +74,8 @@ internal sealed class Slack
 		if ( parts?.Rig != rig ) parts = new( rig );
 		var facing = Rotation.FromYaw( rig.Chest ?? rig.Facing );
 		Vector3 left = facing.Left, ahead = facing.Forward;
+		var swing = Math.Clamp( sway.At + 0.18f * arm.At + 0.12f * rushed * MathF.Sin( breath * 27 ), -1, 1 );
+		foreach ( var (bone, amount) in parts.Loose ) rig.Turn( bone, left, swing * amount );
 
 		// In a little quicker than out
 		var phase = breath * MathF.PI * 2;
@@ -136,6 +142,19 @@ internal sealed class Slack
 	sealed class Parts( RageRig rig )
 	{
 		public readonly RageRig Rig = rig;
+		// Only secondary roots receive an impulse. Children already inherit that motion.
+		static float Weight( string name )
+		{
+			if ( string.IsNullOrEmpty( name ) ) return 0;
+			name = name.ToLowerInvariant();
+			if ( name.Contains( "satchel" ) ) return 5;
+			if ( name.Contains( "coat" ) || name.Contains( "jacket" ) ) return 3;
+			if ( name.Contains( "beard" ) ) return 0.6f;
+			return name.Contains( "hair" ) ? 2 : 0;
+		}
+		public readonly (int, float)[] Loose = [.. rig.Skeleton.Bones.Select( (b, i) => (Bone: b, Index: i) )
+			.Where( x => Weight( x.Bone.Name ) > 0 && x.Bone.Parent >= 0 && Weight( rig.Skeleton.Bones[x.Bone.Parent].Name ) == 0 )
+			.Select( x => (x.Index, Weight( x.Bone.Name )) )];
 		public readonly int Neck = rig.Skeleton.IndexOfName( "SKEL_Neck0" ), Head = rig.Skeleton.IndexOfName( "SKEL_Head" ), LeftShoulder = rig.Skeleton.IndexOfName( "SKEL_L_Clavicle" ), RightShoulder = rig.Skeleton.IndexOfName( "SKEL_R_Clavicle" ),
 			LeftArm = rig.Skeleton.IndexOfName( "SKEL_L_UpperArm" ), LeftElbow = rig.Skeleton.IndexOfName( "SKEL_L_Forearm" ), RightArm = rig.Skeleton.IndexOfName( "SKEL_R_UpperArm" ), RightElbow = rig.Skeleton.IndexOfName( "SKEL_R_Forearm" );
 	}

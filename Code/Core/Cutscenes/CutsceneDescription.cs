@@ -162,7 +162,7 @@ internal sealed class CutsceneDescription
 	public List<string> TextFiles = [];
 	/// <summary>Seconds a recording of the scene has before its first frame.</summary>
 	public float RunUp;
-	/// <summary>What hour and weather it says it is, and when. Only Red Dead Redemption 2's do.</summary>
+	/// <summary>What hour and weather it says it is, and when.</summary>
 	public List<SceneSky> Skies = [];
 	public List<string> Notes = [];
 	public float Duration => Sections.Count == 0 ? 0 : Sections[^1].Start + Sections[^1].Duration;

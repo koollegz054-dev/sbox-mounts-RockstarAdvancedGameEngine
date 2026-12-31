@@ -55,7 +55,18 @@ public sealed partial class Gta4Mount
 			var files = new Dictionary<string, RageFile>( StringComparer.OrdinalIgnoreCase );
 			foreach ( var path in Base.Layers.SelectMany( x => Storage.Find( x + "pc/data/maps", "*.wpl" ) ) ) files[System.IO.Path.GetFileName( path )] = new RageFile( path, System.IO.Path.GetFileName( path ), () => ReadRange( path, 0, -1 ) );
 			foreach ( var file in Base.MapFiles.WithExtension( ".wpl" ) ) files[file.Name] = file;
-			var read = files.Values.Where( x => IsListed( x.Stem ) ).Select( file => (file.Stem, Data: times.Measure( "placements", () => Try( file.Name, () => { var data = file.Read(); MapDefinitions.CheckWpl( data ); return data; } ) )) )
+			var listedFiles = files.Values.Where( x => IsListed( x.Stem ) ).ToArray();
+			var names = listedFiles.Select( x => x.Stem ).ToHashSet( StringComparer.OrdinalIgnoreCase );
+			bool Superseded( string name )
+			{
+				var split = name.IndexOf( "_str", StringComparison.OrdinalIgnoreCase );
+				var stem = split < 0 ? name : name[..split];
+				var suffix = split < 0 ? "" : name[split..];
+				return (stem.EndsWith( "_before", StringComparison.OrdinalIgnoreCase ) && names.Contains( stem[..^7] + "_after" + suffix )) ||
+					(stem.EndsWith( "_pre", StringComparison.OrdinalIgnoreCase ) && names.Contains( stem[..^4] + "_post" + suffix )) ||
+					(stem.EndsWith( "_start", StringComparison.OrdinalIgnoreCase ) && names.Contains( stem[..^6] + "_end" + suffix ));
+			}
+			var read = listedFiles.Where( x => !Superseded( x.Stem ) ).Select( file => (file.Stem, Data: times.Measure( "placements", () => Try( file.Name, () => { var data = file.Read(); MapDefinitions.CheckWpl( data ); return data; } ) )) )
 				.Where( x => x.Data is not null ).ToList();
 			world = times.Measure( "sorting", () => CityMap.Build( Base.Map, read, BaseText( "common/data/info.zon" ), BaseText( "common/data/water.dat" ), BaseText( "common/data/maps/occlu.ipl" ) ) );
 			Say( $"{WorldName} is {world.Nodes.Length} placements of {world.Kinds.Length} models. Read in {times}" );
@@ -63,10 +74,13 @@ public sealed partial class Gta4Mount
 		}
 	}
 
+	// A street prop can have its own fragment even if the neighbourhood dictionary exists.
+	RageFile DrawableOf( Archetype type ) => MapFile( type.Name, ".wdr" ) ?? MapFile( type.Name, ".wft" ) ?? MapFile( type.Dictionary, ".wdd" );
+
 	internal override WorldFile FindWorldFile( WorldKind kind )
 	{
 		var type = (Archetype)kind.Source;
-		var file = MapFile( type.Dictionary, ".wdd" ) ?? MapFile( type.Name, ".wdr" ) ?? MapFile( type.Name, ".wft" );
+		var file = DrawableOf( type );
 		return file is null ? null : new( file, kind.Hash, [.. Base.Map.TextureChain( type.Textures ).Select( x => MapFile( x, ".wtd" ) ).OfType<RageFile>()] );
 	}
 
@@ -78,7 +92,7 @@ public sealed partial class Gta4Mount
 		// The streets and buildings are blocks of their own, and everything else brings what it has along
 		var solidOf = new RageFile[map.Kinds.Length];
 		for ( var i = 0; i < solidOf.Length; i++ )
-			if ( !map.Kinds[i].IsFar && !map.Kinds[i].Door ) solidOf[i] = shapes.GetValueOrDefault( map.Kinds[i].Hash ) ?? MapFile( map.Kinds[i].Name, ".wft" );
+			if ( !map.Kinds[i].IsFar && !map.Kinds[i].Door && DrawableOf( (Archetype)map.Kinds[i].Source ) is not null ) solidOf[i] = shapes.GetValueOrDefault( map.Kinds[i].Hash ) ?? MapFile( map.Kinds[i].Name, ".wft" );
 		var standing = StandingOn( map, x => solidOf[x] is not null );
 		// The floors and walls of rooms are a shape of their own, which has the same name as all of it together
 		var rooms = map.Rooms.Where( x => shapes.ContainsKey( x.Model ) ).ToArray();

@@ -55,7 +55,10 @@ public sealed class RageController : Component, ICameraModifier, Component.IDama
 	RageGameMount Source => Sandbox.Mounting.Directory.Get( Mount ) as RageGameMount;
 
 	// After the player's own view, before weapons and screen effects
-	int ICameraModifier.CameraOrder => 5;
+	int ICameraModifier.CameraOrder => firstPerson ? 15 : 5;
+	bool firstPerson, eyeReady;
+	float sightBlend;
+	Vector3 eyePosition;
 
 	protected override void OnEnabled()
 	{
@@ -172,6 +175,12 @@ public sealed class RageController : Component, ICameraModifier, Component.IDama
 	{
 		if ( !player.IsValid() || !pawn.IsValid() || !away.IsValid() ) return;
 		Hide();
+		if ( player.UseInputControls && !Watching && (Mount is "gtav" or "rdr2") && Input.Keyboard.Pressed( "V" ) )
+		{
+			firstPerson = !firstPerson;
+			eyeReady = false;
+			sightBlend = 0;
+		}
 		talk.Update();
 		Excel();
 		Show();
@@ -296,7 +305,7 @@ public sealed class RageController : Component, ICameraModifier, Component.IDama
 		var jump = Input.Pressed( "jump" );
 		if ( jump && crouch ) (crouch, jump) = (false, false);
 		var yaw = amount < 0.1f ? pawn.Yaw : player.EyeAngles.yaw + MathF.Atan2( move.y, move.x ).RadianToDegree();
-		return new( yaw, pace, crouch, jump && !pointing, pointing ? player.EyeAngles.yaw : null );
+		return new( yaw, pace, crouch, jump && !pointing, pointing || firstPerson && !sprint ? player.EyeAngles.yaw : null );
 	}
 
 	/// <summary>Seats keep s&amp;box's player, so the character goes wherever it's put and sits there.</summary>
@@ -426,6 +435,26 @@ public sealed class RageController : Component, ICameraModifier, Component.IDama
 	void ICameraModifier.ModifyCamera( CameraComponent camera, ref CameraView view )
 	{
 		if ( IsProxy || !player.IsValid() || !pawn.IsValid() || Scene.Camera != camera ) return;
+		if ( firstPerson && !Watching && arms is { Scoped: false } && pawn.Actor?.Rig is { } rig )
+		{
+			var ride = seat.IsValid();
+			var look = ride && seating?.Open is { } chase ? Rotation.From( chase.Pitch, chase.Yaw, 0 ) : player.EyeAngles.ToRotation();
+			var anchor = rig.Head >= 0 ? pawn.Renderer.WorldTransform.PointToWorld( rig.Bone( rig.Head ).Position ) : Shoulders + Vector3.Up * 7;
+			if ( ride && seatOn is RageVehicle ) anchor = seat.WorldPosition + Vector3.Up * 41;
+			else if ( ride && seatOn is RageAnimal ) anchor = seat.WorldPosition + Vector3.Up * 45;
+			anchor += look.Forward * (ride ? 2 : 3) + Vector3.Up * 2;
+			var blend = 1 - MathF.Exp( -Time.Delta * (ride ? 32 : 19) );
+			eyePosition = !eyeReady || eyePosition.Distance( anchor ) > 20 ? anchor : Vector3.Lerp( eyePosition, anchor, blend );
+			eyeReady = true;
+			sightBlend = sightBlend.LerpTo( Aiming && !ride ? 1 : 0, 1 - MathF.Exp( -Time.Delta * 14 ) );
+			(view.Position, view.Rotation, view.FieldOfView) = (eyePosition, look, (ride ? 76 : 72) - 19 * sightBlend);
+			away.Look = new Transform( eyePosition, look );
+			pawn.Renderer.RenderOptions.Game = false;
+			arms.Seen = !ride;
+			if ( !ride ) arms.EyeView( eyePosition, look, sightBlend );
+			return;
+		}
+		eyeReady = false;
 		// Seats and vehicles bring their own view
 		if ( seat is not null || RageCutscenePlayer.Playing( Scene ) ) { pivot = Shoulders; See( true ); return; }
 

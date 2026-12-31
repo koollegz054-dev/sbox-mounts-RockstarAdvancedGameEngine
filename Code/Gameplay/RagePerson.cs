@@ -122,6 +122,8 @@ public sealed partial class RagePerson : RageBody, Component.IDamageable, Compon
 	SoundHandle saying;
 	float hush, nextChat = Game.Random.Float( 4, 22 );
 	bool greeted;
+	GameObject following;
+	float praiseAfter;
 	/// <summary>Who they've stopped to look at, and for how much longer.</summary>
 	GameObject listens;
 	float listening;
@@ -180,7 +182,7 @@ public sealed partial class RagePerson : RageBody, Component.IDamageable, Compon
 
 	void Listen( GameObject to, float seconds ) { (listens, listening) = (to, seconds); if ( Arrived is null ) Goal = null; waits = Math.Max( waits, seconds ); }
 
-	bool IPressable.CanPress( IPressable.Event e ) => Tells || Ready && !dead && down <= 0 && !Fleeing && Chair is null && voice is not null;
+	bool IPressable.CanPress( IPressable.Event e ) => Tells || Ready && !dead && down <= 0 && !Fleeing && Chair is null && (voice is not null || RageSystem.Controller == "rdr2");
 
 	/// <summary>Whether they're about to tell the law something, but could be paid not to.</summary>
 	bool Tells => RageLaw.Current is BountyLaw law && law.IsValid() && law.IsTelling( this );
@@ -188,14 +190,24 @@ public sealed partial class RagePerson : RageBody, Component.IDamageable, Compon
 	bool IPressable.Press( IPressable.Event e )
 	{
 		if ( Tells ) { ((BountyLaw)RageLaw.Current).Bribe(); return true; }
-		Listen( e.Source.GameObject, 3.5f );
 		greeted = !greeted;
+		if ( RageSystem.Controller == "rdr2" )
+		{
+			if ( Input.Down( "run" ) && Arrived is null && !RageMission.Holds && !GameObject.Tags.Has( "ragemission" ) )
+			{
+				following = following.IsValid() ? null : e.Source.GameObject;
+				if ( !following.IsValid() ) Goal = null;
+				greeted = following.IsValid();
+			}
+			if ( greeted && Time.Now >= praiseAfter ) { RageSystem.Reputation( 1 ); praiseAfter = Time.Now + 60; }
+		}
+		Listen( e.Source.GameObject, 3.5f );
 		(hush, nextChat) = (0, 15);
 		Say( greeted ? Topic.Greet : Topic.Goodbye, true );
 		return true;
 	}
 
-	IPressable.Tooltip? IPressable.GetTooltip( IPressable.Event e ) => Tells ? new( "Pay them to keep quiet", "payments", "" ) : voice is null || dead || Chair is not null ? null : new( "Talk", "chat", "" );
+	IPressable.Tooltip? IPressable.GetTooltip( IPressable.Event e ) => Tells ? new( "Pay them to keep quiet", "payments", "" ) : dead || Chair is not null || voice is null && RageSystem.Controller != "rdr2" ? null : new( following.IsValid() ? "Talk / Run + Use to dismiss" : "Talk", "chat", "" );
 
 	/// <summary>How long somebody has been pointing a gun at them.</summary>
 	float menaced;
@@ -317,6 +329,7 @@ public sealed partial class RagePerson : RageBody, Component.IDamageable, Compon
 		if ( damage.Attacker.IsValid() )
 		{
 			var by = damage.Attacker;
+			if ( Health <= 0 && !FiredAtPlayer && Foe.IsPlayer( by ) ) RageSystem.Reputation( -1 );
 			if ( Foe.IsPlayer( by ) ) LeadVoice.Current?.Hurt( this, Health <= 0, damage.Tags?.Contains( "blunt" ) == true || damage.Tags?.Contains( "slash" ) == true );
 			if ( Foe.IsPlayer( by ) ) RageLaw.Tell( Health <= 0 ? Deed.Kill : damage.Tags?.Contains( "bullet" ) == true || blast ? Deed.Wound : Deed.Hit, WorldPosition, this );
 			if ( Health > 0 ) Resist( by, true );
@@ -587,6 +600,14 @@ public sealed partial class RagePerson : RageBody, Component.IDamageable, Compon
 		var yaw = actor.Motion.Yaw;
 		if ( IsProxy ) return new( yaw, 0, false, false );
 		if ( Approach( delta, yaw ) is { } boarding ) return boarding;
+		if ( Fight is not null || fled > 0 || Arrived is not null || RageSystem.Controller != "rdr2" ) following = null;
+		if ( following.IsValid() )
+		{
+			var gap = following.WorldPosition - WorldPosition;
+			if ( gap.Length < 105 ) { Goal = null; return new( yaw, 0, false, false ); }
+			Goal = following.WorldPosition - gap.Normal * 65;
+			return Go( gap.Length > 240 ? 2 : 1, delta, yaw );
+		}
 		if ( Fight is null && fled <= 0 && Walk( delta, yaw ) is { } step ) return step;
 		if ( Fight is not null )
 		{

@@ -203,7 +203,7 @@ internal sealed class WorldStore( RageGameMount mount )
 	readonly object gate = new();
 	readonly Dictionary<string, WorldTexture> textures = [];
 	/// <summary>The names in each texture file that's been opened, so it needn't be again just to see what's in it.</summary>
-	readonly Dictionary<string, HashSet<string>> contents = [];
+	readonly Dictionary<string, Dictionary<string, long>> contents = [];
 	readonly Dictionary<string, Opened> opened = [];
 	readonly LinkedList<string> order = new();
 	long decoded;
@@ -370,32 +370,62 @@ internal sealed class WorldStore( RageGameMount mount )
 	{
 		if ( string.IsNullOrEmpty( name ) ) return null;
 		var own = model.Textures.GetValueOrDefault( name );
-		var from = own is not null ? file.File : file.Textures.FirstOrDefault( x => Names( x ).Contains( name ) );
+		RageFile from = own?.Data is not null ? file.File : null;
+		long area = from is null ? 0 : own.Area;
+		var compare = mount.Game is RageGame.Rdr1 or RageGame.Rdr2;
+		// Keep just the dimensions in the index. Pixel data stays in the bounded file cache.
+		if ( compare || from is null )
+			foreach ( var dictionary in file.Textures )
+			{
+				Consider( dictionary );
+				if ( !compare && from is not null ) break;
+			}
+		if ( mount.Game == RageGame.Rdr2 )
+			foreach ( var dictionary in mount.PicturesOf( name ) ) Consider( dictionary );
+
+		void Consider( RageFile dictionary )
+		{
+			var pixels = Sizes( dictionary ).GetValueOrDefault( name );
+			if ( pixels > area ) (from, area) = (dictionary, pixels);
+		}
+
 		if ( from is null ) { mount.Missing( name, model.Name ); return null; }
 		// Things that are only seen from afar have smaller ones, which others can't use
 		var size = RageTexture.Most > 0 ? $"|{RageTexture.Most}" : "";
-		var key = mask is { } m ? $"{from.Source}|{name.ToLowerInvariant()}{size}|{m.X:0.0},{m.Y:0.0},{m.Z:0.0}" : $"{from.Source}|{name.ToLowerInvariant()}{size}";
-		lock ( gate ) if ( textures.TryGetValue( key, out var known ) ) return Use( known );
+		var suffix = mask is { } m ? $"|{name.ToLowerInvariant()}{size}|{m.X:0.0},{m.Y:0.0},{m.Z:0.0}" : $"|{name.ToLowerInvariant()}{size}";
+		if ( ReadFrom( from ) is { } first ) return first;
+		// A split dictionary may have a valid header but an unavailable pixel stream.
+		if ( own?.Data is not null && from != file.File && ReadFrom( file.File ) is { } fallback ) return fallback;
+		foreach ( var dictionary in file.Textures )
+			if ( dictionary != from && Sizes( dictionary ).ContainsKey( name ) && ReadFrom( dictionary ) is { } next ) return next;
+		mount.Missing( name, model.Name );
+		return null;
 
-		RageTexture made = null;
-		if ( own is not null )
+		PreparedTexture ReadFrom( RageFile candidate )
 		{
-			// The one in the model stays as it is, as this one lets go of its pixels once they're on the graphics card
-			if ( own.Data is not null ) made = mask is { } channels ? TextureMask.Extract( own, channels, own.Data ) : own.Borrow( own.Pixels );
-		}
-		else Open( from, ( resource, list ) =>
-		{
-			if ( list.GetValueOrDefault( name )?.Sized() is not { } found ) return;
-			var pixels = resource.Slice( found.Pointer, found.Size, "texture data" );
-			made = mask is { } channels ? TextureMask.Extract( found, channels, pixels.ToArray() ) : found.Borrow( pixels );
-		} );
-		if ( made is null ) return null;
-		lock ( gate )
-		{
-			if ( !textures.TryGetValue( key, out var other ) ) textures[key] = other = new WorldTexture( key, made );
-			// Somebody else was quicker
-			else if ( made.Borrowed ) RagePool.Return( made.Data );
-			return Use( other );
+			var key = candidate.Source + suffix;
+			lock ( gate ) if ( textures.TryGetValue( key, out var known ) ) return Use( known );
+
+			RageTexture made = null;
+			if ( candidate == file.File && own is not null )
+			{
+				// The one in the model stays as it is, as this one lets go of its pixels once they're on the graphics card
+				if ( own.Data is not null ) made = mask is { } channels ? TextureMask.Extract( own, channels, own.Data ) : own.Borrow( own.Pixels );
+			}
+			else Open( candidate, ( resource, list ) =>
+			{
+				if ( list.GetValueOrDefault( name )?.Sized() is not { } found ) return;
+				var pixels = resource.Slice( found.Pointer, found.Size, "texture data" );
+				made = mask is { } channels ? TextureMask.Extract( found, channels, pixels.ToArray() ) : found.Borrow( pixels );
+			} );
+			if ( made is null ) return null;
+			lock ( gate )
+			{
+				if ( !textures.TryGetValue( key, out var other ) ) textures[key] = other = new WorldTexture( key, made );
+				// Somebody else was quicker
+				else if ( made.Borrowed ) RagePool.Return( made.Data );
+				return Use( other );
+			}
 		}
 
 		PreparedTexture Use( WorldTexture texture )
@@ -405,11 +435,15 @@ internal sealed class WorldStore( RageGameMount mount )
 		}
 	}
 
-	HashSet<string> Names( RageFile file )
+	Dictionary<string, long> Sizes( RageFile file )
 	{
 		lock ( gate ) if ( contents.TryGetValue( file.Source, out var known ) ) return known;
-		HashSet<string> names = [];
-		Open( file, ( _, list ) => names = list.Keys.ToHashSet( StringComparer.OrdinalIgnoreCase ) );
+		Dictionary<string, long> names = new( StringComparer.OrdinalIgnoreCase );
+		Open( file, ( _, list ) =>
+		{
+			foreach ( var (key, picture) in list ) names[key] = picture.Area;
+		} );
+		if ( names.Count == 0 ) return names;
 		lock ( gate ) return contents[file.Source] = names;
 	}
 
@@ -430,7 +464,7 @@ internal sealed class WorldStore( RageGameMount mount )
 				entry.Resource = mount.Try( file.Name, file.OpenResource );
 				// All of each, whoever is asking first
 				using var whole = new RageTexture.Limit( 0 );
-				entry.Textures = entry.Resource is null ? [] : mount.Try( file.Name, () => mount.ListTextures( file, entry.Resource, copy: false ), [] );
+				entry.Textures = entry.Resource is null ? null : mount.Try( file.Name, () => mount.ListTextures( file, entry.Resource, copy: false ), [] );
 				entry.Bytes = entry.Resource?.Size ?? 0;
 				lock ( gate ) if ( !entry.Closed ) decoded += entry.Bytes;
 			}

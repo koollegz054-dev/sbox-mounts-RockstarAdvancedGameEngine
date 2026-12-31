@@ -1,4 +1,5 @@
 using RageMounts.Core;
+using RageMounts.Core.Graphics;
 using RageMounts.Core.Io;
 using RageMounts.Core.World;
 using RageMounts.Mounting;
@@ -680,17 +681,37 @@ public sealed class RageWorld : Rung7
 	{
 		if ( RealTime.Now < restUntil || busy >= MostBusy || wanted.Count == 0 || RealTime.Now < nextRead && !loading && !hurried ) return;
 		nextRead = RealTime.Now + ReadEvery;
-		var next = wanted.Where( x => states[x.Key] == WorldState.Missing && !reading[x.Key] ).OrderBy( x => x.Value ).Select( x => x.Key ).Take( 400 ).ToList();
-		foreach ( var number in next )
+		var candidates = wanted.Where( x => states[x.Key] == WorldState.Missing && !reading[x.Key] && (waiting.Count < MostWaiting || x.Value <= CantWait) )
+			.OrderBy( x => x.Value ).Take( 400 ).Select( x => x.Key ).ToArray();
+		// Standalone models only need their own file. Build the shared-file lookup lazily,
+		// once per dispatch, only for formats that can hold several drawables.
+		System.Linq.ILookup<string, int> batches = null;
+		foreach ( var number in candidates )
 		{
-			if ( busy >= MostBusy || waiting.Count >= MostWaiting && wanted[number] > CantWait ) break;
+			if ( busy >= MostBusy ) break;
 			if ( reading[number] ) continue;
-			if ( FileOf( number ) is not { } file ) { states[number] = WorldState.Hopeless; changed = true; continue; }
-			var together = next.Where( x => !reading[x] && (x == number || file.Hash != 0 && FileOf( x ) is { } other && other.File.Source == file.File.Source) ).Take( 24 )
-				.Select( x => new WorldOrder( x, NameOf( x ), FileOf( x ), x < map.Kinds.Length ? reach[x] : float.MaxValue, x >= map.Kinds.Length ) ).ToList();
-			foreach ( var order in together ) reading[order.Number] = true;
+			var file = FileOf( number );
+			if ( file is null ) { states[number] = WorldState.Hopeless; changed = true; continue; }
+			List<WorldOrder> together = [Order( number, file )];
+			reading[number] = true;
+			if ( file.Hash != 0 && (file.File.Extension is ".wdd" or ".wvd" or ".ydd") )
+			{
+				batches ??= candidates.Where( x => !reading[x] && x < map.Kinds.Length &&
+					(map.Kinds[x].Dictionary != 0 || game.Game is RageGame.GtaIv or RageGame.Rdr1 || files[x] is not null) )
+					.Select( x => (Index: x, File: FileOf( x )) ).Where( x => x.File is { Hash: not 0 } )
+					.ToLookup( x => x.File.File.Source, x => x.Index );
+				foreach ( var other in batches[file.File.Source] )
+				{
+					if ( reading[other] ) continue;
+					together.Add( Order( other, files[other] ) );
+					reading[other] = true;
+					if ( together.Count == 24 ) break;
+				}
+			}
 			_ = Read( file.File, together );
 		}
+
+		WorldOrder Order( int i, WorldFile file ) => new( i, NameOf( i ), file, i < map.Kinds.Length ? reach[i] : float.MaxValue, i >= map.Kinds.Length );
 	}
 
 	async Task Read( RageFile file, List<WorldOrder> orders )

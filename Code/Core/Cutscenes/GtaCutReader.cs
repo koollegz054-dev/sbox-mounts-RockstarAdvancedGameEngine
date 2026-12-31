@@ -40,6 +40,17 @@ internal static class GtaCutReader
 			// Archive padding follows the last section
 			if ( tag is null ) continue;
 			var v = line.Split( [' ', '\t', ','], StringSplitOptions.RemoveEmptyEntries );
+			if ( tag is "TIME_OF_DAY" or "TIMEOFDAY" or "CLOCK" )
+			{
+				var clock = line.Split( [' ', '\t', ',', ':'], StringSplitOptions.RemoveEmptyEntries );
+				if ( clock.Length > 0 && float.TryParse( clock[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var hours ) && hours is >= 0 and < 24 )
+				{
+					var hour = hours + (clock.Length > 1 ? Math.Clamp( F( clock, 1 ), 0, 59 ) / 60 : 0);
+					result.Skies.Add( new( time, time, hour, hour, 0 ) );
+				}
+				continue;
+			}
+			if ( tag == "WEATHER" && v.Length > 0 ) { result.Skies.Add( new( time, time, 0, 0, RageHash.Of( v[0].ToLowerInvariant() ) ) ); continue; }
 			// Clothes are listed before the first section, for the whole scene
 			if ( tag == "VARIATION" ) { if ( v.Length >= 3 ) clothes.Add( (F( v, 4 ) / 1000f, I( v, 0 ), I( v, 1 ), new PedPiece( I( v, 2 ), I( v, 3 ) )) ); continue; }
 			if ( tag == "PROPS" ) { if ( v.Length >= 3 ) props.Add( (I( v, 0 ), I( v, 1 ), I( v, 2 )) ); continue; }

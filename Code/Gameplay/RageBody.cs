@@ -49,7 +49,7 @@ public abstract class RageBody : Rung5
 		Source = source;
 		var model = await source.Shelf.Fetch( Wanted );
 		if ( !this.IsValid() ) return;
-		var rig = RageRig.For( model );
+		var rig = RageRig.For( model )?.Instance();
 		if ( model is not { IsError: false } || rig is null )
 		{
 			source.Warn( $"'{Named}' couldn't be loaded, so it's gone again" );

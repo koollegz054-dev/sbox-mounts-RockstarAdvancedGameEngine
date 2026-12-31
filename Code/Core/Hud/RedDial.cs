@@ -13,13 +13,11 @@ namespace RageMounts.Core.Hud;
 internal static class RedDial
 {
 	/// <summary>
-	/// Clockwise from the top: what's at their hip, bare hands, blades, what's on their back, what can be thrown, and what's
-	/// over their shoulder. The one at the top is three times as wide, as there'd be another two for a second holster.
+	/// Clockwise from the top right. The top three positions select either sidearm or the pair.
 	/// </summary>
-	public const int Slots = 6;
-	public const int Hip = 0, Bare = 1, Blades = 2, Back = 3, Thrown = 4, Shoulder = 5;
-	/// <summary>How much the wide one reaches to either side in degrees, and how much each of the others has.</summary>
-	const float Wide = 67.5f, Each = 45;
+	public const int Slots = 8;
+	public const int Hip = 0, Bare = 1, Blades = 2, Back = 3, Thrown = 4, Shoulder = 5, OffHand = 6, Pair = 7;
+	const float Each = 45;
 
 	/// <summary>The file its parts are in, and the one with the drawings of the weapons.</summary>
 	public const string File = "hud_quick_select", Drawings = "multiwheel_weapons";
@@ -27,7 +25,8 @@ internal static class RedDial
 	public const string Whole = "wheel_bg_1b", Stroke = "wheel_select_big";
 	static readonly (string Name, float X, float Y, int Wide)[] parts =
 	[
-		("radial_slot_bg_6_0_wide", 5, -211, 628), ("radial_slot_bg_8_2", 269, -4, 148), ("radial_slot_bg_8_3", 202, 193, 212), ("radial_slot_bg_8_4", 11, 267, 240), ("radial_slot_bg_8_5", -182, 199, 216), ("radial_slot_bg_8_6", -265, 8, 160)
+		("radial_slot_bg_8_1", 192, -192, 212), ("radial_slot_bg_8_2", 269, -4, 148), ("radial_slot_bg_8_3", 202, 193, 212), ("radial_slot_bg_8_4", 11, 267, 240), ("radial_slot_bg_8_5", -182, 199, 216), ("radial_slot_bg_8_6", -265, 8, 160),
+		("radial_slot_bg_8_7", -192, -192, 212), ("radial_slot_bg_8_0", 0, -267, 240)
 	];
 	/// <summary>What's painted for a part of it, and where the middle of that goes.</summary>
 	public static (string Name, float X, float Y) Part( int slot ) => (parts[slot].Name, parts[slot].X, parts[slot].Y);
@@ -36,11 +35,11 @@ internal static class RedDial
 
 	/// <summary>How far out the drawings are, and how wide each is. There's less room at the sides.</summary>
 	const float Out = 264;
-	static float Turned( int slot ) => slot == Hip ? 0 : Wide + Each * (slot - 0.5f);
+	static float Turned( int slot ) => Each * ((slot + 1) % Slots);
 	/// <summary>Which way a part is, in degrees clockwise from the top.</summary>
 	public static float Angle( int slot ) => Turned( slot );
 	public static (float X, float Y) Place( int slot ) => MathF.SinCos( Turned( slot ) * MathF.PI / 180 ) is var (sin, cos) ? (sin * Out, -cos * Out - (slot is Hip or Back ? 6 : 8)) : default;
-	public static float Size( int slot ) => slot is Hip ? 200 : slot is Back ? 184 : 156;
+	public static float Size( int slot ) => slot is Pair or Back ? 184 : 150;
 	/// <summary>How far below that it says how much there is for it.</summary>
 	public const float CountBelow = 46;
 	/// <summary>How tall the letters in the middle are, and the numbers.</summary>
@@ -64,8 +63,7 @@ internal static class RedDial
 	public static int Towards( float x, float y )
 	{
 		var angle = MathF.Atan2( x, -y ) * 180 / MathF.PI;
-		if ( MathF.Abs( angle ) <= Wide ) return Hip;
-		return Math.Clamp( 1 + (int)(((angle < 0 ? angle + 360 : angle) - Wide) / Each), Bare, Shoulder );
+		return ((int)MathF.Floor( (angle + 360 + Each / 2) / Each ) + Slots - 1) % Slots;
 	}
 
 	/// <summary>What the drawing of a weapon is called.</summary>

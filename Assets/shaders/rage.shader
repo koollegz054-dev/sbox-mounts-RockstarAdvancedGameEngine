@@ -274,9 +274,16 @@ void Snow( inout Material m, float3 world, float3 level )
 		m.Metalness = g_flSurface > 1.5 ? surface.r : 0.0;
 		m.AmbientOcclusion *= surface.a;
 	}
-	if ( g_flHair > 0.0 )
+	if ( g_flHair > 1.5 )
 	{
-		// A metal shines in its own colour. Everything else shines in that of the sky, which would leave dark hair grey.
+		// Hair is dielectric. Keep strand detail under grazing light and limit double occlusion.
+		m.Roughness = clamp( 0.42 + 0.35 * surface.g, 0.42, 0.77 );
+		m.Metalness = 0.0;
+		m.Albedo = saturate( m.Albedo * 1.75 );
+		m.AmbientOcclusion = lerp( 0.42, 1.0, m.AmbientOcclusion );
+	}
+	else if ( g_flHair > 0.0 )
+	{
 		m.Roughness = 0.95;
 		m.Metalness = 0.6;
 		m.Albedo *= 1.6;

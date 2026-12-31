@@ -26,6 +26,13 @@ internal static class Cut7Reader
 		var root = pso.Root;
 		if ( !root.Is( "rage__cutfCutsceneFile2" ) ) throw new RageFormatException( $"{name}: this isn't a cutscene" );
 		var result = new CutsceneDescription { Name = name };
+		var startHour = root.Float( "fTimeOfDay", root.Int( "iHour", root.Int( "iHours", -1 ) ) );
+		if ( startHour is >= 0 and < 24 )
+		{
+			var clock = startHour + Math.Clamp( root.Int( "iMinute", root.Int( "iMinutes" ) ), 0, 59 ) / 60f;
+			result.Skies.Add( new( 0, 0, clock, clock, 0 ) );
+		}
+		if ( root.Hashed( "weather" ) is var weather and not 0 ) result.Skies.Add( new( 0, 0, 0, 0, weather ) );
 		var length = root.Float( "fTotalDuration" );
 		if ( !(length > 0) || length > 7200 ) throw new RageFormatException( $"{name}: it's {length} seconds long" );
 		string Named( uint hash ) => hash == 0 ? null : hash == Camera ? "exportcamera" : nameOf( hash ) ?? pso.NameOf( hash )?.ToLowerInvariant() ?? $"0x{hash:x8}";

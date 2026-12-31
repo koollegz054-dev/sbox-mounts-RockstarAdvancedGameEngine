@@ -94,6 +94,7 @@ internal sealed class PersonArms( RagePerson person ) : IArms
 
 	void Shoot()
 	{
+		if ( person.Fight?.Foe is { } enemy && Foe.IsPlayer( enemy ) ) person.FiredAtPlayer = true;
 		var spec = kit.Spec;
 		if ( --burst <= 0 )
 		{

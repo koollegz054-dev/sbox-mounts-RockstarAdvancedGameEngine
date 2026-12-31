@@ -174,6 +174,9 @@ public sealed partial class Rdr2Mount
 
 		RageModel[] pieces = [.. worn.Select( i => parts[i] )];
 		var whole = PedParts8.Whole( body, pieces );
+		if ( whole.IndexOfName( "SKEL_Head" ) is >= 0 and var head )
+			foreach ( var i in worn )
+				if ( Face8.IsBeard( outfit.Pieces[i] ) ) parts[i].FallbackBone = whole.Bones[head].Id;
 		var rules = Try( "what's worked out about bodies", () => RulesOf( asset, outfit, worn.Select( i => outfit.Pieces[i].Drawable ) ) );
 		if ( rules is not null ) PedParts8.Settle( whole, pieces, rules );
 		var skeleton = PedParts8.Fit( pieces, whole, RageModelLoader.MostBones );
@@ -252,7 +255,7 @@ public sealed partial class Rdr2Mount
 
 	internal override void FindTextures( IReadOnlyList<RageModel> parts, List<RageFile> dictionaries )
 	{
-		var wanted = parts.SelectMany( x => x.Materials ).SelectMany( x => new[] { x.Diffuse, x.Normal, x.Specular, x.Tints, x.Over?.Colour, x.Over?.Bump, x.Over?.Surface, x.Over?.Mix } ).Where( x => x is not null && !parts.Any( p => p.Textures.ContainsKey( x ) && p.Textures[x].Width > 256 ) ).Select( RageHash.Of ).ToHashSet();
+		var wanted = parts.SelectMany( x => x.Materials ).SelectMany( x => new[] { x.Diffuse, x.Normal, x.Specular, x.Tints, x.Over?.Colour, x.Over?.Bump, x.Over?.Surface, x.Over?.Mix } ).Where( x => x is not null && !parts.Any( p => p.Textures.ContainsKey( x ) && p.Textures[x].Width > 512 ) ).Select( RageHash.Of ).ToHashSet();
 		dictionaries.InsertRange( 0, Load( wanted, out _ ) );
 	}
 }

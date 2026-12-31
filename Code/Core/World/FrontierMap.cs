@@ -61,6 +61,8 @@ internal sealed class FrontierMap
 		{
 			Name = "New Austin, West Elizabeth and Nuevo Paraíso",
 			Kinds = [.. kinds],
+			Rooms = [.. Sectors.Select( x => x.Sector ).Where( s => s.Name.Contains( "interior" ) || s.Name.EndsWith( "_int" ) || s.Name.Contains( "_int_" ) )
+				.Select( s => new WorldRoom( RageHash.Of( s.Name ), s.Name, RVec3.Zero, RQuat.Identity, (s.Min + s.Max) * 0.5f, (s.Max - s.Min) * 0.5f ) )],
 			Nodes = nodes.ToArray(),
 			Roots = [.. roots],
 			Places = [.. places.OrderBy( x => x.Name, StringComparer.OrdinalIgnoreCase )],
