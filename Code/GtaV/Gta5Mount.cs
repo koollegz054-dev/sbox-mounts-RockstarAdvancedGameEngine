@@ -17,7 +17,7 @@ namespace RageMounts.GtaV;
 /// Grand Theft Auto V: Michael, Franklin and Trevor, everyone else, the weapons and the cutscenes, from the user's own
 /// install of the Enhanced edition. Los Santos itself isn't here yet, only what stands around a cutscene.
 /// </summary>
-public sealed partial class Gta5Mount : RageGameMount
+public sealed partial class Gta5Mount : MountRung
 {
 	const int AppId = 3240220;
 	const string Executable = "GTA5_Enhanced.exe";
@@ -64,7 +64,7 @@ public sealed partial class Gta5Mount : RageGameMount
 
 		int Count( AssetKind kind ) => Models.Values.Count( x => x.Kind == kind );
 		Say( $"{store.Archives} archives with {store.Count} files, {Weapons.Count} weapons, {Count( AssetKind.Character )} characters, {Cutscenes.Count} cutscenes. Nothing was copied from the game" );
-		Say( $"v39 mounted in {times}" );
+		Say( $"v40 mounted in {times}" );
 		IsMounted = Models.Count > 0;
 		if ( !IsMounted ) Warn( "no models were found" );
 		return Task.CompletedTask;

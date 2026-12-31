@@ -180,6 +180,39 @@ internal sealed class Rpf8Store( IRageStorage storage, Rpf8Keys keys )
 		return Rpf8Archive.Borrow( stream, entry, keys );
 	}
 
+	/// <summary>Goes through the beginning of every file of a kind, in the order they are on disk.</summary>
+	/// <param name="share">Does so many jobs, on as many threads as it likes.</param>
+	/// <param name="each">Gets the file's name, how much its archive counts for and its beginning. On any of those threads.</param>
+	public void Fronts( string kind, long most, Action<int, Action<int>> share, Action<uint, int, byte[]> each )
+	{
+		var wanted = Rpf8Archive.KindOf( kind );
+		(Rpf8Entry Entry, Archive Owner)[] all;
+		lock ( gate ) all = [.. slots.Where( x => x.Entry.Kind == wanted ).Select( x => (x.Entry, archives[x.Owner]) ).OrderBy( x => x.Item2.Disk, StringComparer.Ordinal ).ThenBy( x => x.Entry.Offset )];
+		const int together = 96;
+		share( (all.Length + together - 1) / together, part =>
+		{
+			Stream stream = null;
+			string open = null;
+			try
+			{
+				for ( var i = part * together; i < Math.Min( all.Length, (part + 1) * together ); i++ )
+				{
+					var (entry, owner) = all[i];
+					if ( open != owner.Disk ) { stream?.Dispose(); stream = storage.Open( open = owner.Disk ); }
+					byte[] front = null;
+					try
+					{
+						(front, var size) = Rpf8Archive.Front( stream, entry, keys, most );
+						if ( size >= most ) each( entry.Name, owner.Rank, front );
+					}
+					catch ( IOException ) { }
+					finally { if ( front is not null ) RagePool.Return( front ); }
+				}
+			}
+			finally { stream?.Dispose(); }
+		} );
+	}
+
 	public void Clear()
 	{
 		lock ( gate ) { archives.Clear(); slots.Clear(); (order, which) = (null, null); }

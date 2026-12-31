@@ -38,6 +38,9 @@ internal readonly record struct ScenePool( float Start, RVec3 Position, float Ac
 /// <summary>The screen going dark, or coming back.</summary>
 internal readonly record struct SceneFade( float Start, float Seconds, bool Out );
 
+/// <summary>What the game makes the sky at some time in a scene, in seconds from its start: the hour it is, and what that becomes until it stops, or else the hash of a weather. With no hour and no weather, it's what it is without any of them.</summary>
+internal readonly record struct SceneSky( float Start, float Stop, float From, float To, uint Weather );
+
 /// <summary>Something that's said.</summary>
 /// <param name="Name">What the game calls it, until the text is known.</param>
 internal readonly record struct SceneLine( float Start, float Stop, string Name, string Text = null );
@@ -159,12 +162,59 @@ internal sealed class CutsceneDescription
 	public List<string> TextFiles = [];
 	/// <summary>Seconds a recording of the scene has before its first frame.</summary>
 	public float RunUp;
+	/// <summary>What hour and weather it says it is, and when. Only Red Dead Redemption 2's do.</summary>
+	public List<SceneSky> Skies = [];
 	public List<string> Notes = [];
 	public float Duration => Sections.Count == 0 ? 0 : Sections[^1].Start + Sections[^1].Duration;
 	public CutsceneSection At( float time ) => Sections.LastOrDefault( x => time >= x.Start ) ?? Sections.FirstOrDefault();
 
 	/// <summary>What's being said, or null. The latest if people talk over each other.</summary>
 	public string Subtitle( float time ) => Lines.LastOrDefault( x => x.Text is not null && time >= x.Start && time < x.Stop ).Text;
+
+	/// <summary>What was last said about the hour, which can go on while it's watched, and the hash of the weather or 0.</summary>
+	public (float? Hour, uint Weather) SkyAt( float time )
+	{
+		float? hour = null;
+		var weather = 0u;
+		foreach ( var sky in Skies )
+		{
+			if ( sky.Start > time + 0.001f ) break;
+			if ( sky.Weather != 0 ) weather = sky.Weather;
+			else if ( float.IsNaN( sky.From ) ) (hour, weather) = (null, 0);
+			else hour = sky.From + (sky.To - sky.From) * Math.Clamp( (time - sky.Start) / Math.Max( 0.01f, sky.Stop - sky.Start ), 0, 1 );
+		}
+		return (hour, weather);
+	}
+
+	/// <summary>Puts another scene in between two of this one's parts, or after the last.</summary>
+	/// <param name="before">The number of the part it comes before.</param>
+	public void Insert( CutsceneDescription other, int before )
+	{
+		var at = before < Sections.Count ? Sections[before].Start : Duration;
+		var length = other.Duration;
+		// Whoever's in it is somebody else, whatever number they have
+		const int apart = 1000;
+		foreach ( var section in Sections.Skip( before ) ) Shift( section, length );
+		foreach ( var section in other.Sections )
+		{
+			Shift( section, at );
+			foreach ( var actor in section.Actors ) actor.Index += apart * (before + 1);
+		}
+		Lines = [.. Lines.Select( x => x.Start < at ? x : x with { Start = x.Start + length, Stop = x.Stop + length } ), .. other.Lines.Select( x => x with { Start = x.Start + at, Stop = x.Stop + at } )];
+		Lines.Sort( ( a, b ) => a.Start.CompareTo( b.Start ) );
+		Fades = [.. Fades.Select( x => x.Start < at ? x : x with { Start = x.Start + length } ), .. other.Fades.Select( x => x with { Start = x.Start + at } )];
+		Skies = [.. Skies.Where( x => x.Start < at ), .. other.Skies.Select( x => x with { Start = x.Start + at, Stop = x.Stop + at } ), .. Skies.Where( x => x.Start >= at ).Select( x => x with { Start = x.Start + length, Stop = x.Stop + length } )];
+		Sections.InsertRange( before, other.Sections );
+	}
+
+	static void Shift( CutsceneSection section, float by )
+	{
+		section.Start += by;
+		static List<SceneCue> Later( List<SceneCue> cues, float by ) => [.. cues.Select( x => x with { Time = x.Time + by, Stop = x.Stop + by } )];
+		section.CameraCues = Later( section.CameraCues, by );
+		foreach ( var actor in section.Actors ) actor.Cues = Later( actor.Cues, by );
+		section.SceneLights = [.. section.SceneLights.Select( x => x with { On = [.. x.On.Select( y => y + by )], Off = [.. x.Off.Select( y => y + by )] } )];
+	}
 
 	/// <summary>How dark the screen is, from 0 to 1.</summary>
 	public float Darkness( float time )

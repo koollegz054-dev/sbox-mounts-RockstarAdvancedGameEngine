@@ -15,9 +15,9 @@ internal static class YasReader
 {
 	/// <summary>What the things in a scene are, and what can happen in it.</summary>
 	const uint Person = 0x64d97283, Object = 0x44dee094, Vehicle = 0x9db2addd, Lamp = 0x980f6d2a,
-		Moves = 0x0cb4f193, Films = 0x4591b45b, Sounds = 0x98b6594b, Says = 0x2e338a28, Lights = 0x6ce15ac9, Relights = 0x9d6eb5b9, Fades = 0xfca61c6d, Songs = 0xb4e72c13;
+		Moves = 0x0cb4f193, Films = 0x4591b45b, Sounds = 0x98b6594b, Says = 0x2e338a28, Lights = 0x6ce15ac9, Relights = 0x9d6eb5b9, Fades = 0xfca61c6d, Songs = 0xb4e72c13, Weathers = 0x2c58be21, Hours = 0xcb18c954;
 	/// <summary>The names of some of what they say.</summary>
-	const string Lists = "0xa60b9780", SongEvent = "0xfa288610", SoundFrom = "0x9055e356", ClipFrom = "0x6b2e466b", LightAt = "0x2c935844", Light = "0xeadd2534", FadesIn = "0x098ce013", FadesOut = "0x938693b5", TextFile = "0xd744802f", Text = "0x14ff380c";
+	const string Lists = "0xa60b9780", SongEvent = "0xfa288610", SoundFrom = "0x9055e356", ClipFrom = "0x6b2e466b", LightAt = "0x2c935844", Light = "0xeadd2534", FadesIn = "0x098ce013", FadesOut = "0x938693b5", WeatherTo = "0xed863daf", FromMinute = "0x8620e2e0", ToMinute = "0x2307dde9", TextFile = "0xd744802f", Text = "0x14ff380c";
 
 	/// <summary>One of its people or things.</summary>
 	/// <param name="Outfit">The hash of what somebody wears, or 0 for whatever they usually do.</param>
@@ -38,6 +38,7 @@ internal static class YasReader
 		if ( root.Kind != 0x1ebddb5b ) throw new RageFormatException( $"{name}: this isn't a cutscene" );
 		var result = new CutsceneDescription { Name = name };
 		var origin = root.Inside( "sceneOrigin" ).Matrix( "matrix" ) is { } at ? at[3].Xyz : default;
+		var heading = root.Inside( "sceneOrigin" ).Matrix( "matrix" ) is { } turned && MathF.Abs( turned[0].X ) + MathF.Abs( turned[0].Y ) > 0.1f ? MathF.Atan2( turned[0].Y, turned[0].X ) * 180 / MathF.PI : 0;
 
 		var cast = new Dictionary<uint, Cast>();
 		var lamps = new Dictionary<uint, StageLight>();
@@ -57,7 +58,7 @@ internal static class YasReader
 		foreach ( uint id in order )
 		{
 			if ( !parts.TryGetValue( id, out var part ) ) continue;
-			var section = new CutsceneSection { Start = time, Offset = origin, OnlyAnimated = true };
+			var section = new CutsceneSection { Start = time, Offset = origin, Heading = heading, OnlyAnimated = true };
 			uint own = 0;
 			var used = new HashSet<uint>();
 			var acts = new Dictionary<uint, CutsceneActor>();
@@ -67,7 +68,7 @@ internal static class YasReader
 			string camera = null;
 
 			// Which animation it is, and since when if it's only going on with one after a change of shot
-			(string Name, float Since)? Playing( PsoFile.Item happens )
+			(string Name, float Begun)? Playing( PsoFile.Item happens )
 			{
 				var which = happens.Inside( "clip" );
 				uint inside = which.Hashed( "clipDictionaryName" ), hash = which.Hashed( "clipName" );
@@ -78,26 +79,27 @@ internal static class YasReader
 				return (called, happens.Float( "startTime" ) - Math.Max( 0, happens.Float( ClipFrom ) ));
 			}
 
-			void Go( PsoFile.Item list )
+			// What's inside another thing that happens counts from when that starts
+			void Go( PsoFile.Item list, float since = 0 )
 			{
 				foreach ( var happens in list.Items( "events" ) )
 				{
 					if ( !happens.Exists ) continue;
-					float start = happens.Float( "startTime" ), stop = happens.Float( "endTime" );
+					float start = since + happens.Float( "startTime" ), stop = since + happens.Float( "endTime" );
 					var who = happens.Inside( "entity" ).Hashed( "entityId" );
 					switch ( happens.Kind )
 					{
-						case Moves when cast.TryGetValue( who, out var one ) && Playing( happens ) is var (clip, since):
+						case Moves when cast.TryGetValue( who, out var one ) && Playing( happens ) is var (clip, begun):
 							length = Math.Max( length, stop );
 							if ( !acts.TryGetValue( who, out var actor ) )
 								acts[who] = actor = new() { Index = one.Index, Model = modelOf( one.Model ) ?? $"0x{one.Model:x8}", Clip = clip, Wears = one.Outfit };
 							if ( actor.Cues.Count > 0 && actor.Cues[^1].Clip == clip ) actor.Cues[^1] = actor.Cues[^1] with { Stop = Math.Max( actor.Cues[^1].Stop, time + stop ) };
-							else actor.Cues.Add( new( time + Math.Min( start, since ), clip, time + stop ) );
+							else actor.Cues.Add( new( time + Math.Min( start, begun ), clip, time + stop ) );
 							break;
-						case Films when Playing( happens ) is var (clip, since):
+						case Films when Playing( happens ) is var (clip, begun):
 							length = Math.Max( length, stop );
 							camera ??= clip;
-							if ( section.CameraCues.Count == 0 || section.CameraCues[^1].Clip != clip ) section.CameraCues.Add( new( time + since, clip ) );
+							if ( section.CameraCues.Count == 0 || section.CameraCues[^1].Clip != clip ) section.CameraCues.Add( new( time + begun, clip ) );
 							break;
 						case Sounds when happens.Float( SoundFrom ) is var into && start < 0.05f: from = into; length = Math.Max( length, stop ); break;
 						case Says when happens.Text( Text ) is { Length: > 0 } line:
@@ -107,13 +109,15 @@ internal static class YasReader
 						case Lights when lamps.TryGetValue( who, out var lamp ): lit.Add( (who, lamp, start, stop) ); break;
 						case Relights when lamps.TryGetValue( who, out var lamp ): lit.Add( (who, Relit( lamp, happens ), start, stop) ); break;
 						case Songs when happens.Hashed( SongEvent ) is var tune and not 0: tunes.Add( (start, tune) ); break;
+						case Weathers when (uint)happens.Int( WeatherTo ) is var sky and not 0: result.Skies.Add( new( time + start, time + stop, 0, 0, sky ) ); break;
+						case Hours: result.Skies.Add( new( time + start, time + stop, happens.Int( "startHour" ) + happens.Int( FromMinute ) / 60f, happens.Int( "endHour" ) + happens.Int( ToMinute ) / 60f, 0 ) ); break;
 						case Fades:
 							result.Fades.Add( new( time + start, happens.Float( FadesIn ), true ) );
 							result.Fades.Add( new( time + stop - happens.Float( FadesOut ), happens.Float( FadesOut ), false ) );
 							break;
 					}
 					var under = happens.Inside( "pChildren" );
-					if ( under.Exists ) Go( under );
+					if ( under.Exists ) Go( under, start );
 				}
 			}
 			Go( part.Inside( "events" ) );
@@ -146,6 +150,7 @@ internal static class YasReader
 			time += length;
 		}
 		if ( result.Sections.Count == 0 ) throw new RageFormatException( $"{name}: nothing happens in it" );
+		result.Skies.Sort( ( a, b ) => a.Start.CompareTo( b.Start ) );
 		// A fade in at the very end is only it being taken off
 		result.Fades.RemoveAll( x => !x.Out && x.Start >= time - 0.05f );
 		return (result, new( cast.Values.ToDictionary( x => x.Index ), clips ));

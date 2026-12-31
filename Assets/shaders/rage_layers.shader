@@ -58,6 +58,12 @@ TextureAttribute( RepresentativeTexture, g_tLayer1 );
 #include "sbox/pixel.slangh"
 
 float g_flByPicture < Default( 0.0 ); >;
+// For Red Dead Redemption 2's ground, whose corners say how much there is of every texture but the first, and whose picture
+// is what colour the ground is from far above. How often each texture is repeated is a number of its own.
+float g_flRed < Default( 0.0 ); >;
+float4 g_vRepeats < Default4( 1.0, 1.0, 1.0, 1.0 ); >;
+// How much of the ground's colour is the picture's
+static const float Tinge = 0.8;
 
 SamplerState LayerSampler < Filter( ANISOTROPIC ); MaxAniso( 8 ); >;
 SamplerState PictureSampler < Filter( MIN_MAG_MIP_LINEAR ); AddressU( WRAP ); AddressV( WRAP ); >;
@@ -101,6 +107,31 @@ void Layer( Texture2D colours, Texture2D bumps, float2 uv, float2 across, float2
 	return DepthNormals::Output( float3( 0.0, 0.0, 1.0 ) );
 #endif
 	Material m = Material::Init( i );
+	[branch]
+	if ( g_flRed > 0.5 )
+	{
+		float2 at = i.vTextureCoords.zw;
+		float2 over = ddx( at ), under = ddy( at );
+		float4 much = float4( saturate( 1.0 - dot( i.vColor.rgb, 1.0 ) ), i.vColor.rgb );
+		much /= max( dot( much, 1.0 ), 0.001 );
+		float3 seen = 0;
+		float2 lean = 0;
+		Layer( g_tLayer1, g_tBump1, at * g_vRepeats.x, over * g_vRepeats.x, under * g_vRepeats.x, much.x, seen, lean );
+		Layer( g_tLayer2, g_tBump2, at * g_vRepeats.y, over * g_vRepeats.y, under * g_vRepeats.y, much.y, seen, lean );
+		Layer( g_tLayer3, g_tBump3, at * g_vRepeats.z, over * g_vRepeats.z, under * g_vRepeats.z, much.z, seen, lean );
+		Layer( g_tLayer4, g_tBump4, at * g_vRepeats.w, over * g_vRepeats.w, under * g_vRepeats.w, much.w, seen, lean );
+		// What each looks like as a whole, which is what the picture's colour takes the place of
+		float3 whole = g_tLayer1.SampleLevel( LayerSampler, at, 12.0 ).rgb * much.x + g_tLayer2.SampleLevel( LayerSampler, at, 12.0 ).rgb * much.y + g_tLayer3.SampleLevel( LayerSampler, at, 12.0 ).rgb * much.z + g_tLayer4.SampleLevel( LayerSampler, at, 12.0 ).rgb * much.w;
+		float3 from = SrgbGammaToLinear( g_tPicture.Sample( PictureSampler, i.vTextureCoords.xy ).rgb );
+		m.Albedo = saturate( lerp( seen, seen * from / max( whole, 0.015 ), Tinge ) );
+		m.Opacity = 1.0;
+		m.Normal = TransformNormal( float3( lean, sqrt( saturate( 1.0 - dot( lean, lean ) ) ) ), i.vNormalWs, i.vTangentUWs, i.vTangentVWs );
+		m.Roughness = 0.94;
+		m.Metalness = 0.0;
+		m.AmbientOcclusion = 1.0;
+		m.TextureCoords = at;
+		return ShadingModelStandard::Shade( i, m );
+	}
 	float2 uv = i.vTextureCoords.xy;
 	float2 across = ddx( uv ), down = ddy( uv );
 	float2 painted = g_tPicture.Sample( PictureSampler, i.vTextureCoords.zw ).gb;

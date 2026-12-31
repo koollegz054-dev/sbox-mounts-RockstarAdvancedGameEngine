@@ -304,6 +304,7 @@ internal sealed class WorldStore( RageGameMount mount )
 	WorldModel Convert( WorldOrder one, List<RageModel> parts )
 	{
 		var result = new WorldModel( one );
+		result.Lights.AddRange( one.File.Lights );
 		foreach ( var part in parts )
 		{
 			result.Lights.AddRange( part.Lights );

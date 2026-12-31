@@ -17,3 +17,5 @@ public abstract class Rung4 : Rung3;
 public abstract class Rung5 : Rung4;
 /// <summary>Its own components are in the eighth round.</summary>
 public abstract class Rung6 : Rung5;
+/// <summary>Its own components are in the ninth round.</summary>
+public abstract class Rung7 : Rung6;

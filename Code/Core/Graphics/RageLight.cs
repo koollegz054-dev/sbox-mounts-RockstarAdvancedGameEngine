@@ -90,4 +90,34 @@ internal sealed record RageLight
 		var usable = light.Position.IsFinite && light.Direction.IsFinite && light.Reach is > 0 and < 500 && light.Strength is > 0 and < 1000 && float.IsFinite( light.Glow ) && float.IsFinite( light.GlowStrength );
 		return usable && (light.ByDay || light.ByNight) && light.Colour.LengthSquared > 0 ? light : null;
 	}
+
+	/// <summary>
+	/// Reads one of Red Dead Redemption 2's, which are in its lists of models instead of the models. Null if there's nothing to
+	/// see of it. Some are as bright as the real thing and others only a little, as its camera gets used to them. Here it doesn't.
+	/// </summary>
+	public static RageLight Read8( Io.RageResource r, uint at )
+	{
+		const uint day = 0x0FFFC0, night = 0xF0003F;
+		var hours = r.U32( at + 36, "light" );
+		var spot = r.U8( at + 34 ) == 2;
+		var bright = r.F32( at + 24, "light" );
+		var light = new RageLight
+		{
+			Position = r.Vec3( at + 8, "light" ),
+			Colour = new( r.U8( at + 20 ) / 255f, r.U8( at + 21 ) / 255f, r.U8( at + 22 ) / 255f ),
+			Strength = bright <= 4 ? bright : MathF.Min( 8, 4 + MathF.Log10( bright / 4 ) ),
+			Reach = r.F32( at + 40, "light" ),
+			Sight = r.U8( at + 116 ),
+			Bone = r.U16( at + 32 ),
+			Direction = r.Vec3( at + 172, "light" ),
+			Inner = spot ? Math.Clamp( r.F32( at + 196, "light" ), 0, 88 ) : 0,
+			Outer = spot ? Math.Clamp( r.F32( at + 200, "light" ), 1, 89 ) : 0,
+			ByDay = (hours & day) != 0,
+			ByNight = (hours & night) != 0,
+			// Oil and candles, for the most part
+			Beat = r.U8( at + 23 ) == 0 ? LightBeat.Steady : LightBeat.Flickers
+		};
+		// The least of them only light up the glass they're in
+		return light.Position.IsFinite && light.Direction.IsFinite && light.Reach is > 0.6f and < 500 && light.Strength is > 0 and < 1000 && (light.ByDay || light.ByNight) && light.Colour.LengthSquared > 0 ? light : null;
+	}
 }

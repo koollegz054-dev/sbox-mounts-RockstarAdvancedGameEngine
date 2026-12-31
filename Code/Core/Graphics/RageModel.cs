@@ -118,6 +118,8 @@ internal struct RageVertex
 	public byte R, G, B, A;
 	/// <summary>Two parts of the second colour GTA V's ground and leaves have: which of its textures the ground has here, and which colour leaves are.</summary>
 	public byte Green2, Blue2;
+	/// <summary>And a third, for Red Dead Redemption 2's ground: how much there is of its second texture. The other two are for its third and fourth.</summary>
+	public byte Red2;
 	public byte Bone0, Bone1, Bone2, Bone3;
 	public byte Weight0, Weight1, Weight2, Weight3;
 }
@@ -226,6 +228,13 @@ internal sealed class RageLayers
 	public string Picture;
 	/// <summary>Whether only the picture says.</summary>
 	public bool ByPicture;
+	/// <summary>
+	/// Whether it's Red Dead Redemption 2's, where the corners say how much there is of all but the first. The picture is then what colour the
+	/// ground is as seen from far above, for half a kilometre of it.
+	/// </summary>
+	public bool Red;
+	/// <summary>For those, how many times each of the textures is repeated for every time the second coordinates go up by one.</summary>
+	public RVec4 Repeats = new( 1, 1, 1, 1 );
 }
 
 internal sealed class RageModel

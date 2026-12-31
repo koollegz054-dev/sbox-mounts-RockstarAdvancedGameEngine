@@ -112,7 +112,7 @@ public sealed class RagePage : UtilityPage
 		_list = _play.Add.Panel();
 		_list.Style.FlexDirection = FlexDirection.Column;
 		_list.Style.MarginTop = 7;
-		AddChild( new Label { Text = "RAGE mounts, version 39", Classes = "note" } );
+		AddChild( new Label { Text = "RAGE mounts, version 40, Missionsplinter", Classes = "note" } );
 	}
 
 	/// <summary>A button that has the law think better or worse of the player.</summary>
@@ -174,14 +174,14 @@ public sealed class RagePage : UtilityPage
 
 		var open = RagePlacePicker.Places.Length > 0;
 		_world.Style.Display = open ? DisplayMode.Flex : DisplayMode.None;
-		_worldNote.Text = open ? ConsoleSystem.GetValue( "rage.world.status" ) : "To walk around Liberty City, New Austin, Los Santos or North Yankton, start a new game and pick it from the maps, under GTA IV, RDR1 or GTA V. Red Dead Redemption 2 has no map here yet.";
+		_worldNote.Text = open ? ConsoleSystem.GetValue( "rage.world.status" ) : "To walk around Liberty City, New Austin, Los Santos, North Yankton, the five states of Red Dead Redemption 2 or Guarma, start a new game and pick it from the maps, under GTA IV, RDR1, GTA V or RDR2.";
 
 		_sky.Style.Display = RageSky.Now is null ? DisplayMode.None : DisplayMode.Flex;
 
 		_traffic.Style.Display = open ? DisplayMode.Flex : DisplayMode.None;
 		var on = RageTrafficSettings.IsOn;
 		var doing = ConsoleSystem.GetValue( "rage.traffic.status" );
-		_trafficNote.Text = !open ? "Needs a map from one of the games to be open. Los Santos has people on foot, but no cars yet."
+		_trafficNote.Text = !open ? "Needs a map from one of the games to be open. Los Santos has people on foot, but no cars yet, and Red Dead Redemption 2 has neither."
 			: on ? $"Now: {(string.IsNullOrEmpty( doing ) ? "starting" : doing)}. If it stutters, give it a moment or turn the amount down."
 			: "Warning: turning this on causes a lag spike. The game can freeze for several seconds while the first vehicles and people load, and stutter for a minute after. That isn't a crash, so don't close it.";
 

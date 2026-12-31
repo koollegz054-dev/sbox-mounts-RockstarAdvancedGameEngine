@@ -14,10 +14,49 @@ public sealed partial class Rdr2Mount
 	(string Scene, List<(uint File, HashSet<uint> Clips)> Parts) playing;
 	/// <summary>What that scene says of its music.</summary>
 	List<(float At, uint What)> music;
+	/// <summary>Where another scene comes in between that isn't in its recording: how far into that, and for how long.</summary>
+	List<(float At, float Seconds)> pauses = [];
+
+	/// <summary>
+	/// What Arthur sees as he goes, which its mission plays once the scene is through: a deer for a good man, and a coyote for
+	/// one who wasn't. Both of the ways it ends are in the one scene, so each comes after its own.
+	/// </summary>
+	static readonly (string Scene, int After, uint Dream, string Animal, string Wears)[] Dreams =
+	[
+		("fin1_ext", 3, 0xB4F80A8C, "a_c_buck_01", "meta_outfit_animal_spirit_buck"),
+		("fin1_ext", 5, 0x27A0872E, "a_c_coyote_01", "meta_outfit_animal_spirit_coyote_a")
+	];
+
+	void Dream( CutsceneDescription scene, List<(uint File, HashSet<uint> Clips)> clips, Func<uint, string> modelOf )
+	{
+		// From the last, so that the numbers of those before are still right
+		foreach ( var (_, after, what, animal, wears) in Dreams.Where( x => x.Scene.Equals( scene.Name, StringComparison.OrdinalIgnoreCase ) ).Reverse() )
+		{
+			if ( scene.Sections.Count < after || store.Find( what, "yas" ) is not { } file ) continue;
+			var (dream, more) = Try( file.Name, () => YasReader.Read( file.Read(), scene.Name, null, modelOf, NamesOf ) );
+			if ( dream is null ) continue;
+			for ( var i = 0; i < dream.Sections.Count; i++ )
+			{
+				var section = dream.Sections[i];
+				section.ClipDictionary = $"{scene.Name}#{clips.Count + i}";
+				section.Recordings.Clear();
+				foreach ( var actor in section.Actors ) if ( actor.Model == animal && actor.Wears == 0 ) actor.Wears = RageHash.Of( wears );
+			}
+			clips.AddRange( more.Clips );
+			var at = after < scene.Sections.Count ? scene.Sections[after].Start : scene.Duration;
+			var heard = scene.Sections.LastOrDefault( x => x.Start <= at && x.Recordings.Count > 0 ) is { } from ? from.Recordings[0].Skip + at - from.Start : at;
+			// The part after it happens instead, so there it's as it was at first
+			if ( after < scene.Sections.Count ) scene.Skies.Insert( scene.Skies.FindLastIndex( x => x.Start < at ) + 1, new( at, at, float.NaN, float.NaN, 0 ) );
+			pauses.Insert( 0, (heard, dream.Duration) );
+			for ( var i = 0; i < scene.Music.Count; i++ ) if ( scene.Music[i].At >= heard ) scene.Music[i] = (scene.Music[i].At + dream.Duration, scene.Music[i].What);
+			scene.Insert( dream, after );
+		}
+	}
 	readonly object sceneLock = new();
 	bool propsOpen;
 
 	/// <summary>Nearly everything people hold or sit on in a scene is in one archive of the map's. It's only opened once there's a scene.</summary>
+	const string PropsAt = "levels_3.rpf";
 	void OpenProps()
 	{
 		lock ( sceneLock )
@@ -26,7 +65,7 @@ public sealed partial class Rdr2Mount
 			propsOpen = true;
 			var read = store.Every( RageHash.Of( "_manifest" ), "ymf" ).Count;
 			// What the updates have still wins, as this counts for less than any
-			if ( Storage.FileExists( "levels_3.rpf" ) ) Try( "levels_3.rpf", () => { store.Add( "levels_3.rpf", 5, Matters ); return true; } );
+			if ( Storage.FileExists( PropsAt ) ) Try( PropsAt, () => { store.Add( PropsAt, 5, Matters ); return true; } );
 			ReadPlaces( 0 );
 		}
 	}
@@ -38,6 +77,8 @@ public sealed partial class Rdr2Mount
 		var (scene, more) = Try( file.Name, () => YasReader.Read( file.Read(), name, name, x => people.GetValueOrDefault( x )?.Name, NamesOf ) );
 		if ( scene is null ) return null;
 		foreach ( var note in scene.Notes.Take( 3 ) ) Warn( $"{name}: {note}" );
+		pauses = [];
+		Dream( scene, more.Clips, x => people.GetValueOrDefault( x )?.Name );
 		lock ( sceneLock ) (playing, music) = ((name, more.Clips), scene.Music);
 		foreach ( var actor in scene.Sections.SelectMany( x => x.Actors ) ) actor.Face = Face8.In( name, actor.Model );
 		Speak( scene );
@@ -167,12 +208,32 @@ public sealed partial class Rdr2Mount
 		return Try( file.Name, () =>
 		{
 			if ( file.Look( x => Awc8.ReadRecording( x ) ) is not { } pcm ) return null;
-			var made = new Recording( Scored( name, pcm ), null );
+			var made = new Recording( Scored( name, Paused( name, pcm ) ), null );
 			lock ( mixed ) mixed[name] = new( made );
 			return made;
 		} );
 	}
 	readonly Dictionary<string, WeakReference<Recording>> mixed = new( StringComparer.OrdinalIgnoreCase );
+
+	/// <summary>Leaves quiet in a recording for as long as something else is seen.</summary>
+	RagePcm Paused( string name, RagePcm heard )
+	{
+		List<(float At, float Seconds)> all;
+		lock ( sceneLock ) all = playing.Scene == name ? pauses : [];
+		if ( all.Count == 0 ) return heard;
+		using var made = new System.IO.MemoryStream( heard.Samples.Length );
+		int frame = heard.Channels * 2, from = 0;
+		foreach ( var (at, seconds) in all )
+		{
+			var to = Math.Clamp( (int)(at * heard.Rate) * frame, from, heard.Samples.Length / frame * frame );
+			made.Write( heard.Samples, from, to - from );
+			// It can end before the picture does
+			made.Write( new byte[(Math.Max( 0, (int)(at * heard.Rate) - to / frame ) + (int)(seconds * heard.Rate)) * frame] );
+			from = to;
+		}
+		made.Write( heard.Samples, from, heard.Samples.Length - from );
+		return heard with { Samples = made.ToArray() };
+	}
 
 	/// <summary>Adds a scene's music to its recording, which only has what's said and done in it. It's as it was if there's none, or that can't be read.</summary>
 	RagePcm Scored( string name, RagePcm voices )

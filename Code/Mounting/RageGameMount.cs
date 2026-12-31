@@ -71,6 +71,8 @@ internal sealed record WorldFile( RageFile File, uint Hash, IReadOnlyList<RageFi
 {
 	/// <summary>Which of the ways it can be coloured, for GTA V's.</summary>
 	public int Tint { get; init; }
+	/// <summary>Lamps it has that its own file says nothing of.</summary>
+	public IReadOnlyList<RageLight> Lights { get; init; } = [];
 }
 
 /// <summary>A cutscene's recording, read but not yet turned into a sound. Has one or the other.</summary>
@@ -186,6 +188,8 @@ public abstract class RageGameMount : BaseGameMount
 	internal virtual (byte Red, byte Green, byte Blue) Sea => (52, 62, 60);
 	/// <summary>What its skies are like, or null if that's not to be found. Any thread.</summary>
 	internal abstract Skies ReadSkies();
+	/// <summary>The hour and the weather a cutscene is made for, or null if it takes whatever there is.</summary>
+	internal virtual (float Hour, string Weather)? SkyOf( string scene, (float? Hour, uint Weather) said, Skies skies ) => null;
 	/// <summary>Where the weather is always the same. Safe on any thread.</summary>
 	internal virtual IReadOnlyList<WeatherZone> WeatherZones => [];
 	/// <summary>Where snow can lie on the map, as a picture of all of it from above, and what it looks like close up. Null if it never snows.</summary>

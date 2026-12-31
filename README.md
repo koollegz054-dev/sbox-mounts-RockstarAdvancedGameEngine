@@ -1,11 +1,13 @@
 # RAGE mounts: GTA IV, Red Dead Redemption, GTA V and Red Dead Redemption 2
 
 Mounts weapons, vehicles, characters, sounds, cutscenes and the whole open-world map from your own installed copies of Grand
-Theft Auto IV (`gtaiv`), Red Dead Redemption for PC (`rdr1`) and GTA V Enhanced (`gtav`, without its vehicles so far), and characters, weapons, sounds and cutscenes from Red Dead Redemption 2 (`rdr2`, without its map so far). Files are read in place. Nothing from any of the games is included here,
+Theft Auto IV (`gtaiv`), Red Dead Redemption for PC (`rdr1`), GTA V Enhanced (`gtav`, without its vehicles so far) and Red Dead Redemption 2 (`rdr2`, with nobody living on its map so far). Files are read in place. Nothing from any of the games is included here,
 copied or changed, and archive keys are found in your own game executable, never stored. GTA V and Red Dead Redemption 2 each need one more file for that, see their own parts.
 
 The maps come in around you as you move, and go again behind you. Cars, wagons, stagecoaches and horses can be driven and ridden,
 traffic and people can be switched on, and the law comes after you the way each game's does. Four missions can be played, see "Missions". Nothing starts one but you.
+
+**This is the Missionsplinter**, a separate try at missions. The version on GitHub doesn't have them.
 
 ## Disclaimer
 
@@ -27,23 +29,20 @@ RAGE is the Rockstar Advanced Game Engine, which Rockstar's games have run on si
 | Grand Theft Auto IV (PC) | `gtaiv` | Supported |
 | Red Dead Redemption (PC) | `rdr1` | Supported |
 | Grand Theft Auto V Enhanced (PC) | `gtav` | Cutscenes, weapons, playing as someone and the whole map. No vehicles or missions yet |
-| Red Dead Redemption 2 (PC) | `rdr2` | New: cutscenes, weapons, playing as someone. No map, vehicles or missions yet |
+| Red Dead Redemption 2 (PC) | `rdr2` | Its map with Guarma, cutscenes, weapons, playing as someone. No people about, vehicles or missions yet |
 
 The older GTA V, now called Legacy, isn't read yet.
 
 ## Status
 
-This is version 39. The RAGE page says so, and the console says `v39 mounted in` for each game, when it's the one running.
-
-**Where versions 26 to 35, 37 and 38 went:** they were private builds, so here version 25 was followed by 36, and that by this one. Everything they brought is in this one, and listed below.
-
+This is version 40, Missionsplinter. The RAGE page says so, and the console says `v40 mounted in` for each game, when it's the one running.
 "Checked" below means your own files were put together by this code and drawn outside s&box, and looked right. "Simulated"
 means it ran in a small stand-in for s&box with the real map's ground and walls. Cutscenes and the player controller have worked in s&box
 since version 18, and the maps since 19. Vehicles, horses, traffic and people came in version 20. Working weapons came in version 21, and
 each game's sky, light, haze, minimap, voices and engine sounds in version 22. Version 23 brought the detailed map in on time and put GTA IV's traffic on the streets.
 Version 24 made the picture as bright as the games do, gave Cochinay its snow, and has people fall over by physics.
 With version 25 and a game's map open its cutscenes play right where they happen, see "Cutscenes on the map".
-Version 26, the first of the private builds, had GTA IV's first mission.
+Version 26 had GTA IV's first mission.
 Version 27 had three more missions, the jingle for passing one, both games' wanted systems, people who fight back, and maps that leave more memory free.
 Version 28 was the same, but s&box no longer dropped it while starting.
 Version 29 brought taking cover, Red Dead's own Dead Eye with its marks and sounds, Liberty City's lamps and lit signs, doors that open in both games,
@@ -55,12 +54,12 @@ Version 34 went after what made the game stand still for a moment, on both maps,
 leads say in a fight, the rest of the sound Trevor's ability has, and hair that isn't grey.
 Version 35 had GTA V's people no longer wring their backs with a gun: not when they go from one to another, not when they shoot on the run or load on the run, and not when they come out of a scope.
 Its guns now find their animations by the game's own list of where to look, those from its updates included, such as the Bullpup Rifle and the Musket. A minigun no longer has you looking at the sky within seconds.
-Version 36 brought Los Santos and all of San Andreas around it: the city, the country, the sky, the haze, the grass and people in the streets, see "The map of GTA V". All maps
-now take a third less memory for their models, and give back what s&box used to hold on to, see "When memory runs out". GTA IV's and RDR1's maps go through the same new code, and haven't been checked again here since.
+Version 36 brought Los Santos and all of San Andreas around it: the city, the country, the sky, the haze, the grass and people in the streets, see "The map of GTA V". It hasn't been tried in s&box yet. All maps
+now take a third less memory for their models, and give back what s&box used to hold on to, see "When memory runs out". GTA IV's and RDR1's maps go through the same new code, and haven't been tried again since.
 Version 37 brought North Yankton, as it is in the prologue and as it is in Bury the Hatchet, see "North Yankton". Some 60 things in Los Santos that couldn't be seen but were in the way are gone.
-New in version 39 is all in Red Dead Redemption 2: music in its cutscenes, Arthur's and John's beards, hair and hands, how alive they look, and clean marks in Dead Eye. New in version 38 was that game itself, without its map, see its own part. Whoever you play as has their own game's display of how they are instead of s&box's health bar, see "How you are".
+New in version 40 is Red Dead Redemption 2's map: the five states and Guarma, with its sky, fog and weather, and its cutscenes where they happen, see "The map of Red Dead Redemption 2". Arthur sees the deer or the coyote as he dies, and the lamps in that game's cutscenes come on with the shot they're for. The map hasn't been tried in s&box yet.
+Version 39 was all in the same game: music in its cutscenes, Arthur's and John's beards, hair and hands, how alive they look, and clean marks in Dead Eye. New in version 38 was that game itself, without its map, see its own part. Whoever you play as has their own game's display of how they are instead of s&box's health bar, see "How you are".
 The maps take less of the processor's time again, and what's loaded on the way is handed over in smaller pieces. After installing, Sandbox opens on Flatgrass, and `Open sbox.cmd` opens s&box at its menu with no map at all.
-Version 39 has been run in s&box and worked. The first time you use a character or a weapon there's still a short freeze.
 "Drawn" means s&box's own renderer drew it here, without the rest of s&box.
 
 | | GTA IV | RDR1 |
@@ -187,8 +186,7 @@ Its vehicles, so its streets have no cars, police and a wanted system, missions,
 
 ## Red Dead Redemption 2
 
-Its cutscenes, its weapons, and playing as Arthur, John or anybody else in the game. There's no map of it yet, so play on Flatgrass, on one of the other
-games' maps, or anywhere else. The game's program isn't started, and online play has nothing to do with this.
+Its map, its cutscenes, its weapons, and playing as Arthur, John or anybody else in the game. The game's program isn't started, and online play has nothing to do with this.
 
 **One file is downloaded when you install**, as for GTA V. One key is in your own `RDR2.exe`. The others are in a file called `rdr2_magic.dat` that's no use without that one, and
 [ragetools](https://github.com/ragetools/openrage) has it. The installer gets it (650 KB) from ragetools' own page on GitHub if you have the game, and only uses it if it's exactly the file that's expected.
@@ -196,7 +194,7 @@ It isn't in the zip. If the PC isn't online, put a copy of `rdr2_magic.dat` besi
 
 | | |
 | --- | --- |
-| Cutscenes | 638 of them. 145 were played and drawn here, the ones whose files could be copied: people in the clothes the scene gives them, hats, faces, horses, cameras, cuts, lights, subtitles and recordings. There's no set around them yet, as that's part of the map. How strong the lights look is judged by eye |
+| Cutscenes | 638 of them. 145 were played and drawn here, the ones whose files could be copied: people in the clothes the scene gives them, hats, faces, horses, cameras, cuts, lights, subtitles and recordings. With the map open they play where they happen, and without it there's no set around them. How strong the lights look is judged by eye |
 | Cutscene music | 166 of the 638 scenes have some. 96 say themselves what the music does and when. For 55 the missions' scripts do, which aren't read here, so those go by the names of both and begin with the scene. The other 15 are what's shown between the names at the end, where how far the song has got is a guess. Three more scenes ask for songs whose files couldn't be told by name. It's put in with the voices, a little under them. 23 of the 154 songs were read here, with up to 24 channels in one. How loud it is under the voices is judged by numbers, not by ear |
 | Characters | 685 of the people in it were put together here. Everyone is a body with a dozen or two pieces on it, and wears what the game's own list has them wear. Beards, long hair and braids follow the head and the shoulders. Arthur has a short beard and John stubble and longer hair, as the game keeps those apart from their clothes. In the two scenes he dies in, `fin1_ext` and `fin1_ext2`, Arthur has the face the game has for when he's ill, and no hat. What only springs move in the game, such as a coat tail in the wind, stays where the animation has it |
 | Playing as someone | Simulated with Arthur, John, Sadie and nine others: walking, jogging, sprinting, jumping, crouching. Arthur, John and the gang each have their own walk. Sprinting takes breath, and once it's gone they jog until some is back. They look where you look, breathe, shift about while they stand, and give way when a gun kicks. The game's program works most of that out itself, so how much is judged by eye |
@@ -212,12 +210,33 @@ Some to start with: `wnt1_int_wagon`, `mud1_int`, `mud4_mcs3`, `brt1_ext`, `gry1
 **The wheel.** Hold **Tab**, point with the mouse and let go. At the top is what's at your hip, and then clockwise bare hands, blades, shotguns and scoped rifles, what can be thrown, and repeaters and rifles.
 The mouse wheel goes through all of a kind. Time goes at a fifth of its speed meanwhile, if nobody else is in your game.
 
-**Not there yet**: the map and everything in it, vehicles and riding, the bow, the lasso, a second gun in the other hand, cleaning guns, and other people's voices.
+**Not there yet**: people and animals on its map, vehicles and riding, the bow, the lasso, a second gun in the other hand, cleaning guns, and other people's voices.
+
+### The map of Red Dead Redemption 2
+
+Two maps under Mounts, **RDR2**: **The Five States** (`five_states`), which is all of it from Ambarino to New Austin, and **Guarma** (`guarma`). They're 6 and 7 in `Play Map.cmd`. "Go to" on the RAGE page has 28 places on the first and five on the other. It's the biggest map here by far, sixty
+gigabytes of files, and it was made for much better PCs than most, so expect to turn "View distance" down. The first time takes longer, as where everything is gets worked out and saved.
+
+| | |
+| --- | --- |
+| What's there | 198,000 things of 100,000 kinds, 264 interiors, and on Guarma 11,000 more. Drawn: Valentine, Saint Denis, Colter, the cliff Arthur dies on, and Guarma, from the files that could be copied. Textures that several towns share weren't all among those, so some walls were plain here |
+| Ground | Up to four textures mix by what the game's files say at each corner, over a picture of what that half kilometre looks like from above. Mud, moss and snow that lie over a wall or a street as a second layer aren't there |
+| Trees and grass | Seven million trees, bushes and stones and thirty million tufts, where the game has them. Only what's near is read |
+| Water | Rivers and lakes are the game's own, in the colour it gives them. The sea is made here, as the game doesn't have it in a file. You can swim in the sea, the great river and Flat Iron Lake, and wade through the rest |
+| Sky and fog | The game describes its air and lets its program work out the rest. That's done here too, by the hour and for 22 weathers: how blue it is, what the sun turns it into when it's low, how far you see. Near you the mist is a real volume that the sun shines through, in its own colour, if your s&box has that turned on. There's always snow falling in the west of the Grizzlies |
+| How things are | As early in the story: Horseshoe Overlook is lived in, the Braithwaites have their house, the bridge stands. The game's scripts decide that, and this goes by what the pieces are called, so something can be there twice or not at all |
+| What's solid | Checked in seven places. What it's made of, for how steps sound, is a guess by where it is, as the files only have numbers for that |
+| Doors and lamps | Doors open as on the other maps. 804 kinds of things give light, by the game's hours |
+| Cutscenes | Play right where they happen, by the hour and weather they ask for. For the ones that don't say, a few have it from their mission's name and the rest have what you've picked |
+
+**The end of the story.** `fin1_ext` has both ways it ends, one after the other. After the first comes the deer and after the second the coyote, each at its own place on the map, in the light the game has for them. The music goes on over them.
+
+There's nobody about, no traffic, no animals and no minimap on it yet, and the police stay away.
 
 ## The maps
 
 They're in the list of maps for a new game, under Mounts: **GTA IV** has Liberty City, **RDR1** has New Austin, West
-Elizabeth and Nuevo Paraíso, and **GTA V** has Los Santos with the rest of San Andreas, and North Yankton twice. Each is the whole map at its real size and in one piece. Only what's near is in memory:
+Elizabeth and Nuevo Paraíso, and **GTA V** has Los Santos with the rest of San Andreas, and North Yankton twice. **RDR2** has the five states, and Guarma. Each is the whole map at its real size and in one piece. Only what's near is in memory:
 
 - **Levels of detail** are the games' own. Up close a building is everything it's made of, further away one simple model, and
   a whole block of those is a simpler one still. Each takes over at the distance the game's files give, and only once everything
@@ -229,10 +248,10 @@ Elizabeth and Nuevo Paraíso, and **GTA V** has Los Santos with the rest of San 
   Both are used, and in the six views tried they hid up to half of what would be drawn, without changing a pixel. s&box's renderer leaves out
   what's off screen or behind something else. Interiors aren't even loaded until you're about 20 metres away.
 - **What's solid** comes in 64 metre squares around everyone playing. Loose things further away stay put until someone comes back.
-- **Trees and grass** in RDR1, and grass in GTA V, are drawn by the graphics card from lists of places, with fewer and bigger leaves further away.
+- **Trees and grass** in RDR1, and grass in GTA V, and both in RDR2, are drawn by the graphics card from lists of places, with fewer and bigger leaves further away.
 
 - **Haze** hides what's furthest away, as it does in both games, and nothing past it is loaded or drawn: from about 1,000 metres in Liberty
-  City, 1,500 in RDR1 and 8,500 in GTA V, times "View distance" on the RAGE page. Only what stands tall shows a little further, as a shape against the sky.
+  City, 1,500 in RDR1, 8,500 in GTA V and 8,000 in RDR2, times "View distance" on the RAGE page. Only what stands tall shows a little further, as a shape against the sky.
 - **Nothing should pop in.** Whatever keeps a street near you from being shown in detail is loaded first, and then what you're heading
   for, up to 180 metres ahead when you're driving. Parts of the map appear a few dots at a time, and what they replace goes only after
   that. Plants grow out of the ground as you come closer. `rage.fades 0` turns the dots off.
@@ -486,13 +505,15 @@ whole game has been read.
 
 ## 2. Install it
 
-The folder has to be called `RAGE`, as s&box names the mount after it. To get it from GitHub that way, run this in any folder that's right beside `sbox-public`:
+The folder has to be called `RAGE`, as s&box names the mount after it. The Missionsplinter only comes as a zip: put the `RAGE` folder that's in it where the old one is, in its place.
+
+To go back to the version without missions, get that from GitHub. Run this in any folder that's right beside `sbox-public`, and install it the same way:
 
 ```powershell
 git clone https://github.com/koollegz054-dev/sbox-mounts-RockstarAdvancedGameEngine RAGE
 ```
 
-If you downloaded it as a zip instead, rename the folder that's in it to `RAGE`.
+If you downloaded that as a zip instead, rename the folder that's in it to `RAGE`.
 
 Close s&box, then double-click `Install RAGE.cmd`. That runs `Install.ps1 -Flat`, which ends by opening Sandbox on Flatgrass. After that, `Open sbox.cmd` opens s&box
 at its menu, with no map until you pick one there, and `Play Map.cmd` opens one of the games' maps. To choose the options yourself, run it from this folder:
@@ -503,7 +524,7 @@ powershell -ExecutionPolicy Bypass -File .\Install.ps1
 
 It looks for `sbox-public` two folders up from here, then in `Documents\Codex`, or takes `-Sbox "full path"`. It copies one file into the Sandbox addon
 (the RAGE page), builds the mount into `game/mounts/RAGE`, rebuilds the menus and starts s&box. It only says
-`Version 39 is installed.` after finding this version in what was built. What it showed is kept in
+`Version 40 is installed.` after finding this version in what was built. What it showed is kept in
 `game/logs/rage-install.log`.
 
 `-Flat -As rdr2` starts on Flatgrass as Arthur, `-Map rdr1 -As rdr1` in Armadillo as John, `-Map prologue` or `-Map hatchet` in North Yankton, and `-Play` with a cutscene's name starts in that. Add `-Samples` to also copy a few files of each game, up to 150 MB each, into `rage-samples-gtaiv.zip` and
@@ -646,5 +667,3 @@ evbarile. Contributions are welcome: open an issue or a pull request.
 The license covers only this project's own code. It gives no rights to anything
 owned by Rockstar Games or Take-Two Interactive. The software is provided "as is",
 without warranty of any kind.
-
-Installing writes GTA V's and Red Dead Redemption 2's tables into `Code/GtaV/Rpf7Locked.cs` and `Code/Rdr2/Rpf8Locked.cs` on your PC. They don't belong in here, so before you commit anything, tell git to leave those files alone: `git update-index --skip-worktree Code/GtaV/Rpf7Locked.cs Code/Rdr2/Rpf8Locked.cs`.

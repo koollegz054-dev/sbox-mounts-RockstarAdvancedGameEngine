@@ -14,9 +14,9 @@ namespace RageMounts.Rdr2;
 
 /// <summary>
 /// Red Dead Redemption 2: Arthur, John and everyone else, what they fight with and the cutscenes, from the user's own install.
-/// Its map isn't here yet.
+/// Its map is in Rdr2World.cs.
 /// </summary>
-public sealed partial class Rdr2Mount : RageGameMount
+public sealed partial class Rdr2Mount : MountRung
 {
 	const int AppId = 1174180;
 	const string Executable = "RDR2.exe";
@@ -57,7 +57,7 @@ public sealed partial class Rdr2Mount : RageGameMount
 
 		int Count( AssetKind kind ) => Models.Values.Count( x => x.Kind == kind );
 		Say( $"{store.Archives} archives with {store.Count} files, {Weapons.Count} weapons, {Count( AssetKind.Character )} characters, {Cutscenes.Count} cutscenes. Nothing was copied from the game" );
-		Say( $"v39 mounted in {times}" );
+		Say( $"v40 mounted in {times}" );
 		IsMounted = Models.Count > 0;
 		if ( !IsMounted ) Warn( "no models were found" );
 		return Task.CompletedTask;
@@ -159,23 +159,6 @@ public sealed partial class Rdr2Mount : RageGameMount
 		return store.Find( place, "ydd" ) ?? store.Find( name, "ydd" );
 	}
 
-	// ---- What there is of the map, which is nothing so far
-
-	internal override string WorldName => "the five states";
-	private protected override (string File, ResourceLoader Loader)? WorldScene => null;
-	internal override float Sight => 1500;
-	internal override Skies ReadSkies() => null;
-	internal override RVec3 WorldStart => new( -250, 780, 118 );
-	internal override WorldMap ReadWorld() => null;
-	internal override WorldFile FindWorldFile( WorldKind kind ) => null;
-	internal override string[] ReadSolidNames() => [];
-	internal override SolidMap OpenSolids( WorldMap map ) => null;
-	internal override RoadMap ReadRoads() => null;
-	internal override WalkMap OpenWalks() => null;
-	internal override Func<RVec3, Crowd> ReadPopulace() => null;
-	internal override List<SetModel> FindSet( CutsceneDescription scene, CutsceneSection section ) => [];
-	internal override MapChanges FindChanges( WorldMap map, CutsceneDescription scene, CutsceneSection section ) => new( [], [] );
-
 	protected override void Shutdown()
 	{
 		base.Shutdown();
@@ -184,6 +167,7 @@ public sealed partial class Rdr2Mount : RageGameMount
 		(store, sounds, keys) = (null, null, null);
 		lock ( places ) places.Clear();
 		lock ( said ) { said.Clear(); cries = null; }
+		CloseMap();
 		Forget();
 	}
 }

@@ -14,7 +14,7 @@
     <Compile Include="..\Code\Rdr1\Rpf6Archive.cs;..\Code\Rdr1\Rdr1Names.cs" LinkBase="Rdr1" />
     <Compile Include="..\Code\Gameplay\PageBook.cs" LinkBase="Gameplay" />
     <Compile Include="..\Code\GtaV\Rpf7Archive.cs;..\Code\GtaV\Rpf7Keys.cs" LinkBase="GtaV" />
-    <Compile Include="..\Code\Rdr2\Outfits8.cs;..\Code\Rdr2\Faces8.cs" LinkBase="Rdr2" />
+    <Compile Include="..\Code\Rdr2\Outfits8.cs;..\Code\Rdr2\Faces8.cs;..\Code\Rdr2\Start8.cs" LinkBase="Rdr2" />
     <Compile Include="..\Code\GtaIV\Gta4ExecutableKeyResolver.cs;..\Code\GtaIV\Img3Archive.cs;..\Code\GtaIV\Rpf2Header.cs;..\Code\GtaIV\Rpf2ArchiveIndex.cs;..\Code\GtaIV\Rpf2Aes256.cs;..\Code\GtaIV\Gta4MountPathPolicy.cs" LinkBase="GtaIV" />
     <None Include="fixtures\*" CopyToOutputDirectory="PreserveNewest" LinkBase="fixtures" />
   </ItemGroup>

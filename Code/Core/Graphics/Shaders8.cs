@@ -22,6 +22,8 @@ internal static class Shaders8
 		standard_tnt standard_tree standard_um_wind standard_vehicle standard_vehicle_2lyr standard_vehicle_2lyr_alpha standard_vehicle_2lyr_decal
 		standard_vehicle_alpha standard_vehicle_decal standard_vehicle_decal_blend standard_vehicle_glass standard_vehicle_wheel_2lyr standard_weapon
 		standard_weapon_2lyr standard_weapon_2lyr_cutout standard_weapon_slod standard_with_fur trees_standard_frag
+		cable default_um grass_batch standard_2lyr_pxm_ground standard_decal_blend_ground standard_decal_hbb standard_decal_heightmap standard_dirt_ground standard_dirt_pxm_ground standard_pxm_decal_ground
+		standard_pxm_ground terrain_decal terrain_slod terrain_uber_2lyr_pxm_hbb terrain_uber_4lyr_hbb terrain_uber_4lyr_pxm_hbb trees_lod trees_normal_spec trees_standard water_fountain water_river_slod2 water_river_slod3
 		""";
 
 	static readonly Dictionary<uint, string> names = All.Split( [' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries ).ToDictionary( RageHash.Of );
@@ -38,7 +40,13 @@ internal static class Shaders8
 		bucket &= 127;
 		bool Has( string part ) => name.Contains( part, StringComparison.Ordinal );
 		var person = name.StartsWith( "ped", StringComparison.Ordinal );
-		m.Unseen = Has( "slod" ) || name is "silhouettelayer" or "standard_decal_normal_only";
+		// Rivers and lakes have a place in the order of their own, and so do two kinds of nothing
+		if ( name is "water_river_slod2" or "water_river_slod3" || bucket == 6 ) { (m.Water, m.Unseen) = (m.Diffuse is not null, m.Diffuse is null); return; }
+		// The ground has no holes, however it's sorted
+		if ( m.Layers is { Red: true } ) { m.Surface = RageSurface.Rough; m.Unseen = m.Layers.Colours[0] is null; return; }
+		m.Unseen = Has( "slod" ) && !Has( "terrain" ) || Has( "fountain" ) || Has( "heightmap" ) || name is "silhouettelayer" or "standard_decal_normal_only";
+		// Boxes that the game's own tools and missions go by, and lamps with no light in them
+		if ( m.Diffuse is null && (Has( "0x" ) || name == "default") || m.Diffuse == "ptfx_blank_nm" ) { m.Unseen = true; return; }
 		m.Glows = Has( "emissive" );
 		m.AtNight = Has( "emissivenight" );
 		// Its textures say how rough something is and how much of a metal, except that for skin and hair that's another number
@@ -68,6 +76,6 @@ internal static class Shaders8
 	public static char RoleOf( string texture )
 	{
 		var end = texture.LastIndexOf( '_' );
-		return end < 0 ? ' ' : texture.AsSpan( end + 1 ) switch { "ab" or "abal" or "al" or "d" => 'c', "nm" or "n" => 'n', "ma" => 's', "mb" or "mc" or "wrinkle" or "wrinklemask" or "bloodmask" or "ct" or "fur" => 'o', _ => ' ' };
+		return end < 0 ? ' ' : texture.AsSpan( end + 1 ) switch { "ab" or "abal" or "al" or "ct" or "d" => 'c', "nm" or "n" => 'n', "ma" => 's', "mb" or "mc" or "wrinkle" or "wrinklemask" or "bloodmask" or "ct" or "fur" => 'o', _ => ' ' };
 	}
 }

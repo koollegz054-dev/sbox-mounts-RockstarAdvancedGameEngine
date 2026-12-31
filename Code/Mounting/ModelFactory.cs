@@ -153,6 +153,15 @@ internal static class ModelFactory
 		var layers = material.Layers;
 		if ( layers.ByPicture ) return layers;
 		var number = Array.IndexOf( part.Materials, material );
+		if ( layers.Red )
+		{
+			Span<bool> there = stackalloc bool[4];
+			foreach ( var mesh in part.Lods.SelectMany( x => x ) )
+				if ( mesh.Material == number )
+					foreach ( var v in mesh.Vertices ) { there[0] |= v.Red2 + v.Green2 + v.Blue2 < 250; there[1] |= v.Red2 > 5; there[2] |= v.Green2 > 5; there[3] |= v.Blue2 > 5; }
+			for ( var i = 0; i < 4; i++ ) if ( !there[i] ) (layers.Colours[i], layers.Bumps[i]) = (null, null);
+			return layers;
+		}
 		// How much of two, and with one less of each the other two, so it only takes knowing whether each is ever nothing or everything
 		bool green = false, blue = false, notGreen = false, notBlue = false, any = false;
 		foreach ( var mesh in part.Lods.SelectMany( x => x ) )
@@ -340,7 +349,7 @@ internal struct CornerReader
 			Tangent = new Vector4( tangent.x, tangent.y, tangent.z, v.Tangent.W < 0 ? -1 : 1 ),
 			TexCoord = new Vector2( v.U, v.V ),
 			TexCoord2 = new Vector2( v.U2, v.V2 ),
-			Color = shaded is not null ? Shade( v ) : ground is not null ? new Color32( v.R, v.G, v.B, over ?? v.Over ) : coloured ? new Color32( v.R, v.G, v.B, v.A ) : new Color32( 255, 255, 255, fades ? v.A : (byte)255 )
+			Color = layers is { Red: true } ? new Color32( v.Red2, v.Green2, v.Blue2, 255 ) : shaded is not null ? Shade( v ) : ground is not null ? new Color32( v.R, v.G, v.B, over ?? v.Over ) : coloured ? new Color32( v.R, v.G, v.B, v.A ) : new Color32( 255, 255, 255, fades ? v.A : (byte)255 )
 		};
 	}
 
@@ -633,6 +642,8 @@ internal sealed class PreparedModel( RageGameMount mount, string path )
 			}
 			if ( mount.Upload( layers.Picture ) is { } picture ) material.Set( "g_tPicture", picture );
 			material.Set( "g_flByPicture", layers.Source.ByPicture ? 1f : 0f );
+			material.Set( "g_flRed", layers.Source.Red ? 1f : 0f );
+			material.Set( "g_vRepeats", new Vector4( layers.Source.Repeats.X, layers.Source.Repeats.Y, layers.Source.Repeats.Z, layers.Source.Repeats.W ) );
 			return material;
 		}
 		if ( settles && !source.Water && mount.Snow is var (map, bump) && mount.Upload( map ) is { } where && mount.Upload( bump ) is { } looks )
@@ -669,7 +680,7 @@ internal sealed class PreparedModel( RageGameMount mount, string path )
 }
 
 /// <summary>Loads one weapon, vehicle or character model.</summary>
-internal sealed class RageModelLoader( ModelAsset asset ) : LoaderRung1
+internal sealed class RageModelLoader( ModelAsset asset ) : LoaderRung3
 {
 	/// <summary>How many bones something can be on, as each corner has a byte for the number of one.</summary>
 	public const int MostBones = 256;
@@ -916,7 +927,7 @@ internal sealed class RageModelLoader( ModelAsset asset ) : LoaderRung1
 /// A small copy of a vehicle or character for its picture in the menu and for placing it, as the menu shows hundreds. People
 /// stand as they do in their game.
 /// </summary>
-internal sealed class RagePreviewLoader( ModelAsset asset ) : LoaderRung2
+internal sealed class RagePreviewLoader( ModelAsset asset ) : LoaderRung3
 {
 	protected override object Load()
 	{
@@ -941,7 +952,7 @@ internal sealed class RagePreviewLoader( ModelAsset asset ) : LoaderRung2
 }
 
 /// <summary>A sound bank or streamed recording. Banks resolve their other sounds by index, as "name/3.vsnd".</summary>
-internal sealed class RageSoundLoader( RageFile file, int index = 0 ) : LoaderRung2
+internal sealed class RageSoundLoader( RageFile file, int index = 0 ) : LoaderRung3
 {
 	protected override object Load() => Host.Try( file.Name, () => Create( Read( file, index ), Path ) );
 

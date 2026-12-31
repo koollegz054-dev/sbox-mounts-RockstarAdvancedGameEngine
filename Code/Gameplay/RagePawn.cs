@@ -8,7 +8,7 @@ namespace RageMounts.Gameplay;
 /// of it, <see cref="RageController"/> only passes on which keys are down.
 /// </summary>
 [Title( "RAGE Pawn" ), Category( "RAGE" ), Icon( "directions_walk" )]
-public sealed class RagePawn : Rung4
+public sealed class RagePawn : Rung7
 {
 	const float Gravity = 800, StandingHeight = 70, CrouchedHeight = 46;
 

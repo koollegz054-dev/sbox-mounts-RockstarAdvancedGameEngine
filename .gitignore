@@ -21,22 +21,7 @@ launchSettings.json
 *.wdr
 *.wft
 *.wvd
-*.ytd
-*.ydr
-*.ydd
-*.yft
-*.ymap
-*.ytyp
-*.ybn
-*.ynd
-*.ynv
-*.ycd
-*.awc
-*.gxt2
-*.yas
-*.ymt
-*.yed
-*.yld
-*.rsc
-*magic.dat
 !tests/fixtures/*
+
+# The two files the installer gets from their own projects
+*magic.dat

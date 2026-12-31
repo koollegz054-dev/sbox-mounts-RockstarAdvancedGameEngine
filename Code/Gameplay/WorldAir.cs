@@ -10,7 +10,7 @@ namespace RageMounts.Gameplay;
 /// the day. The haze ends where the map does, as both games have it, so nothing is ever seen turning up at the edge.
 /// </summary>
 [Hide]
-public sealed class WorldAir : Rung6
+public sealed class WorldAir : Rung7
 {
 	/// <summary>Which game's, by the name of its mount.</summary>
 	[Property] public string Mount { get; set; } = "";
@@ -121,11 +121,16 @@ public sealed class WorldAir : Rung6
 	protected override void OnUpdate()
 	{
 		if ( skies is null || !sky.IsValid() || !sun.IsValid() || !fog.IsValid() ) return;
-		var wanted = skies.Weathers.FirstOrDefault( x => x.Equals( RageSystem.Weather, StringComparison.OrdinalIgnoreCase ) ) ?? skies.Usual.Weather;
-		if ( weather != wanted ) { (before, weather, turning, stale) = (weather, wanted, weather is null ? 1 : 0, true); }
+		// A cutscene that's on may have an hour and a weather of its own, for whoever hasn't picked any
+		var scene = RageCutscenePlayer.Setting is not null ? game.SkyOf( RageCutscenePlayer.Named, RageCutscenePlayer.Sky, skies ) : null;
+		var usual = scene ?? skies.Usual;
+		if ( usual.Hour != usualHour ) { usualHour = usual.Hour; if ( RageSystem.Hour < 0 ) asked = float.NaN; }
+		var wanted = skies.Weathers.FirstOrDefault( x => x.Equals( RageSystem.Weather, StringComparison.OrdinalIgnoreCase ) ) ?? usual.Weather;
+		if ( weather != wanted ) { (before, weather, turning, stale) = (weather, wanted, weather is null || scene is not null || inScene ? 1 : 0, true); }
+		inScene = scene is not null;
 		if ( turning < 1 ) { turning = Math.Min( 1, turning + Time.Delta / WeatherTakes ); stale = true; }
 
-		if ( RageSystem.Hour is var asks && asks != asked ) (asked, Hour, stale) = (asks, asks < 0 ? skies.Usual.Hour : asks % 24, true);
+		if ( RageSystem.Hour is var asks && asks != asked ) (asked, Hour, stale) = (asks, asks < 0 ? usual.Hour : asks % 24, true);
 		if ( RageSystem.TimePasses ) (Hour, stale) = ((Hour + Time.Delta / HourLasts) % 24, true);
 		var sight = Sight( game );
 		if ( sight != shownSight ) (shownSight, stale) = (sight, true);
@@ -147,11 +152,12 @@ public sealed class WorldAir : Rung6
 		Snow.Lie( Scene, game, weather.Equals( "snowy", StringComparison.OrdinalIgnoreCase ) ? turning : before?.Equals( "snowy", StringComparison.OrdinalIgnoreCase ) == true ? 1 - turning : 0 );
 		RageSystem.SkyStatus = $"{Hour.ToString( "0.00", System.Globalization.CultureInfo.InvariantCulture )}|{weather}|{string.Join( ",", skies.Weathers )}";
 	}
-	float asked = float.NaN, shownSight;
+	float asked = float.NaN, shownSight, usualHour = float.NaN;
+	bool inScene;
 	Vector3 shining;
 
 	/// <summary>How hard it snows in one of the games' weathers.</summary>
-	static float Flakes( string weather ) => weather?.ToLowerInvariant() switch { "snowy" or "blizzard" => 1, "snow" => 0.7f, "snowlight" or "xmas" => 0.35f, _ => 0 };
+	static float Flakes( string weather ) => weather?.ToLowerInvariant() switch { "snowy" or "blizzard" or "whiteout" or "groundblizzard" => 1, "snow" => 0.7f, "snowlight" or "xmas" or "sleet" => 0.35f, { } x when x.Contains( "blizzard_" ) || x.StartsWith( "whiteout_" ) => 1, { } x when x.StartsWith( "snow_" ) => 0.7f, { } x when x.StartsWith( "snowlight_" ) => 0.35f, _ => 0 };
 
 	/// <summary>Some places have a weather of their own, for whoever hasn't picked one: it always snows in Cochinay.</summary>
 	void Visit()
@@ -294,12 +300,37 @@ public sealed class WorldAir : Rung6
 	{
 		if ( painted is not { } mood || Scene.Camera is not { } camera ) return;
 		var height = game.Axes.FromPosition( new( camera.WorldPosition.x, camera.WorldPosition.y, camera.WorldPosition.z ) ).Z;
+		Drift( mood, camera, height );
 		if ( MathF.Abs( height - thickAt ) < 2 ) return;
 		thickAt = height;
 		thick = mood.ThickFrom( height );
 		// What's cut off for being too far must never be seen to be
 		if ( sight < 8000 ) thick = Math.Max( thick, 2.4f / sight );
 		fog.AttenuationDistance = RageAxes.InchesPerMetre / Math.Max( thick, 0.000001f );
+	}
+
+	VolumetricFogVolume mist;
+	/// <summary>Metres around whoever's looking that s&amp;box works out light in the fog for, and how thick it is there at its thickest.</summary>
+	const float MistReach = 108, MistUp = 42, MistMost = 0.0022f * RageAxes.InchesPerMetre;
+
+	/// <summary>
+	/// Fog that the sun shines into and everything throws shadows through, for the game that has that. s&amp;box only does that close
+	/// by, which is where it can be told from any other fog, so this goes wherever the camera does.
+	/// </summary>
+	void Drift( Mood mood, CameraComponent camera, float height )
+	{
+		if ( mood.Mist <= 0 ) return;
+		if ( !mist.IsValid() )
+		{
+			mist = new GameObject( GameObject, true, "Mist" ) { NetworkMode = NetworkMode.Never }.AddComponent<VolumetricFogVolume>();
+			mist.Bounds = BBox.FromPositionAndSize( 0, new Vector3( MistReach * 2, MistReach * 2, MistUp * 2 ) * RageAxes.InchesPerMetre );
+			// It gets thinner towards the edges, and most of all upwards
+			mist.FalloffExponent = 0.4f;
+		}
+		mist.WorldPosition = camera.WorldPosition + Vector3.Down * (10 * RageAxes.InchesPerMetre);
+		mist.Strength = Math.Clamp( mood.Mist * MathF.Exp( -MathF.Max( 0, height - mood.FogFrom ) * mood.FogFalls ) / MistMost, 0, 1 );
+		mist.Color = Tint( mood.MistColour );
+		sun.FogStrength = mood.Shafts;
 	}
 
 	/// <summary>A picture of something in every direction, with smaller ones behind it.</summary>

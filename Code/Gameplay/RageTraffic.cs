@@ -11,7 +11,7 @@ namespace RageMounts.Gameplay;
 /// find their way over the same walkable areas. Who turns up depends on the neighbourhood.
 /// </summary>
 [Title( "RAGE Traffic" ), Category( "RAGE" ), Icon( "traffic" )]
-public sealed class RageTraffic : Rung4
+public sealed class RageTraffic : Rung7
 {
 	const float Inch = RageAxes.InchesPerMetre;
 	/// <summary>How near and far things turn up, and where they go again, in metres.</summary>

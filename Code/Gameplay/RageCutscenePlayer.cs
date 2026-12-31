@@ -70,6 +70,10 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 
 	/// <summary>Whether there's a picture on, which has all of its own sound and nobody else's.</summary>
 	internal static bool Showing => Setting is not null;
+	/// <summary>What the scene that's on is called.</summary>
+	internal static string Named { get; private set; }
+	/// <summary>The hour it says it is there, and the hash of the weather, or nothing if it doesn't.</summary>
+	internal static (float? Hour, uint Weather) Sky { get; private set; }
 
 	/// <summary>What's still being loaded for one that hasn't started, or null.</summary>
 	internal static string Progress { get; private set; }
@@ -624,7 +628,7 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 		Strike( current, section );
 		var moved = current is null || (current.Info.Offset - section.Info.Offset).LengthSquared > 25;
 		current = section;
-		Setting = section.Info.Offset;
+		(Setting, Named, Sky) = (section.Info.Offset, SceneName, scene.SkyAt( Math.Max( time, section.Info.Start ) ));
 		clearing ??= new( Scene );
 		clearing.Update( GameObject, section.Spot, Origin, [], early: moved );
 		if ( map is not null ) map.Hide( this, section.Hidden );
@@ -807,6 +811,7 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 		if ( titles is { HasCredits: true } && time >= scene.Duration - 2 / 30f ) { (rolling, WorldAir.Ending) = (RealTime.Now, true); Roll(); return; }
 		if ( time >= scene.Duration ) { End(); return; }
 		Through = Math.Clamp( time / scene.Duration, 0, 1 );
+		Sky = scene.SkyAt( time );
 
 		var wanted = scene.At( time );
 		if ( wanted != current.Info )

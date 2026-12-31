@@ -27,7 +27,7 @@ internal sealed class Drawable7Reader
 	{
 		var reader = new Drawable7Reader( resource );
 		var model = reader.Drawable( resource.Root, name, null );
-		reader.Lights( resource.Root + 0xB0, model );
+		if ( !resource.IsRed ) reader.Lights( resource.Root + 0xB0, model );
 		return model;
 	}
 
@@ -381,7 +381,7 @@ internal sealed class Drawable7Reader
 			if ( offsets[Place2] >= 0 ) { var uv = Element( bytes, offsets[Place2] + i * steps[Place2], kinds[Place2] ); o.U2 = uv.X; o.V2 = uv.Y; }
 			// How much of the sky's light gets there, and how much of what lamps give off
 			if ( offsets[Colour] >= 0 ) { (o.R, o.G, o.B, o.A) = Four( bytes, offsets[Colour] + i * steps[Colour] ); o.Over = Math.Max( o.R, o.G ); }
-			if ( offsets[Colour2] >= 0 ) (_, o.Green2, o.Blue2, _) = Four( bytes, offsets[Colour2] + i * steps[Colour2] );
+			if ( offsets[Colour2] >= 0 ) (o.Red2, o.Green2, o.Blue2, _) = Four( bytes, offsets[Colour2] + i * steps[Colour2] );
 			// The furthest trees have how big they are there instead
 			if ( offsets[Place3] >= 0 && offsets[Tangent] < 0 ) { var uv = Element( bytes, offsets[Place3] + i * steps[Place3], kinds[Place3] ); o.Tangent = new( uv.X, uv.Y, 0, 1 ); }
 			if ( !skinned || offsets[Weights] < 0 || offsets[Bones] < 0 ) continue;
@@ -569,12 +569,18 @@ internal sealed class Drawable7Reader
 	/// <summary>How bright something glows, and how big the furthest trees are, which the other edition calls something unknown.</summary>
 	static readonly uint GlowName = RageHash.Of( "emissiveMultiplier" ), SizeName = RageHash.Of( "treeLod2Params" );
 	const uint OtherSizeName = 0x744E7500;
-	static readonly uint[] Numbers = [GlowName, SizeName, OtherSizeName];
+	static readonly uint[] Numbers = [GlowName, SizeName, OtherSizeName, RedRepeats];
 	void Number( RageMaterial material, uint what, uint at )
 	{
 		var value = r.F32( at, "shader value" );
 		if ( !float.IsFinite( value ) || value < 0 ) return;
-		if ( what == GlowName ) material.Glow = Math.Min( value, 64 );
+		if ( what == RedRepeats )
+		{
+			var all = r.Vec4( at );
+			static float Sane( float x ) => float.IsFinite( x ) && x is > 0.01f and < 200 ? x : 1;
+			if ( material.Layers is { Red: true } layers ) layers.Repeats = new( Sane( all.X ), Sane( all.Y ), Sane( all.Z ), Sane( all.W ) );
+		}
+		else if ( what == GlowName ) material.Glow = Math.Min( value, 64 );
 		else if ( material.Shader == "trees_lod2" && r.F32( at + 4, "shader value" ) is > 0 and < 500 and var tall && value < 500 ) material.Stands = new( value, tall, 0 );
 	}
 
@@ -596,11 +602,29 @@ internal sealed class Drawable7Reader
 	static readonly uint[] RedColours = Hashes( "diffusetex", "diffusetexture_layer0", "lyr0diffusetex" ), RedBumps = Hashes( "bumptex", "bumptexture_layer0", "lyr0normaltex" ), RedSurfaces = Hashes( "speculartex", "materialmapatexture_layer0", "lyr0materialatex" );
 	static readonly uint RedPalette = RageHash.Of( "albedopalettetex" ), RedTints = RageHash.Of( "tintpalettetex" ), RedOver = RageHash.Of( "lyr1diffusetex" ), RedMix = RageHash.Of( "controltexturetex" ), RedOverSurface = RageHash.Of( "lyr1materialatex" ), RedOverBump = RageHash.Of( "lyr1normaltex" );
 
+	/// <summary>What its ground's textures and bumps are called isn't known, only what that comes to.</summary>
+	static readonly Dictionary<uint, (int Layer, bool Bump)> RedLayers = new()
+	{
+		[0xCE7B968E] = (0, false), [0xD883AA9E] = (1, false), [0x32B9DF09] = (2, false), [0x3D10F3B7] = (3, false), [0x27DBD2BE] = (0, true), [0x7E1F7F44] = (1, true), [0x4C759BF1] = (2, true), [0xDE84C011] = (3, true)
+	};
+	const uint RedGroundColour = 0x3FB7964F, RedGroundMask = 0xC075F9B6, RedRepeats = 0xF6712B81;
+	/// <summary>A river's pictures: how murky it is and what colour that is, and which way it flows.</summary>
+	const uint RedMurk = 0x85261019, RedFlow = 0x8FC59620;
+
 	/// <summary>The same for Red Dead Redemption 2.</summary>
 	static void AssignRed( RageMaterial m, uint what, string texture )
 	{
 		if ( texture is null || texture.StartsWith( "givemechecker", StringComparison.OrdinalIgnoreCase ) ) return;
-		if ( what == RedPalette ) m.Palette = texture;
+		if ( RedLayers.TryGetValue( what, out var layer ) )
+		{
+			m.Layers ??= new RageLayers { Red = true };
+			(layer.Bump ? m.Layers.Bumps : m.Layers.Colours)[layer.Layer] = texture;
+			if ( layer == (0, false) ) m.Diffuse = texture;
+		}
+		else if ( what == RedGroundColour ) (m.Layers ??= new RageLayers { Red = true }).Picture = texture;
+		else if ( what == RedMurk ) m.Diffuse = texture;
+		else if ( what is RedGroundMask or RedFlow ) return;
+		else if ( what == RedPalette ) m.Palette = texture;
 		else if ( what == RedTints ) m.Tints = texture;
 		else if ( what == RedOver ) (m.Over ??= new()).Colour = texture;
 		else if ( what == RedOverBump ) (m.Over ??= new()).Bump = texture;

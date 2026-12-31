@@ -121,7 +121,7 @@ internal sealed class CharacterPrefabLoader( ModelAsset asset ) : AssetPrefabLoa
 }
 
 /// <summary>Spawning this from the stock Q menu plays the cutscene. It cleans up after itself.</summary>
-internal sealed class CutscenePrefabLoader( string name ) : LoaderRung1
+internal sealed class CutscenePrefabLoader( string name ) : LoaderRung3
 {
 	protected override object Load()
 	{

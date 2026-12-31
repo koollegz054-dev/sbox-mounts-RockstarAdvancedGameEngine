@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using RageMounts.Core.Graphics;
 using RageMounts.Core.Io;
 
 namespace RageMounts.Core.World;
@@ -36,8 +37,12 @@ internal sealed record Type7( uint Name, uint Textures, uint Dictionary, int Kin
 {
 	/// <summary>Whether it has something to bump into along with it.</summary>
 	public bool Solid { get; init; }
+	/// <summary>The file with that, if it's in one of its own.</summary>
+	public uint SolidFile { get; init; }
 	/// <summary>For an interior, what's in it.</summary>
 	public List<Placed7> Contents { get; init; }
+	/// <summary>The lamps it has, or null. Red Dead Redemption 2 says so here and not in the model.</summary>
+	public List<RageLight> Lamps { get; init; }
 	/// <summary>Things that are only there some of the time, by name.</summary>
 	public List<(uint Name, List<Placed7> Things)> Sets { get; init; }
 	public bool IsInterior => Contents is not null;
@@ -61,6 +66,14 @@ internal readonly record struct Thing7( PackedNode Node, uint Type, int Parent, 
 /// <param name="At">Where in the file they are, sixteen bytes each: a place in the box, which way the ground faces, a colour, a size and how dark it is.</param>
 internal readonly record struct Grass7( uint Type, RVec3 Min, RVec3 Max, float Reach, float FadeFrom, float FadeOver, RVec3 Sizes, float Leans, uint At, int Count );
 
+/// <summary>Many of one kind of tree, bush or stone. Each has a place and a size of its own.</summary>
+/// <param name="Reach">Metres they can be seen from.</param>
+/// <param name="At">Where in the file they are: three rows of four, the last of each being where it is.</param>
+internal readonly record struct Grove8( uint Type, RVec3 Min, RVec3 Max, float Reach, uint Flags, uint At, int Count )
+{
+	public const int Each = 64;
+}
+
 /// <summary>One piece of the map, for that.</summary>
 /// <param name="Rooms">The interiors that are placed in it, and which of their sets of furniture they have.</param>
 /// <param name="Walls">Boxes inside its buildings that nothing behind them can be seen past.</param>
@@ -73,13 +86,17 @@ internal sealed record Piece7( uint Name, uint Parent, bool Scripted, Thing7[] T
 internal sealed class Map7Reader
 {
 	const uint Magic = 0x50524430;
-	const int ThingSize = 128, InteriorSize = 160, SetSize = 48, Most = 65536;
+	const int SetSize = 48;
+	int ThingSize => red ? 144 : 128;
+	int InteriorSize => red ? 192 : 160;
 	static readonly uint Interior = Hash( "CMloInstanceDef" ), Thing = Hash( "CEntityDef" ), Map = Hash( "CMapData" ), Types = Hash( "CMapTypes" ),
-		BaseType = Hash( "CBaseArchetypeDef" ), TimedType = Hash( "CTimeArchetypeDef" ), InteriorType = Hash( "CMloArchetypeDef" );
+		BaseType = Hash( "CBaseArchetypeDef" ), TimedType = Hash( "CTimeArchetypeDef" ), InteriorType = Hash( "CMloArchetypeDef" ), Lamps = Hash( "CExtensionDefLightEffect" );
 
 	readonly RageResource r;
 	readonly (uint Kind, int Length, uint At)[] blocks;
 	readonly int root;
+	/// <summary>Whether it's Red Dead Redemption 2's. Those have a bit more to say about everything, and go on for longer.</summary>
+	readonly bool red;
 
 	/// <summary>Kinds are told apart by hashes that mind capitals.</summary>
 	static uint Hash( string name ) => PsoFile.Hash( name );
@@ -88,19 +105,26 @@ internal sealed class Map7Reader
 	{
 		r = resource;
 		if ( r.U32( r.Root + 0x10, "map file" ) != Magic ) throw new RageFormatException( "not a map file" );
-		root = r.I32( r.Root + 0x1C ) - 1;
-		var at = r.U32( r.Root + 0x30 );
+		red = r.IsRed;
+		root = r.I32( r.Root + (red ? 0x20u : 0x1Cu) ) - 1;
+		var at = r.U32( r.Root + (red ? 0x38u : 0x30u) );
 		blocks = new (uint, int, uint)[r.U16( r.Root + 0x4C )];
 		for ( uint i = 0; i < blocks.Length; i++ ) blocks[i] = (r.U32( at + i * 16, "map block" ), r.I32( at + i * 16 + 4 ), r.U32( at + i * 16 + 8 ));
 		if ( root < 0 || root >= blocks.Length ) throw new RageFormatException( "map file has no beginning" );
 	}
 
 	/// <summary>Where something is, from the number of its block and how far into that.</summary>
-	uint At( uint pointer, int size )
+	uint At( uint header, long size )
 	{
-		int block = (int)(pointer & 0xFFF) - 1, offset = (int)(pointer >> 12);
-		if ( block < 0 || block >= blocks.Length || offset + (long)size > blocks[block].Length ) throw new RageFormatException( "map file points outside itself" );
+		var (block, offset) = Pointer( header );
+		if ( block < 0 || block >= blocks.Length || offset < 0 || offset + size > blocks[block].Length ) throw new RageFormatException( "map file points outside itself" );
 		return blocks[block].At + (uint)offset;
+	}
+
+	(int Block, long Offset) Pointer( uint at )
+	{
+		var low = r.U32( at );
+		return red ? ((int)(low & 0xFFFFF) - 1, low >> 20 | (long)r.U32( at + 4 ) << 12) : ((int)(low & 0xFFF) - 1, low >> 12);
 	}
 
 	/// <summary>A list, each a pointer to something somewhere else.</summary>
@@ -108,22 +132,40 @@ internal sealed class Map7Reader
 	{
 		int count = r.U16( header + 8, "map list" );
 		if ( count == 0 || r.U32( header ) == 0 ) yield break;
-		var list = At( r.U32( header ), count * 8 );
+		var list = At( header, count * 8 );
 		for ( uint i = 0; i < count; i++ )
 		{
-			var pointer = r.U32( list + i * 8 );
-			var block = (int)(pointer & 0xFFF) - 1;
+			var block = Pointer( list + i * 8 ).Block;
 			if ( block < 0 || block >= blocks.Length ) continue;
 			var kind = blocks[block].Kind;
-			yield return (kind, At( pointer, size( kind ) ));
+			yield return (kind, At( list + i * 8, size( kind ) ));
 		}
 	}
+
+	/// <summary>Lamps are among what else there is to say about a model.</summary>
+	List<RageLight> LampsOf( uint type )
+	{
+		const int size = 352, most = 256;
+		if ( !red ) return null;
+		List<RageLight> result = null;
+		foreach ( var (kind, p) in Pointers( type + 120, x => x == Lamps ? 64 : 0 ) )
+		{
+			if ( kind != Lamps || r.U16( p + 40 ) is var count && count is 0 or > most || r.U32( p + 32 ) == 0 ) continue;
+			var at = At( p + 32, count * size );
+			for ( uint i = 0; i < count; i++ ) if ( RageLight.Read8( r, at + i * size ) is { } light ) (result ??= []).Add( light );
+		}
+		return result;
+	}
+
+	uint TintAt => red ? 128u : 120u;
+	/// <summary>Which of its sets of furniture an interior has.</summary>
+	uint[] SetsOf( uint interior ) => Hashes( interior + (red ? 152u : 136u) );
 
 	uint[] Hashes( uint header )
 	{
 		int count = r.U16( header + 8 );
 		if ( count == 0 || r.U32( header ) == 0 ) return [];
-		var at = At( r.U32( header ), count * 4 );
+		var at = At( header, count * 4 );
 		return [.. Enumerable.Range( 0, count ).Select( i => r.U32( at + (uint)i * 4 ) )];
 	}
 
@@ -140,7 +182,7 @@ internal sealed class Map7Reader
 			if ( !place.IsFinite || !float.IsFinite( across + up ) ) continue;
 			// As in every GTA of this kind, all but interiors are stored turned the other way
 			var rotation = new RQuat( turn.X, turn.Y, turn.Z, turn.W ).Normalized();
-			result.Add( new( r.U32( p + 8 ), place, inside ? rotation : rotation.Inverse(), new( across, across, up ), r.I32( p + 72 ), r.F32( p + 76 ), r.I32( p + 84 ), r.U32( p + 12 ), inside ? Hashes( p + 136 ) : null ) { ChildReach = r.F32( p + 80 ), Children = r.I32( p + 88 ), Tint = inside ? (byte)0 : (byte)Math.Min( r.U32( p + 120 ), 255 ) } );
+			result.Add( new( r.U32( p + 8 ), place, inside ? rotation : rotation.Inverse(), new( across, across, up ), r.I32( p + 72 ), r.F32( p + 76 ), r.I32( p + 84 ), r.U32( p + 12 ), inside ? SetsOf( p ) : null ) { ChildReach = r.F32( p + 80 ), Children = r.I32( p + 88 ), Tint = inside ? (byte)0 : (byte)Math.Min( r.U32( p + TintAt ), 255 ) } );
 		}
 		return result;
 	}
@@ -164,7 +206,7 @@ internal sealed class Map7Reader
 		var rooms = new List<(uint, RVec3, RQuat, uint[])>();
 		var at = 0;
 		// Others count on where each is on the list, so what can't be used stays on it
-		foreach ( var (what, e) in reader.Pointers( p + 96, x => x == Interior ? InteriorSize : ThingSize ) )
+		foreach ( var (what, e) in reader.Pointers( p + 96, x => x == Interior ? reader.InteriorSize : reader.ThingSize ) )
 		{
 			var number = at++;
 			var place = r.Vec3( e + 32 );
@@ -173,7 +215,7 @@ internal sealed class Map7Reader
 			things[number] = new Thing7( default, 0, -1, false, false, -1, 0 );
 			if ( what != Thing && what != Interior || !place.IsFinite || !float.IsFinite( across + up ) ) continue;
 			var rotation = new RQuat( turn.X, turn.Y, turn.Z, turn.W ).Normalized();
-			if ( what == Interior ) { rooms.Add( (r.U32( e + 8 ), place, rotation, reader.Hashes( e + 136 )) ); continue; }
+			if ( what == Interior ) { rooms.Add( (r.U32( e + 8 ), place, rotation, reader.SetsOf( e )) ); continue; }
 			var flags = r.U32( e + 12 );
 			things[number] = new( PackedNode.Of( place, rotation.Inverse(), across, up, -1, r.F32( e + 76 ) ), r.U32( e + 8 ), r.I32( e + 72 ), (flags & Placed7.InParent) != 0, (flags & Placed7.Unseen) == 0, (sbyte)r.I32( e + 84 ), r.F32( e + 80 ), (byte)Math.Min( r.U32( e + 120 ), 255 ) );
 		}
@@ -181,7 +223,7 @@ internal sealed class Map7Reader
 		int boxes = r.U16( p + 128 + 8 );
 		if ( boxes > 0 && r.U32( p + 128 ) != 0 )
 		{
-			var list = reader.At( r.U32( p + 128 ), boxes * 16 );
+			var list = reader.At( p + 128, boxes * 16 );
 			for ( uint i = 0; i < boxes; i++ )
 			{
 				// In quarters of a metre, and turned from the other side
@@ -204,18 +246,63 @@ internal sealed class Map7Reader
 		var result = new List<Grass7>();
 		int count = r.U16( p + 176 + 32 + 8 );
 		if ( count == 0 || r.U32( p + 176 + 32 ) == 0 ) return result;
-		var list = reader.At( r.U32( p + 176 + 32 ), count * 96 );
+		if ( reader.red )
+		{
+			var first = reader.At( p + 176 + 32, count * (long)PatchSize );
+			for ( var i = 0; i < count; i++ )
+			{
+				var at = first + (uint)i * PatchSize;
+				var (min, max) = (r.Vec3( at + 128 ), r.Vec3( at + 144 ));
+				int tufts = r.U16( at + 344 + 8 );
+				if ( tufts == 0 || r.U32( at + 344 ) == 0 || !min.IsFinite || !max.IsFinite ) continue;
+				result.Add( new( r.U32( at + 8 ), min, max, r.F32( at + 76 ), r.F32( at + 184 ), r.F32( at + 188 ), r.Vec3( at + 160 ), r.F32( at + 196 ), reader.At( at + 344, tufts * TuftSize ), tufts ) );
+			}
+			return result;
+		}
+		var list = reader.At( p + 176 + 32, count * 96 );
 		for ( var i = 0; i < count; i++ )
 		{
 			var at = list + (uint)i * 96;
 			var (min, max) = (r.Vec3( at ), r.Vec3( at + 16 ));
 			int tufts = r.U16( at + 72 + 8 );
 			if ( tufts == 0 || r.U32( at + 72 ) == 0 || !min.IsFinite || !max.IsFinite ) continue;
-			result.Add( new( r.U32( at + 48 ), min, max, r.U32( at + 52 ), r.F32( at + 56 ), r.F32( at + 60 ), r.Vec3( at + 32 ), r.F32( at + 64 ), reader.At( r.U32( at + 72 ), tufts * TuftSize ), tufts ) );
+			result.Add( new( r.U32( at + 48 ), min, max, r.U32( at + 52 ), r.F32( at + 56 ), r.F32( at + 60 ), r.Vec3( at + 32 ), r.F32( at + 64 ), reader.At( at + 72, tufts * TuftSize ), tufts ) );
 		}
 		return result;
 	}
 	public const int TuftSize = 16;
+	const uint PatchSize = 368;
+
+	/// <summary>Trees, bushes and stones in Red Dead Redemption 2, many of the same kind at once.</summary>
+	public static List<Grove8> ReadGroves( RageResource resource )
+	{
+		var reader = new Map7Reader( resource );
+		var (kind, length, p) = reader.blocks[reader.root];
+		if ( kind != Map || length < 512 ) throw new RageFormatException( "not a piece of map" );
+		var r = resource;
+		var result = new List<Grove8>();
+		int count = r.U16( p + 176 + 16 + 8 );
+		if ( !reader.red || count == 0 || r.U32( p + 176 + 16 ) == 0 ) return result;
+		var first = reader.At( p + 176 + 16, count * (long)PatchSize );
+		for ( var i = 0; i < count; i++ )
+		{
+			var at = first + (uint)i * PatchSize;
+			var (min, max) = (r.Vec3( at + 144 ), r.Vec3( at + 160 ));
+			int many = r.U16( at + 128 + 8 );
+			if ( many == 0 || r.U32( at + 128 ) == 0 || !min.IsFinite || !max.IsFinite ) continue;
+			result.Add( new( r.U32( at + 8 ), min, max, r.F32( at + 76 ), r.U32( at + 12 ), reader.At( at + 128, many * Grove8.Each ), many ) );
+		}
+		return result;
+	}
+
+	/// <summary>The box that everything in a piece is in, and how many lists of plants it has.</summary>
+	public static (RVec3 Min, RVec3 Max, int Groves, int Grass) Measure( RageResource resource )
+	{
+		var reader = new Map7Reader( resource );
+		var (kind, length, p) = reader.blocks[reader.root];
+		if ( kind != Map || length < 512 ) throw new RageFormatException( "not a piece of map" );
+		return (resource.Vec3( p + 64 ), resource.Vec3( p + 80 ), resource.U16( p + 176 + 16 + 8 ), resource.U16( p + 176 + 32 + 8 ));
+	}
 
 	public static List<Type7> ReadTypes( RageResource resource )
 	{
@@ -223,7 +310,9 @@ internal sealed class Map7Reader
 		var (kind, length, root) = reader.blocks[reader.root];
 		if ( kind != Types || length < 80 ) throw new RageFormatException( "not a list of models" );
 		var result = new List<Type7>();
-		foreach ( var (what, p) in reader.Pointers( root + 24, x => x == InteriorType ? 240 : x == TimedType ? 160 : x == BaseType ? 144 : 0 ) )
+		// What's in there twice for Red Dead comes before all of the rest, but for what every kind has in common
+		uint front = reader.red ? 8u : 0u, more = reader.red ? 16u : 0u;
+		foreach ( var (what, p) in reader.Pointers( root + 24, x => x == InteriorType ? 240 + (int)more * 2 : x == TimedType ? 160 + (int)more : x == BaseType ? 144 + (int)more : 0 ) )
 		{
 			if ( what != BaseType && what != TimedType && what != InteriorType ) continue;
 			var r = resource;
@@ -231,17 +320,17 @@ internal sealed class Map7Reader
 			List<(uint, List<Placed7>)> sets = null;
 			if ( what == InteriorType )
 			{
-				contents = reader.Things( p + 152 );
+				contents = reader.Things( p + 152 + more );
 				sets = [];
-				int count = r.U16( p + 208 );
-				if ( count > 0 && r.U32( p + 200 ) != 0 )
+				int count = r.U16( p + 208 + more );
+				if ( count > 0 && r.U32( p + 200 + more ) != 0 )
 				{
-					var at = reader.At( r.U32( p + 200 ), count * SetSize );
+					var at = reader.At( p + 200 + more, count * SetSize );
 					for ( uint i = 0; i < count; i++ ) sets.Add( (r.U32( at + i * SetSize + 8 ), reader.Things( at + i * SetSize + 32 )) );
 				}
 			}
-			result.Add( new( r.U32( p + 88 ), r.U32( p + 92 ), r.U32( p + 100 ), r.I32( p + 108 ), r.Vec3( p + 32 ), r.Vec3( p + 48 ), r.Vec3( p + 64 ), r.F32( p + 80 ), r.F32( p + 8 ), what == TimedType ? r.U32( p + 144 ) & 0xFFFFFF : 0, r.U32( p + 12 ) )
-				{ Contents = contents, Sets = sets, Solid = r.U32( p + 104 ) != 0 || r.I32( p + 108 ) == 1 } );
+			result.Add( new( r.U32( p + 88 ), r.U32( p + 92 ), r.U32( p + 100 ), r.I32( p + 108 ), r.Vec3( p + 32 ), r.Vec3( p + 48 ), r.Vec3( p + 64 ), r.F32( p + 80 ), r.F32( p + 8 + front ), what == TimedType ? r.U32( p + 144 + more ) & 0xFFFFFF : 0, r.U32( p + 12 + front ) )
+				{ Contents = contents, Sets = sets, Lamps = reader.LampsOf( p ), Solid = r.U32( p + 104 ) != 0 || r.I32( p + 108 ) == 1, SolidFile = reader.red ? r.U32( p + 104 ) : 0 } );
 		}
 		return result;
 	}

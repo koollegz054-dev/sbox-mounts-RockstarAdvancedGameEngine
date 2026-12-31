@@ -38,6 +38,12 @@ internal sealed record Mood
 	public RVec3 NearFog;
 	/// <summary>How much of what's behind it a metre of fog and of haze takes away, and how much less fog there is a metre up from where it starts.</summary>
 	public float FogThick, HazeThick, FogFalls, FogFrom;
+	/// <summary>
+	/// For fog that the sun shines into: how much of what's behind it a metre of it takes away close by, what colour it gives the
+	/// light in it, and how much of the sun's it catches. None at all for the games that don't have that.
+	/// </summary>
+	public float Mist, Shafts = 1;
+	public RVec3 MistColour = new( 1, 1, 1 );
 	/// <summary>How bright a lamp is that the game says is as bright as one.</summary>
 	public float Lamps = 1;
 
@@ -57,7 +63,7 @@ internal sealed record Mood
 		return new()
 		{
 			Dome = W( a.Dome, b.Dome ), FarFog = W( a.FarFog, b.FarFog ), NearFog = C( a.NearFog, b.NearFog ), FogThick = F( a.FogThick, b.FogThick ), HazeThick = F( a.HazeThick, b.HazeThick ), FogFalls = F( a.FogFalls, b.FogFalls ), FogFrom = F( a.FogFrom, b.FogFrom ),
-			Film = b.Film, Lamps = F( a.Lamps, b.Lamps ),
+			Film = b.Film, Lamps = F( a.Lamps, b.Lamps ), Mist = F( a.Mist, b.Mist ), Shafts = F( a.Shafts, b.Shafts ), MistColour = C( a.MistColour, b.MistColour ),
 			Zenith = C( a.Zenith, b.Zenith ), Horizon = C( a.Horizon, b.Horizon ), Haze = C( a.Haze, b.Haze ), Sun = C( a.Sun, b.Sun ), Glow = C( a.Glow, b.Glow ), Sunset = C( a.Sunset, b.Sunset ),
 			CloudLit = C( a.CloudLit, b.CloudLit ), CloudDark = C( a.CloudDark, b.CloudDark ), Rise = F( a.Rise, b.Rise ), SunSize = F( a.SunSize, b.SunSize ), Cover = F( a.Cover, b.Cover ), Soft = F( a.Soft, b.Soft ),
 			CloudSize = F( a.CloudSize, b.CloudSize ), Wind = a.Wind, Moon = F( a.Moon, b.Moon ), Stars = F( a.Stars, b.Stars ), SunWay = b.SunWay, MoonWay = b.MoonWay, Light = C( a.Light, b.Light ), LightWay = b.LightWay,

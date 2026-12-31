@@ -269,7 +269,7 @@ public sealed class RageSystem : GameObjectSystem<RageSystem>
 	{
 		var world = RageWorld.Current;
 		// GTA V's police go by rules of their own, and they'd need its cars
-		var lawless = world.IsValid() && world.Host.Game == Core.Graphics.RageGame.GtaV;
+		var lawless = world.IsValid() && world.Host.Game is Core.Graphics.RageGame.GtaV or Core.Graphics.RageGame.Rdr2;
 		var open = world.IsValid() && world.Ready && !lawless;
 		if ( law.IsValid() && (!(Law || RageLaw.Needed) || !open || law.World != world) ) { law.GameObject.Destroy(); law = null; }
 		if ( (Law || RageLaw.Needed) && open && !law.IsValid() && settled && going is null && Networking.IsHost )

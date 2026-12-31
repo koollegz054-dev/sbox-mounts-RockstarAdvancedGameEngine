@@ -126,7 +126,7 @@ public sealed class RageFire : Rung6
 
 /// <summary>Something that's been thrown or launched: a grenade, a bottle, a knife or a rocket.</summary>
 [Hide]
-public sealed class RageMissile : Rung4
+public sealed class RageMissile : Rung7
 {
 	const float Gravity = 386;
 

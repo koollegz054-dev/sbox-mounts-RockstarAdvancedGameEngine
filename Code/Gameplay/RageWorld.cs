@@ -12,7 +12,7 @@ namespace RageMounts.Gameplay;
 /// takes care of what's solid.
 /// </summary>
 [Title( "RAGE World" ), Category( "RAGE" ), Icon( "public" )]
-public sealed class RageWorld : Rung4
+public sealed class RageWorld : Rung7
 {
 	/// <summary>Files to read at once, and more while there's a loading screen up or somebody goes fast.</summary>
 	const int Readers = 4, LoadingReaders = 6, HurryingReaders = 6;
