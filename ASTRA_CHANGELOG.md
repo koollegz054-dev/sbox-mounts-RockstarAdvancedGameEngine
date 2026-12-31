@@ -1,4 +1,111 @@
-# RAGE v40 · Tracker revision
+# RAGE v42 · Player feedback
+
+This release follows v41 (`aa9fac9`). The owner reported that the other v41 changes worked. This batch focuses on the outstanding reports and removes two experimental features. The earlier review is retained below as history.
+
+**Source review only.** FIXED denotes the two requested removals that can be confirmed in source. PARTIAL identifies changes whose outcome still depends on the installed files or needs visual, audio or performance confirmation. All v42 runtime checks belong to the owner.
+
+## Changes and player checks
+
+### [BUG-021] FIXED · One right-hand sidearm
+
+The split top sector activated a second gun without a matching pose. One wide sector now selects one weapon and uses the right-hand grip. Partner ammo, alternating fire, left-side placement and the second model are gone. The existing right holster remains.
+
+**Files** `Code/Core/Hud/RedDial.cs`, `Code/Gameplay/RageArms.Dial.cs`, `Code/Gameplay/RageArms.Rose.cs`, `Code/Gameplay/RageArms.cs`, `Code/Mounting/RageRig.cs`, `tests/TrackerChecks.cs`
+
+**Player check** Choose each owned pistol, switch away and return. Check drawing, reload, stowing and the single muzzle.
+
+### [SUG-003] FIXED · Remove the experimental camera
+
+The V toggle overrode the regular camera, hid the body and moved the weapon into the view. Removed that implementation and its menu hint at the owner’s request. This closes the removal request. The original feature proposal is retired.
+
+**Files** `Code/Gameplay/RageController.cs`, `Code/Gameplay/RageArms.cs`, `Code/Mounting/RageRig.cs`, `Gamemode/addons/sandbox/Code/UI/SpawnMenu/RagePage.cs`
+
+**Player check** Press V on foot and seated, aim normally, then use a scoped rifle. Check the character stays visible after exiting the scope.
+
+### [BUG-009] PARTIAL · RDR2 LOD, texture selection and frame time
+
+v41 extended the range of every placement. It could still measure a near child from the centre of a large parent. Restored supplied ranges, protected nearby children and mesh switches, and limited dictionary work per free reader. Named +hi textures get first chance. The loader caches file references and resolves numeric texture names on demand. Normal pixel eviction still applies. Cache version 3 rebuilds on first load.
+
+**Files** `Code/Core/World/StateMap.cs`, `Code/Core/World/WorldMap.cs`, `Code/Rdr2/Rdr2World.cs`, `Code/Gameplay/RageWorld.cs`, `Code/Mounting/WorldStore.cs`, `Code/Mounting/RageGameMount.cs`, `Code/Rdr2/Rdr2Mount.cs`, `tests/TrackerChecks.cs`
+
+**Player check** Repeat a town route with detail, weather and view distance unchanged on a warm load. Check signs, windows and wall textures at 5, 15 and 30 metres. Compare frame time and memory while travelling, including the return trip.
+
+### [BUG-004] PARTIAL · Bloom on mounted maps
+
+v41 used a threshold of 1.15 and strength of 0.18. The map now starts at 0.68 and 1.05, softens the transition, and adjusts the effect at night and indoors. A standalone RDR2 cutscene can create a temporary bloom volume if none exists. Engine graphics preferences still apply.
+
+**Files** `Code/Mounting/WorldScene.cs`, `Code/Gameplay/WorldAir.cs`, `Code/Gameplay/RageCutscenePlayer.cs`
+
+**Player check** Check lamps at dusk, bright reflections at noon and HUD sharpness across the four titles. Compare mounted and standalone cutscenes.
+
+### [BUG-025] PARTIAL · Indoor lighting
+
+The room lookup required a bounds entry and a single direction roof hit. The probe now checks both roof directions and requires three nearby walls in unlisted spaces. Sun, ambient light, exposure and bloom fade down inside.
+
+**Files** `Code/Gameplay/WorldAir.cs`
+
+**Player check** Walk into and out of a bright room, stand in a doorway, then pass under a bridge. Watch for sunlight leaking through walls and unintended exterior darkening.
+
+### [BUG-012] PARTIAL · GTA IV pedestrian deformation
+
+A clothing dictionary may carry different bone indices and bind transforms from its pedestrian fragment. The reader checks blend channels, remaps parts onto the fragment, and adjusts skinned positions, normals and tangents where poses differ. Pedestrians can fall back to generic pedestrian clips. Foot probes start with zero height offsets.
+
+**Files** `Code/Core/Graphics/DrawableReader.cs`, `Code/Core/Graphics/PedParts.cs`, `Code/Mounting/ModelFactory.cs`, `Code/Core/Animation/Movement.cs`, `Code/Gameplay/RageActor.cs`, `tests/TrackerChecks.cs`
+
+**Player check** Compare male and female pedestrians with different clothes standing, walking, turning and falling. Check the player and RDR1 as controls. Bone axis conventions are unchanged.
+
+### [BUG-013] PARTIAL · Beard attachment and secondary motion
+
+An outfit containing just one beard component prevented the other two from loading. Known slots now fill separately. Root or skull-only hair can inherit nearby facial skin weights before expressions are applied. Weighted secondary bones receive higher retention priority and react to hip movement and turns on foot and in scenes. This uses existing joints. It does not simulate fabric collisions or wind.
+
+**Files** `Code/Rdr2/Faces8.cs`, `Code/Rdr2/Rdr2People.cs`, `Code/Core/Graphics/PedParts8.cs`, `Code/Mounting/Slack.cs`, `Code/Gameplay/RageActor.cs`, `Code/Gameplay/RageCutscenePlayer.cs`, `tests/TrackerChecks.cs`
+
+**Player check** Watch the chin, lip and cheeks while speaking. Sprint, stop and turn in a coat and satchel. Check several outfits, including one without matching cloth bones.
+
+### [BUG-014] PARTIAL · Finale visuals and timeline
+
+The scene reader kept just one animation dictionary per section and could lose nested cue offsets. It now gathers every referenced dictionary, retains continuing clip times, isolates performer poses and clears the old section cache on reload. The selected insert has its own fade state and can use the configured animal for a single unidentified animated ped. The map’s existing weather and clock rules remain in use.
+
+**Files** `Code/Core/Cutscenes/YasReader.cs`, `Code/Rdr2/Rdr2Scenes.cs`, `Code/Mounting/RageGameMount.cs`, `Code/Core/Cutscenes/CutsceneDescription.cs`, `Code/Core/Cutscenes/CutsceneTimeline.cs`, `Code/Gameplay/RageCutscenePlayer.cs`, `tests/TrackerChecks.cs`
+
+**Player check** Play fin1_ext at positive and negative honor in one session. Check the animal, fades, faces, camera transitions, sky, time and return to gameplay.
+
+### [BUG-016] PARTIAL · Finale audio regression
+
+The mastered filename suppressed separate score playback even for the finale. fin1_ext and fin1_ext2 now request the existing mounted score. Recording seeks account for the time occupied by the selected insert. Other scenes retain the separate-score preference.
+
+**Files** `Code/Rdr2/Rdr2Scenes.cs`
+
+**Player check** Listen for the score, duplicated audio and dialogue sync on both sides of the insert. Check a different mastered scene for echoes.
+
+### [BUG-017] PARTIAL · Exodus in America at Fort Mercer
+
+The old route passed the mission even when scene lookup failed. The loader now checks cached name lists, reads cast metadata without loading audio, and ranks intro scenes by Bill’s identifiers, gate location and known names. Mission completion requires the scene player to report that it showed a scene. A missing or unloadable confrontation raises a mission failure with a diagnostic.
+
+**Files** `Code/Gameplay/Missions/ExodusInAmerica.cs`, `Code/Rdr1/Rdr1Mount.cs`, `Code/Core/Cutscenes/RdrCutReader.cs`, `tests/TrackerChecks.cs`
+
+**Player check** Finish the ride and approach the gate. Check the selected scene name in the console and confirm Bill appears before completion. Check Jake’s farewell still plays once.
+
+### [SUG-001] PARTIAL · Honor feedback
+
+The old notification drew a sign and had no sound trigger. A score change now requests a local sound once. The HUD searches mounted UI dictionaries for matching icons. Unrecognized assets fall back to a sign and an available menu sound. The console reports fallback use. Native names still need confirmation.
+
+**Files** `Code/Gameplay/RageSystem.cs`, `Code/Gameplay/HudSkin.cs`, `Code/Gameplay/RageArms.Screen.cs`, `Code/Core/Hud/RedDial.cs`, `Code/Rdr2/Rdr2Mount.cs`, `tests/TrackerChecks.cs`
+
+**Player check** Greet and lose honor separately. Verify the icon and sound, no repeats on redraw and no new feedback at a clamped score. Check the console for missing assets.
+
+## Release and checklist
+
+- The installer, menu and four mount messages use version 42. Release files are `Install.ps1`, `Gamemode/addons/sandbox/Code/UI/SpawnMenu/RagePage.cs`, `Code/GtaIV/Gta4Mount.cs`, `Code/GtaV/Gta5Mount.cs`, `Code/Rdr1/Rdr1Mount.cs`, `Code/Rdr2/Rdr2Mount.cs`, `README.md`, `ASTRA_CHANGELOG.md`.
+- `tests/TrackerChecks.cs` includes six new synthetic cases for close LOD transitions, clothing bind poses, cloth bone selection, insert timing, scene selection and honor icons. Beard and sidearm cases were updated. Rendering, audio output, map performance and full mission playback still require manual checks.
+- **Build and test results** are unavailable. No build, automated test command, installation, game session, screenshot or performance capture was run for this batch.
+- **Further review** should cover actual NPC bind poses, beard and garment weights, missing native honor names, the Fort Mercer scene on each release, finale timing and score, bloom intensity and room detection. No archive reader, decoder, shader, bone axis, Expressions8 or Cloth7 changes are included. [SUG-002] remains deferred.
+
+---
+
+# Historical v41 review · Based on v40 Missionsplinter
+
+The entries below describe the previous release. The v42 entries above supersede its camera, weapon wheel and other revised behavior.
 
 **Source review only.** No compilation, automated tests, game launch, screenshots or live performance measurements were performed. Testing is reserved for the owner. All player checks below are pending.
 

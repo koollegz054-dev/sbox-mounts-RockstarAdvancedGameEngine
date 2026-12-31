@@ -27,7 +27,7 @@ internal static class CutsceneTimeline
 			// Not in this section's file means it had already finished
 			if ( RageClip.Find( clips, cue.Clip ) is not { } clip ) continue;
 			known = true;
-			if ( cue.Stop > section.Start + Frame ) result.Add( new( Math.Max( file, cue.Time ) - section.Start, clip, cue.Stop - section.Start ) );
+			if ( cue.Stop > section.Start + Frame ) result.Add( new( (section.ContinuousCues ? cue.Time : Math.Max( file, cue.Time )) - section.Start, clip, cue.Stop - section.Start ) );
 		}
 		if ( !known && RageClip.Find( clips, name ) is { } only ) result.Add( new( -section.ClipStart, only ) );
 		return result;

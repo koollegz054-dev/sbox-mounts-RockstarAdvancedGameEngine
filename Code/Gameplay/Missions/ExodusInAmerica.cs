@@ -280,19 +280,12 @@ public sealed class ExodusInAmerica : RageMission
 		Print( "INTRO01_STOP_NEXT_TO_JAKE", 7.5f, "Stop your horse next to Jake." );
 		if ( !await Till( () => { Point( his.GameObject ); Ride( AboveFort, 0 ); return You.WorldPosition.Distance( his.WorldPosition ) < 9 * RageAxes.InchesPerMetre && (!Mounted || horse.Speed < 60); } ) ) return;
 		Talk.Stop();
-		// Some editions number the scenes differently. Identify the confrontation by cast.
+		// The final sequence can be indexed separately from the numbered Jake scenes.
 		var host = Host;
-		var bill = await GameTask.RunInThreadAsync( () =>
-		{
-			foreach ( var name in host.Cutscenes.Where( x => x.StartsWith( "intro01_", StringComparison.OrdinalIgnoreCase ) || x.StartsWith( "intro_01_", StringComparison.OrdinalIgnoreCase ) ).OrderByDescending( x => x == "intro01_cs03" ) )
-			{
-				var description = host.ReadCutscene( name );
-				if ( description is not null && description.Sections.SelectMany( x => x.Actors ).Any( x => x.Model?.Contains( "firstoldfriend", StringComparison.OrdinalIgnoreCase ) == true || x.Model?.Contains( "williamson", StringComparison.OrdinalIgnoreCase ) == true ) ) return name;
-			}
-			return "intro01_cs03";
-		} );
-		if ( !this.IsValid() ) return;
-		if ( !bill.Equals( "intro01_cs02", StringComparison.OrdinalIgnoreCase ) && Host.Cutscenes.Contains( "intro01_cs02", StringComparer.OrdinalIgnoreCase ) )
+		var bill = await GameTask.RunInThreadAsync( () => Core.Cutscenes.RdrCutReader.Confrontation(
+			host.Cutscenes, name => host is Rdr1.Rdr1Mount red ? red.ReadCast( name ) : host.ReadCutscene( name ), Gateway ) );
+		if ( !this.IsValid() || IsOver ) return;
+		if ( !string.Equals( bill, "intro01_cs02", StringComparison.OrdinalIgnoreCase ) && Host.Cutscenes.Contains( "intro01_cs02", StringComparer.OrdinalIgnoreCase ) )
 		{
 			Let( false );
 			await Dim( 1, 0.8f );
@@ -313,7 +306,17 @@ public sealed class ExodusInAmerica : RageMission
 		Guide.Clear();
 		Let( false );
 		await Dim( 1, 0.8f );
-		if ( !await Show( bill, 19, () => { } ) ) host.Warn( $"Fort Mercer scene '{bill}' could not be played" );
+		if ( bill is not null ) host.Say( $"Fort Mercer confrontation selected '{bill}'." );
+		if ( bill is null || !await Show( bill, 19, () => { } ) )
+		{
+			if ( !this.IsValid() || IsOver ) return;
+			host.Warn( $"Fort Mercer confrontation could not be shown ({bill ?? "no matching scene"})." );
+			Let( true );
+			await Dim( 0, 0.4f );
+			Fail( null, "The Fort Mercer confrontation could not be loaded." );
+			return;
+		}
+		if ( !this.IsValid() || IsOver ) return;
 		Let( true );
 		Pass();
 	}

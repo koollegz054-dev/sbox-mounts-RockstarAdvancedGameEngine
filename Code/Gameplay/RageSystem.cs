@@ -27,6 +27,8 @@ public sealed class RageSystem : GameObjectSystem<RageSystem>
 		Honor = Math.Clamp( before + change, -8, 8 );
 		if ( before == Honor ) return;
 		(HonorChange, HonorUntil) = (change, RealTime.Now + 2.4f);
+		if ( Sandbox.Mounting.Directory.Get( "rdr2" ) is Mounting.RageGameMount { IsMounted: true } game )
+			_ = HudSkin.Of( game ).Honor( change > 0 );
 	}
 
 	[ConVar( "rage.cutscene.separatescore", ConVarFlags.Saved, Help = "Use the separate RDR2 score even for mastered recordings that contain only dialogue and effects." )]

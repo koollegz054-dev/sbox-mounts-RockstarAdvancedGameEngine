@@ -164,10 +164,8 @@ internal sealed class RageRig( RageAxes axes, RageSkeleton skeleton, string[] na
 	/// <summary>The right hand, where a gun goes. Minus one if they have none these games know.</summary>
 	public int Hand => hand ??= new[] { "Char_R_Hand", "wrist_r_Attachment", "wrist_r", "PH_R_Hand", "SKEL_R_Hand" }.Select( skeleton.IndexOfName ).Where( x => x >= 0 ).FirstOrDefault( -1 );
 	int? hand;
-	internal int LeftHand => leftHand ??= new[] { "PH_L_Hand", "SKEL_L_Hand" }.Select( skeleton.IndexOfName ).FirstOrDefault( x => x >= 0, -1 );
-	internal int Head => head ??= new[] { "SKEL_Head", "SKEL_Neck1", "SKEL_Neck0" }.Select( skeleton.IndexOfName ).FirstOrDefault( x => x >= 0, -1 );
 	internal int Holster => holster ??= new[] { "PH_R_Holster", "PH_Holster_R", "SKEL_R_Holster", "MH_R_Holster", "SKEL_Pelvis" }.Select( skeleton.IndexOfName ).FirstOrDefault( x => x >= 0, -1 );
-	int? leftHand, head, holster;
+	int? holster;
 
 	/// <summary>Which way something goes, in degrees to the left and up.</summary>
 	internal static (float Yaw, float Pitch) Way( Vector3 v ) => (MathF.Atan2( v.y, v.x ) * (180 / MathF.PI), MathF.Atan2( v.z, MathF.Sqrt( v.x * v.x + v.y * v.y ) ) * (180 / MathF.PI));

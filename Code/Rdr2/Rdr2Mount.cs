@@ -57,7 +57,7 @@ public sealed partial class Rdr2Mount : MountRung
 
 		int Count( AssetKind kind ) => Models.Values.Count( x => x.Kind == kind );
 		Say( $"{store.Archives} archives with {store.Count} files, {Weapons.Count} weapons, {Count( AssetKind.Character )} characters, {Cutscenes.Count} cutscenes. Nothing was copied from the game" );
-		Say( $"v40 mounted in {times}" );
+		Say( $"v42 mounted in {times}" );
 		IsMounted = Models.Count > 0;
 		if ( !IsMounted ) Warn( "no models were found" );
 		return Task.CompletedTask;
@@ -100,10 +100,10 @@ public sealed partial class Rdr2Mount : MountRung
 	}
 
 	/// <summary>The files one of the game's textures can be in, the finest first.</summary>
-	IEnumerable<RageFile> TexturesOf( uint name )
+	IEnumerable<RageFile> TexturesOf( uint name, bool includeFine = true )
 	{
 		// Many have another version of themselves in a file of its own
-		if ( store.Find( RageHash.Then( name, "+hi" ), "ytd" ) is { } fine ) yield return fine;
+		if ( includeFine && store.Find( RageHash.Then( name, "+hi" ), "ytd" ) is { } fine ) yield return fine;
 		uint place;
 		lock ( places ) places.TryGetValue( name, out place );
 		if ( store.Find( place, "ytd" ) is { } shared ) yield return shared;
@@ -147,7 +147,36 @@ public sealed partial class Rdr2Mount : MountRung
 				if ( file != RedDial.File ) picture.Name = $"{file}/{picture.Name}";
 				if ( RedDial.Drawn( picture.Name ) is not null ) all.Add( picture );
 			}
+		ReadHonor( all );
 		return all;
+	}
+
+	void ReadHonor( List<RageTexture> all )
+	{
+		var found = new HashSet<string>();
+		string[] dictionaries = ["hud_honor", "honor", "hud_honor_meter", "rpg_honor", "hud_toasts", "hud_textures", "generic_textures", "menu_textures", "honor_positive", "honor_negative"];
+		foreach ( var name in dictionaries )
+		{
+			if ( found.Contains( RedDial.HonorUp ) && found.Contains( RedDial.HonorDown ) ) break;
+			if ( store.Find( name, "ytd" ) is not { } file ) continue;
+			Try( file.Name, () =>
+			{
+				using var resource = file.OpenResource();
+				foreach ( var picture in ListTextures( file, resource, copy: false ).Values )
+				{
+					if ( picture.Width < 8 || picture.Height < 8 || picture.Width > picture.Height * 2 || picture.Height > picture.Width * 2 ) continue;
+					var key = RedDial.HonorPart( picture.Name );
+					if ( key is null && name is "hud_honor" or "honor" or "rpg_honor" ) key = RedDial.HonorPart( $"honor_{picture.Name}" );
+					if ( key is null || found.Contains( key ) ) continue;
+					var icon = picture.Lend( resource.Slice( picture.Pointer, picture.Size, "honor icon" ) );
+					icon.Name = key;
+					all.Add( icon );
+					found.Add( key );
+				}
+				return true;
+			} );
+		}
+		SayOnce( found.Count == 0 ? "No honor icons found in the mounted HUD dictionaries. Using the sign fallback." : $"Mounted honor icons: {string.Join( ", ", found )}" );
 	}
 	internal override List<RageTexture> ReadMarks() => [.. PicturesOf( RedDial.CrossFile, x => x == RedDial.Cross )];
 

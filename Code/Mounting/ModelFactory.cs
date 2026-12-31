@@ -879,7 +879,9 @@ internal sealed class RageModelLoader( ModelAsset asset ) : LoaderRung3
 			if ( whole is not null ) { body.Extras = whole.Extras; parts.AddRange( Hats( mount, body, body.Lods.Count, dictionaries, actor ) ); }
 		}
 		else parts = Dress( mount, asset, DrawableReader.ReadDictionary( resource, mount.Game, asset.Name, mount.Warn, external: skeleton ), outfit );
-		skeleton ??= parts.Select( x => x.Skeleton ).FirstOrDefault( x => x is not null );
+		skeleton ??= parts.Select( x => x.Skeleton ).Where( x => x is not null ).MaxBy( x => x.Bones.Length );
+		if ( mount.Game == RageGame.GtaIv && asset.Kind == AssetKind.Character && skeleton is not null )
+			foreach ( var piece in parts.Distinct() ) PedParts.Fit( piece, skeleton );
 		if ( asset.Props is not null && skeleton is not null )
 		{
 			var props = mount.Try( asset.Props.Name, () => asset.Props.Take( r => DrawableReader.ReadDictionary( r, mount.Game, asset.Props.Stem, mount.Warn ) ), [] ).GroupBy( x => x.Hash ).ToDictionary( x => x.Key, x => x.First().Model );

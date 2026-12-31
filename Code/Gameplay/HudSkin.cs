@@ -82,6 +82,26 @@ internal sealed class HudSkin
 		_ => default
 	};
 
+	static uint[] HonorCues( string[] events ) => [.. events.SelectMany( name => new[] { name, $"{name}_MASTER", $"HUD_{name}", $"HUD_{name}_MASTER", $"UI_{name}_MASTER" } ).Select( RageHash.Of ).Distinct()];
+	static readonly uint[] gained = HonorCues( ["HONOR_GAIN", "HONOR_UP", "HONOR_POSITIVE", "HONOR_INCREASE", "HONOR_GOOD"] );
+	static readonly uint[] lost = HonorCues( ["HONOR_LOSS", "HONOR_DOWN", "HONOR_NEGATIVE", "HONOR_DECREASE", "HONOR_BAD"] );
+
+	// Called once per score change, independently of the draw loop and weapon state.
+	internal async Task Honor( bool positive )
+	{
+		var cues = positive ? gained : lost;
+		await game.Sounds.Fetch( [.. cues, clicks.Moved, clicks.Changed, clicks.Open] );
+		if ( !game.IsMounted ) return;
+		var cue = cues.FirstOrDefault( game.Sounds.Has );
+		if ( cue == 0 )
+		{
+			uint[] fallback = positive ? [clicks.Moved, clicks.Changed, clicks.Open] : [clicks.Changed, clicks.Moved, clicks.Open];
+			cue = fallback.FirstOrDefault( game.Sounds.Has );
+			game.SayOnce( cue == 0 ? "No playable honor or menu sounds found." : "No matching honor cue found. Using a mounted menu sound." );
+		}
+		if ( cue != 0 ) Play( cue, 1 );
+	}
+
 	/// <summary>The wheel has just been opened.</summary>
 	public void Opened() => Play( clicks.Open, 1 );
 	public void Click( bool moved ) => Play( moved ? clicks.Moved : clicks.Changed, game.Game == RageGame.GtaV ? 0.35f : 1 );

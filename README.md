@@ -7,9 +7,10 @@ copied or changed, and archive keys are found in your own game executable, never
 The maps come in around you as you move, and go again behind you. Cars, wagons, stagecoaches and horses can be driven and ridden,
 traffic and people can be switched on, and the law comes after you the way each game's does. Four missions can be played, see "Missions". Nothing starts one but you.
 
-**Version 40, Missionsplinter with tracker revisions.** The [review log](ASTRA_CHANGELOG.md) covers the changes, remaining gaps, and checks awaiting player testing.
+**Version 42, Missionsplinter.** The [review log](ASTRA_CHANGELOG.md) covers the changes, remaining gaps, and checks awaiting player testing.
 
-- Press **V** in GTA V or RDR2 to switch views. First person uses the character rig and the existing seat system. Dedicated first-person arms are still missing.
+- GTA V and RDR2 use the standard third-person camera. Sniper scopes still work through the normal aiming controls.
+- RDR2 has one sidearm slot at the top of the wheel. It equips a single gun in the right hand.
 - Under **Q → RAGE**, select RDR1 for **Spawn RDR1 horse**. Face a clear patch of ground. In RDR2 this page displays local honor. Use **Run + Use** to ask a civilian to follow you or dismiss them.
 - The armed civilian setting is one in six by default. Set `rage.civilian.odds` to `0` to disable this for newly encountered civilians.
 
@@ -39,7 +40,7 @@ The older GTA V, now called Legacy, isn't read yet.
 
 ## Status
 
-This is version 40, Missionsplinter. The RAGE page says so, and the console says `v40 mounted in` for each game, when it's the one running.
+The RAGE page should show version 42 and each mounted game should print `v42 mounted in` in the console.
 "Checked" below means your own files were put together by this code and drawn outside s&box, and looked right. "Simulated"
 means it ran in a small stand-in for s&box with the real map's ground and walls. Cutscenes and the player controller have worked in s&box
 since version 18, and the maps since 19. Vehicles, horses, traffic and people came in version 20. Working weapons came in version 21, and
@@ -61,7 +62,7 @@ Its guns now find their animations by the game's own list of where to look, thos
 Version 36 brought Los Santos and all of San Andreas around it: the city, the country, the sky, the haze, the grass and people in the streets, see "The map of GTA V". It hasn't been tried in s&box yet. All maps
 now take a third less memory for their models, and give back what s&box used to hold on to, see "When memory runs out". GTA IV's and RDR1's maps go through the same new code, and haven't been tried again since.
 Version 37 brought North Yankton, as it is in the prologue and as it is in Bury the Hatchet, see "North Yankton". Some 60 things in Los Santos that couldn't be seen but were in the way are gone.
-New in version 40 is Red Dead Redemption 2's map: the five states and Guarma, with its sky, fog and weather, and its cutscenes where they happen, see "The map of Red Dead Redemption 2". Arthur sees the deer or the coyote as he dies, and the lamps in that game's cutscenes come on with the shot they're for. The map hasn't been tried in s&box yet.
+Version 40 introduced the Five States and Guarma. Version 42 changes how the map streams nearby models and textures, and how the finale loads its clips and sound. The first load rebuilds the RDR2 map cache. Compare the same route on the next load with the same settings. Earlier testing notes below describe previous versions.
 Version 39 was all in the same game: music in its cutscenes, Arthur's and John's beards, hair and hands, how alive they look, and clean marks in Dead Eye. New in version 38 was that game itself, without its map, see its own part. Whoever you play as has their own game's display of how they are instead of s&box's health bar, see "How you are".
 The maps take less of the processor's time again, and what's loaded on the way is handed over in smaller pieces. After installing, Sandbox opens on Flatgrass, and `Open sbox.cmd` opens s&box at its menu with no map at all.
 "Drawn" means s&box's own renderer drew it here, without the rest of s&box.
@@ -109,8 +110,7 @@ The maps take less of the processor's time again, and what's loaded on the way i
 | What people say | Checked with the lines of the 43 voices that could be copied here, out of about a thousand | Checked with about 120 of the 673 voices |
 | Trees and grass | Part of the map | Places checked against the ground. The plants' models are only in an archive too big to check here |
 
-Also not done: first-person arms, and showing other people who you're playing as. Cutscenes play only for the person who
-starts them.
+Other players cannot see your mounted character selection. Cutscenes play only for the person who starts them.
 
 ## GTA V
 
@@ -199,8 +199,8 @@ It isn't in the zip. If the PC isn't online, put a copy of `rdr2_magic.dat` besi
 | | |
 | --- | --- |
 | Cutscenes | 638 of them. 145 were played and drawn here, the ones whose files could be copied: people in the clothes the scene gives them, hats, faces, horses, cameras, cuts, lights, subtitles and recordings. With the map open they play where they happen, and without it there's no set around them. How strong the lights look is judged by eye |
-| Cutscene music | Mastered recordings play on their own by default to avoid an echo. If a master contains dialogue and effects only, set `rage.cutscene.separatescore 1` and restart the scene. |
-| Characters | 685 of the people in it were put together here. Everyone is a body with a dozen or two pieces on it, and wears what the game's own list has them wear. Beards, long hair and braids follow the head and the shoulders. Arthur has a short beard and John stubble and longer hair, as the game keeps those apart from their clothes. In the two scenes he dies in, `fin1_ext` and `fin1_ext2`, Arthur has the face the game has for when he's ill, and no hat. What only springs move in the game, such as a coat tail in the wind, stays where the animation has it |
+| Cutscene music | The finale requests the separate score from the mounted game. Other mastered recordings play on their own by default. If another master contains dialogue and effects only, set `rage.cutscene.separatescore 1` and restart the scene. |
+| Characters | 685 of the people in it were put together here. Everyone is a body with a dozen or two pieces on it, and wears what the game's own list has them wear. Beards, long hair and braids follow the head and the shoulders. Arthur has a short beard and John stubble and longer hair, as the game keeps those apart from their clothes. In the two scenes he dies in, `fin1_ext` and `fin1_ext2`, Arthur has the face the game has for when he's ill, and no hat. Supported coat, hair and satchel bones respond to movement and turns. Cloth collisions and wind simulation remain unsupported |
 | Playing as someone | Simulated with Arthur, John, Sadie and nine others: walking, jogging, sprinting, jumping, crouching. Arthur, John and the gang each have their own walk. Sprinting takes breath, and once it's gone they jog until some is back. They look where you look, breathe, shift about while they stand, and give way when a gun kicks. The game's program works most of that out itself, so how much is judged by eye |
 | Weapons | 26: seven sidearms, twelve long guns, a hunting knife, a hatchet, a machete, throwing knives, a tomahawk, dynamite and a fire bottle. Damage, rate of fire, rounds, range, sounds and animations are the game's own. What you've put away hangs at your hip or on your back, right where your hand left it. Working the lever or the bolt is borrowed from another rifle for some of them, as those animations only move what the game's own program works out the rest from |
 | Weapon wheel | Drawn. Its paint, the drawings of the weapons, the letters and the sounds are the game's own |
@@ -211,7 +211,7 @@ It isn't in the zip. If the PC isn't online, put a copy of `rdr2_magic.dat` besi
 `rage.cutscene rdr2/wnt1_int_wagon` plays one, or pick it on the RAGE page, where you can search. Names start with the mission's, and end in `int` for how it begins, `mcs` for what's in the middle and `ext` for how it ends.
 Some to start with: `wnt1_int_wagon`, `mud1_int`, `mud4_mcs3`, `brt1_ext`, `gry1_int`, `fin1_int` and `mar8_ext`. Those with `fin` in front are the end of the story.
 
-**The wheel.** Hold **Tab**, point with the mouse and let go. In RDR2 the top left selects the off-hand pistol, the top right selects the main pistol and the top center selects both. The pair requires two different owned sidearms. Press fire repeatedly to alternate them. Reload applies to both.
+**The wheel.** Hold **Tab**, point with the mouse and let go. In RDR2 the entire top section selects one sidearm. Scroll over it to choose another. Drawing, firing and reloading use the selected weapon.
 The mouse wheel goes through all of a kind. Time goes at a fifth of its speed meanwhile, if nobody else is in your game.
 
 RDR2 still lacks ambient populations, native vehicles and riding, the bow, the lasso, gun cleaning and other people's voices.
@@ -233,7 +233,7 @@ gigabytes of files, and it was made for much better PCs than most, so expect to 
 | Doors and lamps | Doors open as on the other maps. 804 kinds of things give light, by the game's hours |
 | Cutscenes | Play right where they happen, by the hour and weather they ask for. For the ones that don't say, a few have it from their mission's name and the rest have what you've picked |
 
-**The end of the story.** `fin1_ext` contains both endings. The mount chooses one spirit-animal insert from your local `rage.honor` when the scene loads. Zero and above selects the buck, below zero selects the coyote. The required scene files must be present.
+**The end of the story.** `fin1_ext` contains both endings. The mount chooses one spirit-animal insert from your local `rage.honor` when the scene loads. Zero and above selects the buck, below zero selects the coyote. The required scene files must be present. When honor changes, the HUD looks for a matching icon and sound in the mounted game. If those resources cannot be identified, it uses a sign and tries a menu sound. The console reports missing matches.
 
 There's nobody about, no traffic, no animals and no minimap on it yet, and the police stay away.
 
@@ -526,7 +526,7 @@ powershell -ExecutionPolicy Bypass -File .\Install.ps1
 
 It looks for `sbox-public` two folders up from here, then in `Documents\Codex`, or takes `-Sbox "full path"`. It copies one file into the Sandbox addon
 (the RAGE page), builds the mount into `game/mounts/RAGE`, rebuilds the menus and starts s&box. It only says
-`Version 40 is installed.` after finding this version in what was built. What it showed is kept in
+`Version 42 is installed.` after finding this version in what was built. What it showed is kept in
 `game/logs/rage-install.log`.
 
 `-Flat -As rdr2` starts on Flatgrass as Arthur, `-Map rdr1 -As rdr1` in Armadillo as John, `-Map prologue` or `-Map hatchet` in North Yankton, and `-Play` with a cutscene's name starts in that. Add `-Samples` to also copy a few files of each game, up to 150 MB each, into `rage-samples-gtaiv.zip` and

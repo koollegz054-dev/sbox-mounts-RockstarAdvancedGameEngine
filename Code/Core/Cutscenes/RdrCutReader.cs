@@ -12,6 +12,34 @@ internal static class RdrCutReader
 {
 	public static CutsceneDescription Read( byte[] file, string name ) => Read( RbfNode.Read( file ), name );
 
+	/// <summary>Identify the Fort Mercer confrontation by cast before relying on file names.</summary>
+	internal static string Confrontation( IEnumerable<string> scenes, Func<string, CutsceneDescription> read, RVec3 gateway )
+	{
+		static bool Bill( string label ) => label is not null &&
+			(label.Contains( "firstoldfriend", StringComparison.OrdinalIgnoreCase ) ||
+			label.Contains( "williamson", StringComparison.OrdinalIgnoreCase ) ||
+			label.Split( ':' )[0].ToLowerInvariant() is "bill" or "cs_bill" or "ig_bill");
+		string chosen = null;
+		var best = 0;
+		foreach ( var name in scenes.Distinct( StringComparer.OrdinalIgnoreCase ) )
+		{
+			if ( !name.StartsWith( "intro", StringComparison.OrdinalIgnoreCase ) ||
+				name.ToLowerInvariant() is "intro_sequence_1" or "intro_sequence_2" or "intro_sequence_3" ||
+				name.Equals( "intro_01", StringComparison.OrdinalIgnoreCase ) ) continue;
+			var scene = read( name );
+			if ( scene is null || scene.Sections.Count == 0 ) continue;
+			var cast = scene.Sections.SelectMany( x => x.Actors ).Any( x => Bill( x.Model ) || Bill( x.Clip ) );
+			var near = scene.Sections.Any( x => (x.Offset - gateway).LengthSquared < 50 * 50 )
+				|| scene.Places.Any( x => (x.Offset - gateway).LengthSquared < 50 * 50 );
+			// The farewell also takes place near the fort. Only move it to the gate if Bill is in it.
+			if ( !cast && name.Equals( "intro01_cs02", StringComparison.OrdinalIgnoreCase ) ) continue;
+			var priority = name.ToLowerInvariant() switch { "intro01_cs03" or "intro_01_cs03" => 2, "intro_b_seq" => 1, _ => 0 };
+			priority += (cast ? 8 : 0) + (near ? 4 : 0);
+			if ( priority > best ) (best, chosen) = (priority, name);
+		}
+		return chosen;
+	}
+
 	/// <summary>What the numbers of a scene's events mean.</summary>
 	const int FadeOut = 20, FadeIn = 21, StopAnimating = 23, StartEffect = 24, StopEffect = 25, StartSound = 28, Say = 30, StopSaying = 31, Decal = 259, Bleed = 260, Shoot = 263;
 	/// <summary>The one that says which file its subtitles are in, among the events for loading.</summary>

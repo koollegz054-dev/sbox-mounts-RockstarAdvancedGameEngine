@@ -38,12 +38,7 @@ internal sealed partial class RageArms : IArms
 	readonly List<Happening> happenings = [];
 	readonly List<(float At, uint Sound, RageGameMount Source, Vector3 Place, float Volume)> later = [];
 
-	Arm held, wanted, partner, activePartner;
-	readonly Gunplay otherPlay = new();
-	readonly List<Happening> otherEvents = [];
-	readonly Figure leftGun;
-	Transform otherMuzzle;
-	bool offOnly, nextLeft;
+	Arm held, wanted;
 	Kit fists;
 	/// <summary>What's in their hand, and what's hanging from them.</summary>
 	readonly Figure hand, hip, back;
@@ -74,7 +69,6 @@ internal sealed partial class RageArms : IArms
 	{
 		(this.pawn, this.player, this.body, this.who) = (pawn, player, body, who);
 		(hand, hip, back) = (new( pawn.GameObject, "Weapon" ), new( pawn.GameObject, "Holster" ), new( pawn.GameObject, "Sling" ));
-		leftGun = new( pawn.GameObject, "Off-hand" );
 		foreach ( var arm in given ) (arm.Kit, arm.Worn) = (null, null);
 		eye = new DeadEye( body );
 		_ = Bare();
@@ -101,15 +95,7 @@ internal sealed partial class RageArms : IArms
 	internal static void TakeAll() => given.Clear();
 
 	/// <summary>Has them draw something, if they have it.</summary>
-	internal void Choose( Arm arm, Arm second = null, bool left = false )
-	{
-		wanted = arm;
-		partner = Second && second != arm ? second : null;
-		if ( partner != activePartner ) { activePartner = null; leftGun.Hide(); }
-		offOnly = Second && left;
-		swapping = true;
-		nextLeft = false;
-	}
+	internal void Choose( Arm arm ) { wanted = arm; swapping = true; }
 
 	void Gather()
 	{
@@ -127,8 +113,6 @@ internal sealed partial class RageArms : IArms
 		if ( owned.Count != before ) owned.Sort( ( a, b ) => (a.Spec?.Slot ?? 9).CompareTo( b.Spec?.Slot ?? 9 ) );
 		if ( held is not null && !owned.Contains( held ) ) { held = null; play.Take( null, fists?.Arms, 0, 0 ); Walk( null ); }
 		if ( wanted is not null && !owned.Contains( wanted ) ) wanted = null;
-		if ( partner is not null && (!owned.Contains( partner ) || (swapping ? wanted : held) is null) ) partner = null;
-		if ( activePartner != partner ) { activePartner = null; leftGun.Hide(); }
 		bool Holds( BaseInventoryItem item ) => player.GetComponent<BaseInventoryComponent>()?.Items.Contains( item ) == true;
 	}
 
@@ -203,7 +187,7 @@ internal sealed partial class RageArms : IArms
 		frightened -= delta;
 		flinch = flinch.LerpTo( 0, Math.Min( 1, delta * 9 ) );
 		Gather();
-		foreach ( var arm in owned.Where( x => x.Kit is null && (x == wanted || x == held || x == partner || waited > 2 && Hangs( x )) ).ToArray() ) _ = Read( arm );
+		foreach ( var arm in owned.Where( x => x.Kit is null && (x == wanted || x == held || waited > 2 && Hangs( x )) ).ToArray() ) _ = Read( arm );
 		Look();
 
 		aiming = control && Input.Down( "attack2" ) || eye.Firing;
@@ -217,29 +201,6 @@ internal sealed partial class RageArms : IArms
 		if ( order.Reload && held?.Spec is { Fuse: >= 60 } && RageMissile.SetOff( pawn.Scene, player.GameObject ) ) order = order with { Reload = false };
 		happenings.Clear();
 		var loading = play.State is Gunplay.Doing.Loading;
-		if ( !swapping && partner?.Kit is { } extra && held is not null )
-		{
-			if ( activePartner != partner )
-			{
-				activePartner = partner;
-				nextLeft = false;
-				otherMuzzle = new Transform( Chest );
-				otherPlay.Take( extra.Spec, extra.Arms, partner.Loaded, partner.Spare, fast: true );
-			}
-			// One trigger, two independent magazines, cooldowns and reloads.
-			var left = !eye.Firing && play.InHand && otherPlay.Loaded > 0 && otherPlay.State != Gunplay.Doing.Loading && (nextLeft || play.Loaded == 0 || loading);
-			if ( order.Pressed ) nextLeft = !left;
-			var offOrder = order with { Trigger = left && order.Trigger, Pressed = left && order.Pressed };
-			if ( left ) order = order with { Trigger = false, Pressed = false };
-			otherEvents.Clear();
-			otherPlay.Advance( delta, offOrder, otherEvents );
-			foreach ( var e in otherEvents )
-			{
-				if ( e.What == Happens.Shot ) Shoot( extra, otherMuzzle.Position );
-				else if ( e.What == Happens.Heard ) body.Sounds.Play( extra.Heard( body, e.Sound ), pawn.WorldPosition, 0.9f );
-			}
-			(partner.Loaded, partner.Spare) = (otherPlay.Loaded, otherPlay.Spare);
-		}
 		play.Advance( delta, order, happenings );
 		if ( !loading && play.State is Gunplay.Doing.Loading ) LeadVoice.Current?.Loads();
 		foreach ( var happening in happenings ) Do( happening );
@@ -388,12 +349,12 @@ internal sealed partial class RageArms : IArms
 	/// <summary>How hard a gun kicks.</summary>
 	internal static float Jolt( WeaponSpec spec ) => spec.Kind switch { WeaponKind.Shotgun => 2.2f, WeaponKind.Sniper => 2.4f, WeaponKind.Launcher => 1.6f, WeaponKind.Rifle => spec.Interval < 0.2f ? 0.55f : 1.6f, WeaponKind.Smg => 0.4f, _ => 0.9f };
 
-	void Shoot( Kit kit, Vector3? otherEnd = null )
+	void Shoot( Kit kit )
 	{
 		var (spec, scene) = (kit.Spec, pawn.Scene);
 		var effects = RageEffects.For( scene, kit.Source );
 		var chest = Chest;
-		var end = otherEnd ?? muzzle.Position;
+		var end = muzzle.Position;
 		// A barrel that's poking through a wall shoots the wall
 		var blocked = Blind ? default : Trace( chest, end, 0.5f );
 		var from = blocked.Hit ? chest : end;
@@ -556,7 +517,6 @@ internal sealed partial class RageArms : IArms
 		if ( shows )
 		{
 			var gun = root.ToWorld( kit.In( rig.Bone( rig.Hand ) ) );
-			if ( offOnly && !swapping ) gun = LeftPlacement( kit, gun );
 			hand.Show( kit, gun, play.Moving );
 			muzzle = kit.End( gun );
 		}
@@ -565,31 +525,13 @@ internal sealed partial class RageArms : IArms
 			hand.Hide();
 			muzzle = rig.Hand < 0 ? root : root.ToWorld( rig.Bone( rig.Hand ) );
 		}
-		if ( shows && !swapping && activePartner?.Kit is { } extra )
-		{
-			var left = LeftPlacement( extra, root.ToWorld( kit.In( rig.Bone( rig.Hand ) ) ) );
-			leftGun.Show( extra, left, otherPlay.Moving );
-			otherMuzzle = extra.End( left );
-		}
-		else leftGun.Hide();
-
-		Transform LeftPlacement( Kit gun, Transform right )
-		{
-			var index = rig.LeftHand;
-			var grip = index < 0 ? right.Position + root.Rotation.Left * 12 : root.PointToWorld( rig.Bone( index ).Position );
-			var turn = right.Rotation;
-			if ( play.Pointed && (grip - target).Length > 1 )
-				turn = Rotation.LookAt( target - grip ) * Rotation.LookAt( gun.Along ).Inverse;
-			return new Transform( grip - turn * gun.Grip.Position, turn );
-		}
-
 		// Both Red Deads' people wear their guns
 		Hang( hip, atHip, "pistol" );
 		Hang( back, onBack, "rifle" );
 		void Hang( Figure on, Arm arm, string bone )
 		{
 			var at = Second && arm is not null ? Socket( arm ) : rig.Skeleton.IndexOfName( bone );
-			if ( arm?.Kit is not { } kit || (Second ? arm.Worn : kit.Holster is { } own ? Kit.Inverse( own ) : null) is not { } hangs || at < 0 || arm == held && play.InHand || arm == activePartner || !owned.Contains( arm ) ) { on.Hide(); return; }
+			if ( arm?.Kit is not { } kit || (Second ? arm.Worn : kit.Holster is { } own ? Kit.Inverse( own ) : null) is not { } hangs || at < 0 || arm == held && play.InHand || !owned.Contains( arm ) ) { on.Hide(); return; }
 			on.Show( kit, root.ToWorld( rig.Bone( at ).ToWorld( hangs ) ) );
 		}
 		int Socket( Arm arm ) => arm.Spec?.Kind == WeaponKind.Pistol ? rig.Holster : rig.Skeleton.IndexOfName( "SKEL_Spine3" );
@@ -611,44 +553,26 @@ internal sealed partial class RageArms : IArms
 	}
 
 	void IArms.Stow() => Stow();
-	bool IArms.Both => play.InHand && (activePartner is not null || held?.Kit is { Spec.Carry: Carry.Long or Carry.Heavy });
+	bool IArms.Both => play.InHand && held?.Kit is { Spec.Carry: Carry.Long or Carry.Heavy };
 	public void Stow()
 	{
 		if ( stowed ) return;
 		stowed = true;
 		play.Drop();
-		activePartner = null;
 		eye.End();
 		Slow( false );
 		Shut();
-		hand.Hide(); leftGun.Hide(); hip.Hide(); back.Hide();
-	}
-
-	// Keep the same weapon and animated action. Move the grip towards the sight line,
-	// leaving room for the loader and the barrel to turn during the reload.
-	internal void EyeView( Vector3 origin, Rotation aim, float ads )
-	{
-		if ( stowed || held?.Kit is not { Spec.Gun: true } kit || !play.InHand ) return;
-		void Position( Figure figure, Kit model, Gunplay action, float side )
-		{
-			var reload = action.State == Gunplay.Doing.Loading;
-			var offset = Vector3.Lerp( new Vector3( 17, side * 6, -6 ), new Vector3( 15, activePartner is null ? 0 : side * 4, -2.2f ), ads );
-			var turn = aim * Rotation.From( reload ? -24 : -Math.Min( 6, flinch ), reload ? 12 * side : 0, reload ? side * 25 : 0 ) * Rotation.LookAt( model.Along ).Inverse;
-			var grip = origin + aim * offset;
-			figure.Show( model, new Transform( grip - turn * model.Grip.Position, turn ), action.Moving );
-		}
-		Position( hand, kit, play, offOnly ? 1 : -1 );
-		if ( activePartner?.Kit is { } extra ) Position( leftGun, extra, otherPlay, 1 );
+		hand.Hide(); hip.Hide(); back.Hide();
 	}
 
 	/// <summary>Whether the character can be seen, or is in the way of the view.</summary>
-	public bool Seen { set { hand.Seen = value; leftGun.Seen = value; hip.Seen = value; back.Seen = value; } }
+	public bool Seen { set { hand.Seen = value; hip.Seen = value; back.Seen = value; } }
 
 	public void Remove()
 	{
 		eye.Remove();
 		Slow( false );
 		Shut();
-		hand.Hide(); leftGun.Hide(); hip.Hide(); back.Hide();
+		hand.Hide(); hip.Hide(); back.Hide();
 	}
 }

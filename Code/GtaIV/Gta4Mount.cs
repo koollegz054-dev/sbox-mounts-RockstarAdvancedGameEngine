@@ -108,7 +108,7 @@ public sealed partial class Gta4Mount : RageGameMount
 
 		int Count( AssetKind kind ) => Models.Values.Count( x => x.Kind == kind );
 		Say( $"{archives} archives, {Count( AssetKind.Weapon )} weapons, {Count( AssetKind.Vehicle )} vehicles, {Count( AssetKind.Character )} characters, {Cutscenes.Count} cutscenes, {audio.Count} sound files. Nothing was copied or changed." );
-		Say( $"v40 mounted in {times}" );
+		Say( $"v42 mounted in {times}" );
 		IsMounted = Models.Count > 0;
 		if ( !IsMounted ) Warn( "no models were found. Run the probe in tests/ to see which archives didn't read." );
 		return Task.CompletedTask;

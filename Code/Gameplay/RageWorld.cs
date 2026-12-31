@@ -206,7 +206,7 @@ public sealed class RageWorld : Rung7
 		if ( await GameTask.RunInThreadAsync( () => mount.Try( mount.WorldName, mount.ReadWorld ) ) is not { } read || !this.IsValid() ) return;
 
 		map = read;
-		look = new WorldLook( map );
+		look = new WorldLook( map, frontier: game.Game == RageGame.Rdr2 );
 		store = new WorldStore( mount );
 		var count = map.Kinds.Length + MostPlants;
 		(states, loaded, files, reading, reach) = (new WorldState[count], new Loaded[count], new WorldFile[count], new bool[count], new float[count]);
@@ -682,7 +682,7 @@ public sealed class RageWorld : Rung7
 		if ( RealTime.Now < restUntil || busy >= MostBusy || wanted.Count == 0 || RealTime.Now < nextRead && !loading && !hurried ) return;
 		nextRead = RealTime.Now + ReadEvery;
 		var candidates = wanted.Where( x => states[x.Key] == WorldState.Missing && !reading[x.Key] && (waiting.Count < MostWaiting || x.Value <= CantWait) )
-			.OrderBy( x => x.Value ).Take( 400 ).Select( x => x.Key ).ToArray();
+			.OrderBy( x => x.Value ).Take( game.Game == RageGame.Rdr2 ? 24 * (MostBusy - busy) : 400 ).Select( x => x.Key ).ToArray();
 		// Standalone models only need their own file. Build the shared-file lookup lazily,
 		// once per dispatch, only for formats that can hold several drawables.
 		System.Linq.ILookup<string, int> batches = null;
@@ -694,7 +694,19 @@ public sealed class RageWorld : Rung7
 			if ( file is null ) { states[number] = WorldState.Hopeless; changed = true; continue; }
 			List<WorldOrder> together = [Order( number, file )];
 			reading[number] = true;
-			if ( file.Hash != 0 && (file.File.Extension is ".wdd" or ".wvd" or ".ydd") )
+			if ( game.Game == RageGame.Rdr2 && file.File.Extension == ".ydd" && number < map.Kinds.Length && map.Kinds[number].Dictionary is > 0 and var group )
+			{
+				// Resolve only siblings of a file we are about to read, never every visible dictionary.
+				foreach ( var other in candidates )
+				{
+					if ( reading[other] || other >= map.Kinds.Length || map.Kinds[other].Dictionary != group ) continue;
+					if ( FileOf( other ) is not { Hash: not 0 } sibling || sibling.File.Source != file.File.Source ) continue;
+					together.Add( Order( other, sibling ) );
+					reading[other] = true;
+					if ( together.Count == 24 ) break;
+				}
+			}
+			else if ( game.Game != RageGame.Rdr2 && file.Hash != 0 && (file.File.Extension is ".wdd" or ".wvd" or ".ydd") )
 			{
 				batches ??= candidates.Where( x => !reading[x] && x < map.Kinds.Length &&
 					(map.Kinds[x].Dictionary != 0 || game.Game is RageGame.GtaIv or RageGame.Rdr1 || files[x] is not null) )

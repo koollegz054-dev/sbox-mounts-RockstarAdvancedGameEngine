@@ -11,7 +11,7 @@ namespace RageMounts.Rdr2;
 public sealed partial class Rdr2Mount
 {
 	/// <summary>For the scene that was read last, which animations each of its parts plays and where they are.</summary>
-	(string Scene, List<(uint File, HashSet<uint> Clips)> Parts) playing;
+	(string Scene, List<Dictionary<uint, HashSet<uint>>> Parts) playing;
 	/// <summary>What that scene says of its music.</summary>
 	List<(float At, uint What)> music;
 	/// <summary>Where another scene comes in between that isn't in its recording: how far into that, and for how long.</summary>
@@ -27,21 +27,34 @@ public sealed partial class Rdr2Mount
 		("fin1_ext", 5, 0x27A0872E, "a_c_coyote_01", "meta_outfit_animal_spirit_coyote_a")
 	];
 
-	void Dream( CutsceneDescription scene, List<(uint File, HashSet<uint> Clips)> clips, Func<uint, string> modelOf )
+	void Dream( CutsceneDescription scene, List<Dictionary<uint, HashSet<uint>>> clips, Func<uint, string> modelOf )
 	{
 		// A local honor score selects just one of the optional inserts.
 		var high = Gameplay.RageSystem.Honor >= 0;
 		foreach ( var (_, after, what, animal, wears) in Dreams.Where( x => x.Scene.Equals( scene.Name, StringComparison.OrdinalIgnoreCase ) && (x.After == 3) == high ) )
 		{
-			if ( scene.Sections.Count < after || store.Find( what, "yas" ) is not { } file ) continue;
-			var (dream, more) = Try( file.Name, () => YasReader.Read( file.Read(), scene.Name, null, hash => hash == RageHash.Of( animal ) ? animal : modelOf( hash ), NamesOf ) );
+			if ( scene.Sections.Count < after || store.Find( what, "yas" ) is not { } file )
+			{
+				Warn( $"{scene.Name}: missing {animal} insert or its section boundary." );
+				continue;
+			}
+			var (dream, more) = Try( file.Name, () => YasReader.Read( file.Read(), scene.Name, null, hash => hash == RageHash.Of( animal ) ? animal : modelOf( hash ), NamesOf, keepUnnamed: true ) );
 			if ( dream is null ) continue;
+			var actors = dream.Sections.SelectMany( x => x.Actors ).ToArray();
+			if ( !actors.Any( x => string.Equals( x.Model, animal, StringComparison.OrdinalIgnoreCase ) ) )
+			{
+				// A single unlabelled animated ped in the animal insert can still use the selected outfit.
+				var anonymous = actors.Where( x => x.Model?.StartsWith( "0x" ) == true && more.Cast.TryGetValue( x.Index, out var entry ) && YasReader.IsPerson( entry ) ).ToArray();
+				if ( anonymous.Select( x => x.Index ).Distinct().Count() == 1 )
+					foreach ( var actor in anonymous ) actor.Model = animal;
+				else Warn( $"{scene.Name}: the {animal} insert has no matching animated animal." );
+			}
 			for ( var i = 0; i < dream.Sections.Count; i++ )
 			{
 				var section = dream.Sections[i];
 				section.ClipDictionary = $"{scene.Name}#{clips.Count + i}";
 				section.Recordings.Clear();
-				foreach ( var actor in section.Actors ) if ( actor.Model == animal && actor.Wears == 0 ) actor.Wears = RageHash.Of( wears );
+				foreach ( var actor in section.Actors ) if ( string.Equals( actor.Model, animal, StringComparison.OrdinalIgnoreCase ) && actor.Wears == 0 ) actor.Wears = RageHash.Of( wears );
 			}
 			clips.AddRange( more.Clips );
 			var at = after < scene.Sections.Count ? scene.Sections[after].Start : scene.Duration;
@@ -49,6 +62,13 @@ public sealed partial class Rdr2Mount
 			// The part after it happens instead, so there it's as it was at first
 			if ( after < scene.Sections.Count ) scene.Skies.Insert( scene.Skies.FindLastIndex( x => x.Start < at ) + 1, new( at, at, float.NaN, float.NaN, 0 ) );
 			pauses.Insert( 0, (heard, dream.Duration) );
+			// Explicit recording seeks also address the padded track.
+			foreach ( var part in scene.Sections.Skip( after ) )
+				for ( var i = 0; i < part.Recordings.Count; i++ )
+				{
+					var cue = part.Recordings[i];
+					if ( cue.Name == scene.Name && cue.Skip >= heard ) part.Recordings[i] = cue with { Skip = cue.Skip + dream.Duration };
+				}
 			for ( var i = 0; i < scene.Music.Count; i++ ) if ( scene.Music[i].At >= heard ) scene.Music[i] = (scene.Music[i].At + dream.Duration, scene.Music[i].What);
 			scene.Insert( dream, after );
 		}
@@ -80,6 +100,7 @@ public sealed partial class Rdr2Mount
 		foreach ( var note in scene.Notes.Take( 3 ) ) Warn( $"{name}: {note}" );
 		pauses = [];
 		Dream( scene, more.Clips, x => people.GetValueOrDefault( x )?.Name );
+		ForgetSceneClips( name );
 		lock ( mixed ) mixed.Clear();
 		lock ( sceneLock ) (playing, music) = ((name, more.Clips), scene.Music);
 		foreach ( var actor in scene.Sections.SelectMany( x => x.Actors ) ) actor.Face = Face8.In( name, actor.Model );
@@ -134,13 +155,19 @@ public sealed partial class Rdr2Mount
 	private protected override List<RageClip> ReadAll( string name )
 	{
 		if ( name.LastIndexOf( '#' ) is not (> 0 and var cut) || !int.TryParse( name.AsSpan( cut + 1 ), out var number ) ) return base.ReadAll( name );
-		uint inside;
-		HashSet<uint> wanted;
+		Dictionary<uint, HashSet<uint>> requests;
 		lock ( sceneLock )
 		{
 			if ( !name.AsSpan( 0, cut ).Equals( playing.Scene, StringComparison.OrdinalIgnoreCase ) || number >= playing.Parts.Count ) return [];
-			(inside, wanted) = playing.Parts[number];
+			requests = playing.Parts[number];
 		}
+		var result = new List<RageClip>();
+		foreach ( var (file, wanted) in requests ) result.AddRange( SectionClips( name, file, wanted ) );
+		return result;
+	}
+
+	List<RageClip> SectionClips( string name, uint inside, HashSet<uint> wanted )
+	{
 		if ( store.Find( inside, "ycd" ) is not { } file ) { Warn( $"the animations of '{name}' weren't found" ); return []; }
 		return Try( file.Name, () => file.Take( r =>
 		{
@@ -214,7 +241,9 @@ public sealed partial class Rdr2Mount
 			// so allow opting back into separate score playback on the next scene.
 			var recording = Paused( name, pcm );
 			var mastered = file.Name.EndsWith( "_mastered_only.awc", StringComparison.OrdinalIgnoreCase );
-			var made = new Recording( mastered && !Gameplay.RageSystem.SeparateScore ? recording : Scored( name, recording ), null );
+			// The finale's master has dialogue and effects. Its existing score is separate.
+			var finale = name.StartsWith( "fin1_ext", StringComparison.OrdinalIgnoreCase );
+			var made = new Recording( mastered && !finale && !Gameplay.RageSystem.SeparateScore ? recording : Scored( name, recording ), null );
 			lock ( mixed ) mixed[name] = new( made );
 			return made;
 		} );

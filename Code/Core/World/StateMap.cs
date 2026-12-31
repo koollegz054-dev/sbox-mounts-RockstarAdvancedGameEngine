@@ -77,10 +77,11 @@ internal static class StateMap
 			if ( node.Kind < 0 && children[number] == 0 ) return false;
 			var radius = node.Kind < 0 ? 1 : kinds[node.Kind].Radius * MathF.Max( node.Across, node.Up );
 			var reach = node.Reach > 0 ? node.Reach : types.GetValueOrDefault( thing.Type )?.Reach ?? 0;
-			if ( frontier ) reach = Math.Max( reach, children[number] > 0 ? 100 : Math.Clamp( radius * 30, 35, 85 ) );
+			// Respect authored visibility. Only synthesize a distance when both sources omit it.
+			if ( frontier && !(reach > 0) ) reach = children[number] > 0 ? Math.Max( 100, radius * 2 ) : Math.Clamp( radius * 30, 18, 85 );
 			node = PackedNode.Of( node.Position, node.Rotation, node.Across, node.Up, node.Kind, reach, parent[number] < 0, parent[number] >= 0 && (radius < MinorMetres || radius < larger * MinorShare) );
 			// From inside of it, what it's made of has to be there, however soon it says it gives way
-			if ( children[number] > 0 ) node.Split = PackedNode.Metres( Math.Max( thing.ChildReach, frontier ? Math.Max( 48, radius * 1.5f ) : radius * 1.1f ) );
+			if ( children[number] > 0 ) node.Split = PackedNode.Metres( Math.Max( thing.ChildReach, radius * 1.1f ) );
 			if ( children[number] > 0 && node.Kind >= 0 ) stands.Add( node.Kind );
 			return true;
 		}

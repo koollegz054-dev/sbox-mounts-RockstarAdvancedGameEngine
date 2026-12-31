@@ -10,7 +10,7 @@ param(
 	[string] $GtaV, [string] $Rdr2
 )
 $ErrorActionPreference = "Stop"
-$Version = 40
+$Version = 42
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if ( -not $Sbox ) {
 	# Beside the folder this one is in, or where it usually is when this was unzipped somewhere else

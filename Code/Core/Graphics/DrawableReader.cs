@@ -269,7 +269,7 @@ internal sealed class DrawableReader
 		var skeleton = r.U32( p + 12, "skeleton" );
 		if ( skeleton != 0 ) model.Skeleton = Skeleton( skeleton );
 		// NPC clothing often stores skin weights in the dictionary and the rig in its fragment.
-		foreach ( var (meshes, distance) in Lods( p, model.Skeleton ?? external ) )
+		foreach ( var (meshes, distance) in Lods( p, model.Skeleton ?? external, game == RageGame.GtaIv && external is not null ) )
 		{
 			foreach ( var mesh in meshes ) Crop( mesh, model.Materials );
 			model.Lods.Add( meshes );
@@ -319,7 +319,7 @@ internal sealed class DrawableReader
 		return new RageSkeleton { Bones = result };
 	}
 
-	List<(List<RageMesh> Meshes, float Distance)> Lods( uint p, RageSkeleton skeleton )
+	List<(List<RageMesh> Meshes, float Distance)> Lods( uint p, RageSkeleton skeleton, bool clothing = false )
 	{
 		var result = new List<(List<RageMesh>, float)>();
 		for ( uint i = 0; i < 4; i++ )
@@ -331,7 +331,7 @@ internal sealed class DrawableReader
 			for ( var part = 0; part < models.Length; part++ )
 			{
 				var first = meshes.Count;
-				if ( models[part] != 0 ) Model( models[part], skeleton, meshes );
+				if ( models[part] != 0 ) Model( models[part], skeleton, meshes, clothing );
 				for ( var mesh = first; mesh < meshes.Count; mesh++ ) meshes[mesh].Part = part;
 			}
 			if ( meshes.Count > 0 ) result.Add( (meshes, r.F32( p + 80 + i * 4, "lod distance" )) );
@@ -339,7 +339,7 @@ internal sealed class DrawableReader
 		return result;
 	}
 
-	void Model( uint p, RageSkeleton skeleton, List<RageMesh> output )
+	void Model( uint p, RageSkeleton skeleton, List<RageMesh> output, bool clothing )
 	{
 		var geometries = r.Array32( p + 4, "geometries", 1024 );
 		var mapping = r.U32( p + 16, "shader mapping" );
@@ -349,7 +349,7 @@ internal sealed class DrawableReader
 		for ( var i = 0; i < geometries.Length; i++ )
 		{
 			if ( geometries[i] == 0 ) continue;
-			var mesh = Geometry( geometries[i], skinned && skeleton is not null );
+			var mesh = Geometry( geometries[i], (skinned || clothing) && skeleton is not null );
 			mesh.Material = mapping == 0 ? 0 : r.U16( mapping + (uint)i * 2, "shader mapping" );
 			mesh.Bone = bone;
 			if ( mesh.Indices.Length > 0 ) output.Add( mesh );
@@ -369,7 +369,7 @@ internal sealed class DrawableReader
 		var palettePointer = r.U32( p + 56 );
 		for ( var i = 0; palettePointer != 0 && i < paletteCount; i++ ) palette[i] = r.U16( palettePointer + (uint)i * 2, "bone palette" );
 
-		var vertices = Vertices( vb, skinned, palette );
+		var vertices = Vertices( vb, ref skinned, palette );
 		return new RageMesh { Vertices = vertices, Skinned = skinned, Indices = Indices( ib, indexCount, faceCount, vertices.Length ) };
 	}
 
@@ -397,7 +397,7 @@ internal sealed class DrawableReader
 		return result.Cut( used );
 	}
 
-	Run<RageVertex> Vertices( uint p, bool skinned, ushort[] palette )
+	Run<RageVertex> Vertices( uint p, ref bool skinned, ushort[] palette )
 	{
 		int count = r.U16( p + 4, "vertex count" );
 		var stride = (int)r.U32( p + 12, "vertex stride" );
@@ -421,12 +421,16 @@ internal sealed class DrawableReader
 		}
 		if ( offsets[0] < 0 || size > stride ) throw new RageFormatException( $"vertex layout needs {size} of {stride} bytes" );
 
+		// Some component dictionaries omit the model-level skin flag. The vertex
+		// declaration still tells rigid accessories apart from weighted clothing.
+		skinned &= offsets[1] >= 0 && offsets[2] >= 0;
 		var bytes = r.Slice( data, checked( count * stride ), "vertex data" );
 		var result = Run<RageVertex>.Rent( count );
 		for ( var i = 0; i < count; i++ )
 		{
 			var v = bytes.Slice( i * stride, stride );
 			ref var o = ref result[i];
+			o = default;
 			o.Position = Element( v, offsets[0], kinds[0] ).Xyz;
 			if ( !o.Position.IsFinite ) throw new RageFormatException( $"vertex {i} has an invalid position" );
 			if ( offsets[3] >= 0 ) o.Normal = Element( v, offsets[3], kinds[3] ).Xyz;
@@ -437,7 +441,7 @@ internal sealed class DrawableReader
 			if ( offsets[7] >= 0 ) { var uv = Element( v, offsets[7], kinds[7] ); o.U2 = uv.X * 32; o.V2 = uv.Y * 32; }
 			if ( offsets[5] >= 0 && kinds[5] is 8 or 9 ) o.Over = Bytes( v, offsets[5], kinds[5] ).Item4;
 			if ( offsets[4] >= 0 && kinds[4] is 8 or 9 ) (o.R, o.G, o.B, o.A) = Bytes( v, offsets[4], kinds[4] );
-			if ( !skinned || offsets[1] < 0 || offsets[2] < 0 ) continue;
+			if ( !skinned ) continue;
 
 			(o.Weight0, o.Weight1, o.Weight2, o.Weight3) = Bytes( v, offsets[1], kinds[1] );
 			var (a, b, c, d) = Bytes( v, offsets[2], kinds[2] );

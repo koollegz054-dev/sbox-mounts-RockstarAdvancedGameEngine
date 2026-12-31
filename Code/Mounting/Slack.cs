@@ -1,5 +1,6 @@
 using RageMounts.Core;
 using RageMounts.Core.Animation;
+using RageMounts.Core.Graphics;
 
 namespace RageMounts.Mounting;
 
@@ -35,7 +36,11 @@ internal sealed class Slack
 
 	/// <summary>The arm with the gun, their back, and the arm that only hangs there, which is last to find out.</summary>
 	Spring arm = new( 24, 0.6f ), back = new( 13, 0.55f ), free = new( 8, 0.3f );
-	float breath = Random.Shared.NextSingle() * 10, rushed, previousPace;
+	float breath = Random.Shared.NextSingle() * 10, rushed;
+	float lastYaw, lastSpeed, stride;
+	Vector3 previousHip;
+	bool sampled;
+	Spring lean = new( 14, 0.51f );
 	Spring sway = new( 11, 0.62f );
 	/// <summary>How many seconds a breath takes at ease, and how much shorter it is when they've been running.</summary>
 	const float Breath = 4.2f, Rushed = 0.5f;
@@ -58,9 +63,6 @@ internal sealed class Slack
 		arm.Step( delta );
 		back.Step( delta );
 		free.Step( delta );
-		sway.Throw( Math.Clamp( busy - previousPace, -1, 1 ) );
-		previousPace = busy;
-		sway.Step( delta );
 		rushed += (Math.Clamp( busy, 0, 1 ) - rushed) * Math.Min( 1, delta * (busy > rushed ? 0.25f : 0.08f) );
 		breath += delta / (Breath * (1 - Rushed * rushed));
 	}
@@ -74,8 +76,6 @@ internal sealed class Slack
 		if ( parts?.Rig != rig ) parts = new( rig );
 		var facing = Rotation.FromYaw( rig.Chest ?? rig.Facing );
 		Vector3 left = facing.Left, ahead = facing.Forward;
-		var swing = Math.Clamp( sway.At + 0.18f * arm.At + 0.12f * rushed * MathF.Sin( breath * 27 ), -1, 1 );
-		foreach ( var (bone, amount) in parts.Loose ) rig.Turn( bone, left, swing * amount );
 
 		// In a little quicker than out
 		var phase = breath * MathF.PI * 2;
@@ -138,20 +138,49 @@ internal sealed class Slack
 	}
 	(float Yaw, float Pitch) looking;
 
+	/// <summary>Apply inertia after the authored pose. Use the actual hip displacement so seated
+	/// and cinematic movement work even when there is no locomotion controller.</summary>
+	public void Drape( RageRig rig, Transform root, float delta )
+	{
+		if ( rig.Feet != 2 || rig.Chest is not { } chest ) return;
+		if ( parts?.Rig != rig ) { parts = new( rig ); sampled = false; }
+		if ( parts.Loose.Length == 0 ) return;
+		var hips = root.PointToWorld( rig.Hips );
+		var yaw = root.Rotation.Yaw() + chest;
+		var distance = (hips - previousHip).WithZ( 0 ).Length;
+		if ( !sampled || delta > 0.15f || distance > 80 )
+		{
+			(previousHip, lastYaw, lastSpeed, sampled) = (hips, yaw, 0, true);
+			sway = new( 11, 0.62f );
+			lean = new( 14, 0.51f );
+		}
+		else if ( delta > 0 )
+		{
+			var speed = Math.Clamp( distance / (delta * 240), 0, 1 );
+			var pace = lastSpeed + (speed - lastSpeed) * Math.Min( 1, delta * 14 );
+			sway.Throw( pace - lastSpeed );
+			lean.Throw( Math.Clamp( Degrees.Wrap( yaw - lastYaw ) / 75, -0.6f, 0.6f ) );
+			stride += distance * 0.046f;
+			(previousHip, lastYaw, lastSpeed) = (hips, yaw, pace);
+			sway.Step( delta );
+			lean.Step( delta );
+		}
+		var facing = Rotation.FromYaw( chest );
+		var swing = Math.Clamp( sway.At + 0.18f * arm.At + lastSpeed * (0.3f + 0.4f * MathF.Sin( stride * 2 )), -1, 1 );
+		var tilt = Math.Clamp( lean.At + lastSpeed * 0.4f * MathF.Sin( stride ), -1, 1 );
+		foreach ( var (bone, amount) in parts.Loose )
+		{
+			rig.Turn( bone, facing.Left, swing * amount );
+			rig.Turn( bone, facing.Forward, tilt * amount );
+		}
+	}
+
 	Parts parts;
 	sealed class Parts( RageRig rig )
 	{
 		public readonly RageRig Rig = rig;
 		// Only secondary roots receive an impulse. Children already inherit that motion.
-		static float Weight( string name )
-		{
-			if ( string.IsNullOrEmpty( name ) ) return 0;
-			name = name.ToLowerInvariant();
-			if ( name.Contains( "satchel" ) ) return 5;
-			if ( name.Contains( "coat" ) || name.Contains( "jacket" ) ) return 3;
-			if ( name.Contains( "beard" ) ) return 0.6f;
-			return name.Contains( "hair" ) ? 2 : 0;
-		}
+		static float Weight( string name ) => PedParts8.Loose( name );
 		public readonly (int, float)[] Loose = [.. rig.Skeleton.Bones.Select( (b, i) => (Bone: b, Index: i) )
 			.Where( x => Weight( x.Bone.Name ) > 0 && x.Bone.Parent >= 0 && Weight( rig.Skeleton.Bones[x.Bone.Parent].Name ) == 0 )
 			.Select( x => (x.Index, Weight( x.Bone.Name )) )];

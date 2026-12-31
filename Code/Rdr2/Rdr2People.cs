@@ -174,9 +174,9 @@ public sealed partial class Rdr2Mount
 
 		RageModel[] pieces = [.. worn.Select( i => parts[i] )];
 		var whole = PedParts8.Whole( body, pieces );
-		if ( whole.IndexOfName( "SKEL_Head" ) is >= 0 and var head )
-			foreach ( var i in worn )
-				if ( Face8.IsBeard( outfit.Pieces[i] ) ) parts[i].FallbackBone = whole.Bones[head].Id;
+		var beard = worn.Where( i => Face8.IsBeard( outfit.Pieces[i] ) ).Select( i => parts[i] ).ToArray();
+		if ( beard.Length > 0 )
+			PedParts8.AttachBeard( whole, worn.Where( i => Face8.IsHead( asset.Name, outfit.Pieces[i] ) ).Select( i => parts[i] ).FirstOrDefault(), beard );
 		var rules = Try( "what's worked out about bodies", () => RulesOf( asset, outfit, worn.Select( i => outfit.Pieces[i].Drawable ) ) );
 		if ( rules is not null ) PedParts8.Settle( whole, pieces, rules );
 		var skeleton = PedParts8.Fit( pieces, whole, RageModelLoader.MostBones );

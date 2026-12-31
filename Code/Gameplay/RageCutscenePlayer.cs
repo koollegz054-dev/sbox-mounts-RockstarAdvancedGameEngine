@@ -8,6 +8,8 @@ using RageMounts.Core.Cutscenes;
 using RageMounts.Core.Graphics;
 using RageMounts.Core.Io;
 using RageMounts.Mounting;
+using Sandbox.Rendering;
+using Sandbox.Volumes;
 
 namespace RageMounts.Gameplay;
 
@@ -90,6 +92,7 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 		public Transform Root;
 		public SkinnedModelRenderer Renderer;
 		public RageRig Rig;
+		public Slack Cloth;
 		public List<TimedClip> Clips;
 		public RageClip Face;
 		/// <summary>Models to change into, when someone changes clothes or gets hurt.</summary>
@@ -270,7 +273,17 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 		if ( map is not null ) source.Say( $"'{SceneName}' plays where it happens, at {Where( first.Info.Offset )}. The map was ready for it in {(float)since:0.0} s{(map.IsThere ? "" : ", but not all of it")}" );
 		// Without this whatever the sun doesn't reach is pitch black. It takes the place of all other light from the sky though,
 		// everywhere in the scene, so not where one of the games' own skies sees to that.
-		if ( !Scene.GetAllComponents<WorldAir>().Any() ) new GameObject( GameObject, true, "Sky" ).AddComponent<AmbientLight>().Color = new Color( 0.30f, 0.34f, 0.40f );
+		if ( !Scene.GetAllComponents<WorldAir>().Any() )
+			{
+				var stage = new GameObject( GameObject, true, "Sky" );
+				stage.AddComponent<AmbientLight>().Color = new Color( 0.30f, 0.34f, 0.40f );
+				if ( source.Game == RageGame.Rdr2 && !Scene.GetAllComponents<Bloom>().Any() )
+				{
+					stage.AddComponent<PostProcessVolume>().SceneVolume = new SceneVolume { Type = SceneVolume.VolumeTypes.Infinite };
+					var glow = stage.AddComponent<Bloom>();
+					(glow.Threshold, glow.Strength, glow.SoftKnee, glow.Scatter) = (0.68f, 1.05f, 0.6f, 0.72f);
+				}
+			}
 		for ( Waits = true; Held; await Task.FrameEnd() ) if ( !this.IsValid() ) return;
 		if ( !this.IsValid() ) return;
 		Waits = false;
@@ -446,7 +459,7 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 				renderer.Model = model;
 				renderer.Enabled = true;
 			}
-			result.Performers.Add( new Performer { Info = info, Object = made, Renderer = renderer, Wears = wears, Before = old, Rig = RageRig.For( model ), Clips = timelines[info], Face = info.FaceClip is null ? null : RageClip.Find( clips, info.FaceClip ), Looks = looks } );
+			result.Performers.Add( new Performer { Info = info, Object = made, Renderer = renderer, Wears = wears, Before = old, Rig = RageRig.For( model )?.Instance(), Clips = timelines[info], Face = info.FaceClip is null ? null : RageClip.Find( clips, info.FaceClip ), Looks = looks } );
 		}
 		if ( map is not null ) await Read( "where it's seen from", () => { Survey( result ); return true; } );
 		if ( !this.IsValid() ) return null;
@@ -614,7 +627,7 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 				(one.Object, one.Renderer, one.Before) = (old.Object, old.Renderer, null);
 				one.Object.SetParent( next.Root, false );
 				// They may have changed clothes since
-				if ( one.Looks.Count > 0 && one.Renderer.Model != one.Looks[0].Model ) one.Rig = RageRig.For( one.Renderer.Model );
+				if ( one.Looks.Count > 0 && one.Renderer.Model != one.Looks[0].Model ) one.Rig = RageRig.For( one.Renderer.Model )?.Instance();
 			}
 		section.Root?.Destroy();
 		if ( next is null || next.Set != section.Set ) { section.Set?.Destroy(); return; }
@@ -900,7 +913,7 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 			if ( performer.Looks.LastOrDefault( x => x.Start <= moment ).Model is { } look && look != performer.Renderer.Model )
 			{
 				performer.Renderer.Model = look;
-				performer.Rig = RageRig.For( look );
+				performer.Rig = RageRig.For( look )?.Instance();
 			}
 			if ( performer.Rig is null )
 			{
@@ -912,6 +925,8 @@ public sealed class RageCutscenePlayer : Component, ICameraModifier
 			// Keeps the object with its bones, or it would be culled by where it was made
 			performer.Object.WorldTransform = root.ToWorld( performer.Rig.Bone( 0 ) );
 			performer.Root = root;
+			if ( source.Game == RageGame.Rdr2 && performer.Rig.Feet == 2 )
+				(performer.Cloth ??= new Slack()).Drape( performer.Rig, root, Time.Delta );
 			performer.Rig.Apply( performer.Renderer, root );
 		}
 

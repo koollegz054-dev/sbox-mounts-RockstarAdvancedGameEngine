@@ -174,7 +174,7 @@ internal enum WorldState : byte { Missing, Ready, Hopeless }
 /// Works out what to show from somewhere, and what to load first. It only does sums on the map, so it can run on another
 /// thread while the game goes on.
 /// </summary>
-internal sealed class WorldLook( WorldMap map )
+internal sealed class WorldLook( WorldMap map, bool frontier = false )
 {
 	/// <summary>How much further away than it's shown from something is loaded, so it's there in time.</summary>
 	const float Ahead = 1.2f, AheadMetres = 12;
@@ -290,20 +290,21 @@ internal sealed class WorldLook( WorldMap map )
 	bool IsAway( in WorldNode node ) => node.Kind >= 0 && map.Kinds[node.Kind].Hours is not 0 and var hours && (hours & now) == 0;
 
 	/// <param name="seen">The distance that says whether it's seen at all.</param>
-	void Visit( int index, float seen )
+	void Visit( int index, float seen, float measured = -1 )
 	{
 		var node = map.Nodes[index];
 		if ( IsAway( node ) ) return;
 		var reach = ReachOf( node );
 		var rush = Rush( node );
-		if ( seen > reach * Stretch( node, ahead ) + rush ) return;
+		if ( seen > ScaledReach( node, reach, ahead ) + rush ) return;
 
-		var own = node.Half == RVec3.Zero && node.Apart ? seen : Away( node );
+		var own = measured >= 0 ? measured : node.Half == RVec3.Zero && node.Apart ? seen : Away( node );
 		var end = SightOf( node );
 		if ( own > end + rush ) return;
 		// If the game hasn't got the simpler one, what it's made of has to do from further away
 		var spare = node.Kind >= 0 && states[node.Kind] == WorldState.Hopeless ? 2 : 1;
-		var open = opened[index] = node.Count > 0 && own < node.Split * stretch * spare * (opened[index] ? Linger : 1);
+		var split = SplitAt( node );
+		var open = opened[index] = node.Count > 0 && own < split * spare * (opened[index] ? Linger : 1);
 		var blind = IsBlind( node );
 		if ( blind ) Blind++;
 		if ( open )
@@ -312,20 +313,21 @@ internal sealed class WorldLook( WorldMap map )
 			if ( node.Kind < 0 || blind || Complete( node, own ) ) { Inside( node, own ); return; }
 			Late++;
 		}
-		else if ( node.Count > 0 && own < node.Split * ahead + rush ) Prepare( node, own, Later );
+		else if ( node.Count > 0 && own < split * Ahead + rush ) Prepare( node, own, Later );
 
 		if ( node.Kind < 0 || blind ) return;
 
 		var state = states[node.Kind];
+		var visibleReach = ScaledReach( node, reach, stretch );
 		// Right next to it there's no point in loading what's only for a distance
-		if ( !open || own > node.Split * stretch * 0.6f ) Want( node, own, own > end || seen > reach * Stretch( node, stretch ) ? Later : 1 );
-		if ( state == WorldState.Ready && own < end * (visible[index] ? Linger : 1) && seen < reach * Stretch( node, stretch ) * (visible[index] ? Linger : 1) )
+		if ( !open || own > split * 0.6f ) Want( node, own, own > end || seen > visibleReach ? Later : 1 );
+		if ( state == WorldState.Ready && own < end * (visible[index] ? Linger : 1) && seen < visibleReach * (visible[index] ? Linger : 1) )
 		{
 			Shown.Add( index );
 			if ( open ) Prepare( node, own, Pressing );
 		}
 		else if ( open ) Inside( node, own );
-		else if ( state == WorldState.Missing && own < end && seen < reach * Stretch( node, stretch ) ) Gaps++;
+		else if ( state == WorldState.Missing && own < end && seen < visibleReach ) Gaps++;
 	}
 
 	/// <summary>Whether it's one of the simpler models that the city says can't be seen from here.</summary>
@@ -367,9 +369,31 @@ internal sealed class WorldLook( WorldMap map )
 
 	float ReachOf( in WorldNode node ) => node.Kind < 0 ? node.Reach : MathF.Min( node.Reach, map.Kinds[node.Kind].Limit );
 
+	// Protect near components only. Distant and standalone props retain their authored range.
+	float ScaledReach( in WorldNode node, float reach, float detail )
+	{
+		var range = reach * Stretch( node, detail );
+		if ( !frontier || node.Apart || node.Kind < 0 || node.Minor ) return range;
+		var near = node.Half == RVec3.Zero ? node.Radius + 10 : 10;
+		return Math.Max( range, Math.Min( near, map.Kinds[node.Kind].Limit ) );
+	}
+
+	// An RDR2 building can be dozens of metres across. Adaptive detail must not
+	// shrink the switch inside the building, leaving a proxy in front of the camera.
+	float SplitAt( in WorldNode node ) => frontier && node.Count > 0 && node.Kind >= 0
+		? MathF.Max( node.Split * stretch, node.Half == RVec3.Zero ? node.Radius + 14 : 14 ) : node.Split * stretch;
+
+	float ChildDistance( in WorldNode child, float own, float away ) => child.Apart ? away : frontier ? MathF.Min( own, away ) : own;
+
 	void Inside( in WorldNode node, float own )
 	{
-		for ( var i = node.First; i < node.First + node.Count; i++ ) Visit( i, map.Nodes[i].Apart ? Away( map.Nodes[i] ) : own );
+		for ( var i = node.First; i < node.First + node.Count; i++ )
+		{
+			var child = map.Nodes[i];
+			if ( !frontier && !child.Apart ) { Visit( i, own ); continue; }
+			var away = Away( child );
+			Visit( i, ChildDistance( child, own, away ), away );
+		}
 	}
 
 	/// <summary>Whether everything in it that should be seen from here can be.</summary>
@@ -381,9 +405,9 @@ internal sealed class WorldLook( WorldMap map )
 			if ( child.Minor || child.Kind < 0 || states[child.Kind] != WorldState.Missing || IsAway( child ) ) continue;
 			var away = Away( child );
 			// Nothing past any of this is ever loaded, so waiting for it would be forever
-			if ( (child.Apart ? away : own) >= ReachOf( child ) * Stretch( child, stretch ) || away >= SightOf( child ) || child.Radius < away * Slight ) continue;
+			if ( ChildDistance( child, own, away ) >= ScaledReach( child, ReachOf( child ), stretch ) || away >= SightOf( child ) || child.Radius < away * Slight ) continue;
 			// The ones inside it will do if they're all there already
-			var opens = child.Count > 0 && away < child.Split * stretch * (opened[i] ? Linger : 1);
+			var opens = child.Count > 0 && away < SplitAt( child ) * (opened[i] ? Linger : 1);
 			if ( opens ? Complete( child, away ) : IsBlind( child ) ) continue;
 			return false;
 		}
@@ -398,11 +422,11 @@ internal sealed class WorldLook( WorldMap map )
 			var child = map.Nodes[i];
 			if ( IsAway( child ) ) continue;
 			var away = Away( child );
-			var distance = child.Apart ? away : own;
+			var distance = ChildDistance( child, own, away );
 			var rush = Rush( child );
-			if ( distance > ReachOf( child ) * Stretch( child, ahead ) + rush || away > SightOf( child ) + rush ) continue;
-			if ( child.Kind >= 0 && !IsBlind( child ) ) Want( child, distance, distance > ReachOf( child ) * Stretch( child, stretch ) ? Later : soon );
-			if ( child.Count > 0 && away < child.Split * stretch * (opened[i] ? Linger : 1) ) Prepare( child, away, soon );
+			if ( distance > ScaledReach( child, ReachOf( child ), ahead ) + rush || away > SightOf( child ) + rush ) continue;
+			if ( child.Kind >= 0 && !IsBlind( child ) ) Want( child, distance, distance > ScaledReach( child, ReachOf( child ), stretch ) ? Later : soon );
+			if ( child.Count > 0 && away < SplitAt( child ) * (opened[i] ? Linger : 1) ) Prepare( child, away, soon );
 		}
 	}
 

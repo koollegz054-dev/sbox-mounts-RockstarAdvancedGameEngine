@@ -9,7 +9,7 @@ internal sealed partial class RageArms
 {
 	static readonly Color RedInk = new( 0.72f, 0.07f, 0.06f ), Paper = new( 0.93f, 0.91f, 0.87f );
 
-	/// <summary>The wheel, painted in black, with what they've got in its eight places.</summary>
+	/// <summary>The wheel, painted in black, with what they've got in its six places.</summary>
 	void Rose( Painter painter, Vector2 size )
 	{
 		if ( Skin is not { Known: true } skin ) return;
@@ -37,12 +37,6 @@ internal sealed partial class RageArms
 					painter.Texture( stroke, new Rect( RedDial.StrokeAt * scale - stroke.Width / 2f, -stroke.Height / 2f, stroke.Width, stroke.Height ), Fade( RedInk ) );
 				}
 			}
-			if ( i is RedDial.Hip or RedDial.Pair or RedDial.OffHand )
-			{
-				var (a, b) = RedDial.Place( i );
-				var caption = i == RedDial.Pair ? "DUAL" : i == RedDial.Hip ? "MAIN" : "OFF-HAND";
-				Word( painter, skin, caption, middle.x + a * scale, middle.y + (b - 47) * scale, 14 * scale, 0, Fade( on ? Color.White : Paper, here.Length == 0 ? 0.4f : 1 ) );
-			}
 			if ( here.Length == 0 ) continue;
 			// All of them, so the next one there doesn't have to be waited for
 			foreach ( var other in here ) _ = Drawing( other );
@@ -52,12 +46,6 @@ internal sealed partial class RageArms
 			if ( Drawing( arm ) is { } icon )
 			{
 				var wide = RedDial.Size( i ) * scale * (on ? 1.08f : 1);
-				if ( i == RedDial.Pair && Drawing( Shown( RedDial.OffHand ) ) is { } second )
-				{
-					wide *= 0.52f;
-					painter.Texture( second.Picture, new Rect( at.x - wide, at.y - wide * 0.25f, wide, wide * 0.5f ), tint );
-					at.x += wide * 0.5f;
-				}
 				// Only its own have room around them for all to be as long as they are
 				if ( arm is not null && arm.Source.Game != RageGame.Rdr2 ) wide *= 0.85f;
 				var high = wide * icon.Picture.Height / icon.Picture.Width;
@@ -70,7 +58,7 @@ internal sealed partial class RageArms
 		var (all, now) = (In( slot ), Shown( slot ));
 		if ( all.Length == 0 ) return;
 		var line = middle.y;
-		foreach ( var part in Broken( slot == RedDial.Pair ? "Dual wield" : now?.Spec?.Title ?? "Fists" ) ) { Word( painter, skin, part, middle.x, line, RedDial.NameTall * scale, 0, Fade( Color.White ) ); line += RedDial.NameTall * 1.5f * scale; }
+		foreach ( var part in Broken( now?.Spec?.Title ?? "Fists" ) ) { Word( painter, skin, part, middle.x, line, RedDial.NameTall * scale, 0, Fade( Color.White ) ); line += RedDial.NameTall * 1.5f * scale; }
 		if ( now?.Spec is { Melee: false } held ) { Word( painter, skin, Told( held, Left( now ) ), middle.x, line + 6 * scale, RedDial.CountTall * 1.2f * scale, 0, Fade( Paper, 0.85f ) ); line += 34 * scale; }
 		if ( all.Length < 2 ) return;
 		line += 16 * scale;
@@ -122,7 +110,6 @@ internal sealed partial class RageArms
 			bottom += 30 * scale;
 			var (loaded, spare) = Left( arm );
 			var rest = spec.Gun ? $" / {spare}" : "";
-			if ( activePartner is { } other ) rest += $"    +    {other.Loaded} / {other.Spare}";
 			Word( painter, skin, rest, right, bottom, 17 * scale, -1, Paper.WithAlpha( 0.75f ) );
 			// Red once there's none
 			Word( painter, skin, spec.Gun ? $"{loaded}" : $"{loaded + spare}", right - Wide( skin, rest, 17 * scale ), bottom, 22 * scale, -1, loaded == 0 ? RedInk.Lighten( 0.25f ) : Color.White );

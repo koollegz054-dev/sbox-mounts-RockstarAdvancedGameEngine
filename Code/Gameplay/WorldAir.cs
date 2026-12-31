@@ -38,6 +38,7 @@ public sealed class WorldAir : Rung7
 	Fog fog;
 	ColorAdjustments picture;
 	Tonemapping lens;
+	Bloom bloom;
 	/// <summary>How the game makes a picture of it all, or null if that couldn't be set up.</summary>
 	Material curve;
 	/// <summary>The sky's material, twice. s&amp;box only takes in a new picture to light things by along with another material.</summary>
@@ -85,6 +86,7 @@ public sealed class WorldAir : Rung7
 		sky = Scene.GetAllComponents<SkyBox2D>().FirstOrDefault();
 		fog = Scene.GetAllComponents<Fog>().FirstOrDefault( x => x.GameObject.Name == "Air" );
 		picture = Scene.GetAllComponents<ColorAdjustments>().FirstOrDefault( x => x.GameObject.Name == "Air" );
+		bloom = Scene.GetAllComponents<Bloom>().FirstOrDefault( x => x.GameObject.Name == "Air" );
 		lens = Scene.GetAllComponents<Tonemapping>().FirstOrDefault( x => x.GameObject.Name == "Air" );
 	}
 
@@ -185,14 +187,31 @@ public sealed class WorldAir : Rung7
 			if ( Scene.Camera is { } camera && camera.IsValid() && RageWorld.Current is { Ready: true } world && world.Host == game )
 			{
 				var eye = camera.WorldPosition;
-				var here = game.Axes.FromPosition( new( eye.x, eye.y, eye.z ) );
-				foreach ( var building in world.Map.Rooms )
+				// Most exterior probes miss immediately. Mesh roofs can be single-sided.
+				var above = eye + Vector3.Up * (14 * RageAxes.InchesPerMetre);
+				bool Blocked( Vector3 a, Vector3 b )
 				{
-					var d = here - building.Middle;
-					if ( MathF.Abs( d.X ) > building.Half.X || MathF.Abs( d.Y ) > building.Half.Y || MathF.Abs( d.Z ) > building.Half.Z ) continue;
-					var roof = Scene.Trace.Ray( eye + Vector3.Up * 480, eye ).WithTag( "world" ).Run();
-					if ( roof.Hit && !roof.StartedSolid ) inside = 1;
-					break;
+					var hit = Scene.Trace.Ray( a, b ).WithTag( "world" ).Run();
+					return hit.Hit && !hit.StartedSolid;
+				}
+				if ( Blocked( eye, above ) || Blocked( above, eye ) )
+				{
+					var here = game.Axes.FromPosition( new( eye.x, eye.y, eye.z ) );
+					foreach ( var building in world.Map.Rooms )
+					{
+						var d = here - building.Middle;
+						if ( MathF.Abs( d.X ) > building.Half.X || MathF.Abs( d.Y ) > building.Half.Y || MathF.Abs( d.Z ) > building.Half.Z ) continue;
+						inside = 1;
+						break;
+					}
+					// Rooms without a bounds entry still have walls. Avoid darkening open bridges and awnings.
+					if ( inside == 0 )
+					{
+						var across = Vector3.Right * (10 * RageAxes.InchesPerMetre);
+						var along = Vector3.Forward * (10 * RageAxes.InchesPerMetre);
+						int Wall( Vector3 by ) => Blocked( eye, eye + by ) ? 1 : 0;
+						if ( Wall( across ) + Wall( -across ) + Wall( along ) + Wall( -along ) >= 3 ) inside = 1;
+					}
 				}
 			}
 		}
@@ -256,7 +275,12 @@ public sealed class WorldAir : Rung7
 
 	void Show( Mood mood, float sight )
 	{
-		sun.LightColor = Tint( mood.Light ) * (1 - room * 0.84f);
+		sun.LightColor = Tint( mood.Light ) * (1 - room * 0.94f);
+		if ( bloom.IsValid() )
+		{
+			bloom.Strength = 1.05f - 0.37f * room;
+			bloom.Threshold = 0.68f - 0.16f * Dark( mood );
+		}
 		// All of the shadows have to be drawn again whenever it moves
 		var way = Plain( mood.LightWay );
 		if ( Vector3.Dot( way, shining ) < 0.99997f ) { shining = way; sun.WorldRotation = Rotation.LookAt( -way ); }
@@ -270,7 +294,7 @@ public sealed class WorldAir : Rung7
 		}
 		if ( curve is not null && lens.IsValid() )
 		{
-			curve.Set( "g_flExposure", mood.Exposure * (1 - room * 0.2f) );
+			curve.Set( "g_flExposure", mood.Exposure * (1 - room * 0.3f) );
 			curve.Set( "g_flWhite", mood.White );
 			last = mood;
 			Colour();
@@ -287,7 +311,7 @@ public sealed class WorldAir : Rung7
 			current = 1 - current;
 			var old = cubes[current];
 			litRoom = room;
-			cubes[current] = Ambience( mood, 1 - room * 0.57f );
+			cubes[current] = Ambience( mood, 1 - room * 0.79f );
 			materials[current].Set( "g_tSkyTexture", cubes[current] );
 			// The other one still shows the one before this, and this was the one before that
 			old?.Dispose();

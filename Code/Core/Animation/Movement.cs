@@ -297,7 +297,7 @@ internal sealed class MoveSet
 	/// <param name="style">What GTA IV's or V's list of people says this one moves like.</param>
 	/// <param name="carry">What they have in their hands.</param>
 	public static (string File, string Prefix)[] Files( RageGame game, string style, bool woman, bool lead, Carry carry = Carry.Nothing ) => game == RageGame.Rdr2 ? [] : game == RageGame.GtaV ? Five( style, woman ) : carry != Carry.Nothing ? Armed( game, style, woman, carry ) : game == RageGame.GtaIv
-		? [.. new[] { style, woman ? "move_f@generic" : null, "move_player", "jump_std", "climb_std", "playidles_std" }.Where( x => !string.IsNullOrEmpty( x ) ).Distinct( StringComparer.OrdinalIgnoreCase ).Select( x => (x, "") )]
+		? [.. new[] { style, woman ? "move_f@generic" : null, !lead ? "move_m@generic" : null, "move_player", "jump_std", "climb_std", "playidles_std" }.Where( x => !string.IsNullOrEmpty( x ) ).Distinct( StringComparer.OrdinalIgnoreCase ).Select( x => (x, "") )]
 		: woman ? [("fema", "fema_"), ("fema_idl0", "fema_"), ("gent", "gent_")]
 		: lead ? [("gent", "gent_"), ("gent_idl0", "gent_")] : [("gped", "gped_"), ("gped_idl0", "gped_"), ("gent", "gent_")];
 

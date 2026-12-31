@@ -64,7 +64,7 @@ public sealed partial class Gta5Mount : MountRung
 
 		int Count( AssetKind kind ) => Models.Values.Count( x => x.Kind == kind );
 		Say( $"{store.Archives} archives with {store.Count} files, {Weapons.Count} weapons, {Count( AssetKind.Character )} characters, {Cutscenes.Count} cutscenes. Nothing was copied from the game" );
-		Say( $"v40 mounted in {times}" );
+		Say( $"v42 mounted in {times}" );
 		IsMounted = Models.Count > 0;
 		if ( !IsMounted ) Warn( "no models were found" );
 		return Task.CompletedTask;

@@ -113,7 +113,7 @@ public sealed partial class Rdr2Mount
 		}
 	}
 
-	void CloseMap() { lock ( mapLock ) (types, lamps, parents, noGround, mapOpen) = (null, null, null, null, false); lock ( worldLock ) (world, plants) = (null, null); }
+	void CloseMap() { lock ( worldPictures ) worldPictures.Clear(); lock ( mapLock ) (types, lamps, parents, noGround, mapOpen) = (null, null, null, null, false); lock ( worldLock ) (world, plants) = (null, null); }
 
 	Dictionary<uint, uint> ReadParents()
 	{
@@ -167,7 +167,7 @@ public sealed partial class Rdr2Mount
 
 	// ---- What's where
 
-	string SavedAs( string what ) => $"rage:{Ident}:{what}:v2:{Open.File}:{store.Mark:x16}";
+	string SavedAs( string what ) => $"rage:{Ident}:{what}:v3:{Open.File}:{store.Mark:x16}";
 
 	internal override WorldMap ReadWorld()
 	{
@@ -302,7 +302,7 @@ public sealed partial class Rdr2Mount
 	{
 		var file = kind.Dictionary != 0 ? store.Find( kind.Dictionary, "ydd" ) : null;
 		file ??= store.Find( kind.Hash, kind.Form == 1 ? "yft" : "ydr" ) ?? store.Find( kind.Hash, kind.Form == 1 ? "ydr" : "yft" );
-		return file is null ? null : new( file, kind.Hash, [.. PicturesFor( kind.Textures != 0 ? kind.Textures : kind.Hash ).DistinctBy( f => f.Source )] ) { Tint = kind.Tint, Lights = LampsOf( kind.Hash ) };
+		return file is null ? null : new( file, kind.Hash, WorldPictures( kind.Textures != 0 ? kind.Textures : kind.Hash ) ) { Tint = kind.Tint, Lights = LampsOf( kind.Hash ) };
 	}
 
 	IReadOnlyList<RageLight> LampsOf( uint model )
@@ -314,7 +314,19 @@ public sealed partial class Rdr2Mount
 		}
 	}
 
-	internal override IEnumerable<RageFile> PicturesOf( string name ) => TexturesOf( HashOf( name ) );
+	readonly Dictionary<uint, RageFile[]> worldPictures = [];
+	RageFile[] WorldPictures( uint name )
+	{
+		lock ( worldPictures ) if ( worldPictures.TryGetValue( name, out var files ) ) return files;
+		var made = PicturesFor( name ).DistinctBy( f => f.Source ).ToArray();
+		lock ( worldPictures ) return worldPictures[name] = made;
+	}
+
+	internal override (RageFile Fine, RageFile[] Other) PicturesOf( string name )
+	{
+		var hash = HashOf( name );
+		return (store.Find( RageHash.Then( hash, "+hi" ), "ytd" ), [.. TexturesOf( hash, includeFine: false ).DistinctBy( x => x.Source )]);
+	}
 
 	/// <summary>The texture dictionaries a piece of the map can take from, its own first.</summary>
 	IEnumerable<RageFile> PicturesFor( uint name )
@@ -445,7 +457,7 @@ public sealed partial class Rdr2Mount
 			if ( !had ) lock ( mapLock ) types = null;
 		}
 		var (textures, kind) = grown.GetValueOrDefault( name );
-		return (store.Find( name, kind == 1 ? "yft" : "ydr" ) ?? store.Find( name, kind == 1 ? "ydr" : "yft" )) is { } file ? new( file, name, [.. PicturesFor( textures != 0 ? textures : name )] ) : null;
+		return (store.Find( name, kind == 1 ? "yft" : "ydr" ) ?? store.Find( name, kind == 1 ? "ydr" : "yft" )) is { } file ? new( file, name, WorldPictures( textures != 0 ? textures : name ) ) : null;
 	}
 	Dictionary<uint, (uint Textures, int Kind)> grown;
 

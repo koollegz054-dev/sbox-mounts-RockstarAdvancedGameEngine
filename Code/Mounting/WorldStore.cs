@@ -203,7 +203,41 @@ internal sealed class WorldStore( RageGameMount mount )
 	readonly object gate = new();
 	readonly Dictionary<string, WorldTexture> textures = [];
 	/// <summary>The names in each texture file that's been opened, so it needn't be again just to see what's in it.</summary>
-	readonly Dictionary<string, Dictionary<string, long>> contents = [];
+	readonly Dictionary<string, PictureIndex> contents = [];
+
+	sealed class PictureIndex
+	{
+		internal readonly Dictionary<string, long> Areas = new( StringComparer.OrdinalIgnoreCase );
+		Dictionary<uint, string> aliases;
+		internal bool Numbered;
+
+		// Only index hashes for dictionaries that actually receive a hashed lookup.
+		internal string Resolve( string name, bool frontier )
+		{
+			if ( !frontier || Areas.ContainsKey( name ) ) return name;
+			if ( name.StartsWith( "0x", StringComparison.OrdinalIgnoreCase ) && uint.TryParse( name.AsSpan( 2 ), System.Globalization.NumberStyles.HexNumber, null, out var hash ) )
+			{
+				lock ( this )
+				{
+					if ( aliases is null )
+					{
+						aliases = [];
+						foreach ( var key in Areas.Keys ) aliases.TryAdd( RageHash.Of( key ), key );
+					}
+					return aliases.GetValueOrDefault( hash, name );
+				}
+			}
+			return Numbered ? $"0x{RageHash.Of( name ):x8}" : name;
+		}
+	}
+	readonly Dictionary<string, (RageFile Fine, RageFile[] Other)> pictures = new( StringComparer.OrdinalIgnoreCase );
+
+	(RageFile Fine, RageFile[] Other) Pictures( string name )
+	{
+		lock ( gate ) if ( pictures.TryGetValue( name, out var cached ) ) return cached;
+		var found = mount.PicturesOf( name );
+		lock ( gate ) return pictures[name] = found;
+	}
 	readonly Dictionary<string, Opened> opened = [];
 	readonly LinkedList<string> order = new();
 	long decoded;
@@ -360,7 +394,17 @@ internal sealed class WorldStore( RageGameMount mount )
 		result.Radius = bounds.Size.Length / 2 / RageAxes.InchesPerMetre;
 		var levels = result.Parts.Max( x => x.Lod );
 		for ( var i = 0; i < levels; i++ )
-			result.Switches.Add( one.Plant ? Math.Clamp( result.Radius * 11, 18, 70 ) * (i == 0 ? 1 : 3) : parts[0].LodDistances.ElementAtOrDefault( i ) is > 0 and var distance ? distance : 9999 );
+		{
+			var at = one.Plant ? Math.Clamp( result.Radius * 11, 18, 70 ) * (i == 0 ? 1 : 3)
+				: parts[0].LodDistances.ElementAtOrDefault( i ) is > 0 and var distance ? distance : 9999;
+			if ( mount.Game == RageGame.Rdr2 && !one.Plant )
+			{
+				// This is the drawable's own switch, separate from its map parent.
+				var near = Math.Clamp( result.Radius * 1.25f + 10, 14, 80 );
+				at = Math.Max( at, i == 0 ? near : result.Switches[i - 1] + 1 );
+			}
+			result.Switches.Add( at );
+		}
 		result.Bytes = result.Parts.Sum( x => x.Corners.Count * (long)WorldVertex.Bytes + x.GroundCorners.Count * (long)WorldGroundVertex.Bytes + x.Indices.Count * 4L );
 		return result;
 	}
@@ -373,31 +417,46 @@ internal sealed class WorldStore( RageGameMount mount )
 		RageFile from = own?.Data is not null ? file.File : null;
 		long area = from is null ? 0 : own.Area;
 		var compare = mount.Game is RageGame.Rdr1 or RageGame.Rdr2;
-		// Keep just the dimensions in the index. Pixel data stays in the bounded file cache.
+		var size = RageTexture.Most > 0 ? $"|{RageTexture.Most}" : "";
+		var suffix = mask is { } m ? $"|{name.ToLowerInvariant()}{size}|{m.X:0.0},{m.Y:0.0},{m.Z:0.0}" : $"|{name.ToLowerInvariant()}{size}";
+		// A dedicated +hi dictionary can answer the request on its own. Read it while
+		// it's hot instead of evicting it by opening the whole chain of parent dictionaries.
+		RageFile[] extra = [];
+		if ( mount.Game == RageGame.Rdr2 )
+		{
+			var direct = Pictures( name );
+			if ( direct.Fine is { } fine && AreaOf( fine ) > area && ReadFrom( fine ) is { } high ) return high;
+			extra = direct.Other;
+		}
 		if ( compare || from is null )
 			foreach ( var dictionary in file.Textures )
 			{
 				Consider( dictionary );
 				if ( !compare && from is not null ) break;
 			}
-		if ( mount.Game == RageGame.Rdr2 )
-			foreach ( var dictionary in mount.PicturesOf( name ) ) Consider( dictionary );
+		foreach ( var dictionary in extra ) Consider( dictionary );
+
+		long AreaOf( RageFile dictionary )
+		{
+			var index = Sizes( dictionary );
+			return index.Areas.GetValueOrDefault( index.Resolve( name, mount.Game == RageGame.Rdr2 ) );
+		}
 
 		void Consider( RageFile dictionary )
 		{
-			var pixels = Sizes( dictionary ).GetValueOrDefault( name );
+			if ( dictionary.Source == from?.Source ) return;
+			var pixels = AreaOf( dictionary );
 			if ( pixels > area ) (from, area) = (dictionary, pixels);
 		}
 
 		if ( from is null ) { mount.Missing( name, model.Name ); return null; }
-		// Things that are only seen from afar have smaller ones, which others can't use
-		var size = RageTexture.Most > 0 ? $"|{RageTexture.Most}" : "";
-		var suffix = mask is { } m ? $"|{name.ToLowerInvariant()}{size}|{m.X:0.0},{m.Y:0.0},{m.Z:0.0}" : $"|{name.ToLowerInvariant()}{size}";
 		if ( ReadFrom( from ) is { } first ) return first;
 		// A split dictionary may have a valid header but an unavailable pixel stream.
 		if ( own?.Data is not null && from != file.File && ReadFrom( file.File ) is { } fallback ) return fallback;
 		foreach ( var dictionary in file.Textures )
-			if ( dictionary != from && Sizes( dictionary ).ContainsKey( name ) && ReadFrom( dictionary ) is { } next ) return next;
+			if ( dictionary != from && AreaOf( dictionary ) > 0 && ReadFrom( dictionary ) is { } next ) return next;
+		foreach ( var alternative in extra )
+			if ( alternative != from && AreaOf( alternative ) > 0 && ReadFrom( alternative ) is { } last ) return last;
 		mount.Missing( name, model.Name );
 		return null;
 
@@ -412,12 +471,16 @@ internal sealed class WorldStore( RageGameMount mount )
 				// The one in the model stays as it is, as this one lets go of its pixels once they're on the graphics card
 				if ( own.Data is not null ) made = mask is { } channels ? TextureMask.Extract( own, channels, own.Data ) : own.Borrow( own.Pixels );
 			}
-			else Open( candidate, ( resource, list ) =>
+			else
 			{
-				if ( list.GetValueOrDefault( name )?.Sized() is not { } found ) return;
-				var pixels = resource.Slice( found.Pointer, found.Size, "texture data" );
-				made = mask is { } channels ? TextureMask.Extract( found, channels, pixels.ToArray() ) : found.Borrow( pixels );
-			} );
+				var actual = Sizes( candidate ).Resolve( name, mount.Game == RageGame.Rdr2 );
+				Open( candidate, ( resource, list ) =>
+				{
+					if ( list.GetValueOrDefault( actual )?.Sized() is not { } found ) return;
+					var pixels = resource.Slice( found.Pointer, found.Size, "texture data" );
+					made = mask is { } channels ? TextureMask.Extract( found, channels, pixels.ToArray() ) : found.Borrow( pixels );
+				} );
+			}
 			if ( made is null ) return null;
 			lock ( gate )
 			{
@@ -435,15 +498,19 @@ internal sealed class WorldStore( RageGameMount mount )
 		}
 	}
 
-	Dictionary<string, long> Sizes( RageFile file )
+	PictureIndex Sizes( RageFile file )
 	{
 		lock ( gate ) if ( contents.TryGetValue( file.Source, out var known ) ) return known;
-		Dictionary<string, long> names = new( StringComparer.OrdinalIgnoreCase );
+		var names = new PictureIndex();
 		Open( file, ( _, list ) =>
 		{
-			foreach ( var (key, picture) in list ) names[key] = picture.Area;
+			foreach ( var (key, picture) in list )
+			{
+				names.Areas[key] = picture.Area;
+				if ( key.StartsWith( "0x", StringComparison.OrdinalIgnoreCase ) ) names.Numbered = true;
+			}
 		} );
-		if ( names.Count == 0 ) return names;
+		if ( names.Areas.Count == 0 ) return names;
 		lock ( gate ) return contents[file.Source] = names;
 	}
 
@@ -613,6 +680,8 @@ internal sealed class WorldStore( RageGameMount mount )
 			all = [.. opened.Values];
 			foreach ( var one in all ) one.Closed = true;
 			opened.Clear();
+			contents.Clear();
+			pictures.Clear();
 			order.Clear();
 			decoded = 0;
 		}

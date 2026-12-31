@@ -32,7 +32,20 @@ internal sealed record Face8( uint Head, uint Hair, uint[] Beard, (byte, byte, b
 	/// <summary>Which face somebody has in a scene, or 0 for the one they always have.</summary>
 	public static uint In( string scene, string who ) => last.Contains( scene ?? "" ) && known.GetValueOrDefault( who ?? "" ) is { } one ? one.Sick : 0;
 
-	internal static bool IsBeard( Piece8 piece ) => piece.Albedo == bristles || known.Values.Any( x => Array.IndexOf( x.Beard, piece.Drawable ) >= 0 );
+	static readonly Dictionary<uint, int> beardSlot = BeardSlots();
+	static Dictionary<uint, int> BeardSlots()
+	{
+		var result = new Dictionary<uint, int>();
+		foreach ( var name in new[] { "player_zero", "player_three_ms1" } )
+			for ( var length = 0; length <= 10; length++ )
+			{
+				var parts = Long( name, length );
+				for ( var i = 0; i < parts.Length; i++ ) result[parts[i]] = i;
+			}
+		return result;
+	}
+	internal static bool IsHead( string who, Piece8 piece ) => known.TryGetValue( who, out var face ) && face.Head == piece.Drawable;
+	internal static bool IsBeard( Piece8 piece ) => piece.Albedo == bristles || beardSlot.ContainsKey( piece.Drawable );
 
 	/// <summary>Adds what an outfit leaves out. One without a head is only clothes, so that stays as it is.</summary>
 	/// <param name="face">The hash of the picture of their face, when it isn't the one the outfit has.</param>
@@ -43,8 +56,11 @@ internal sealed record Face8( uint Head, uint Hair, uint[] Beard, (byte, byte, b
 		var pieces = new List<Piece8>( outfit.Pieces );
 		if ( !pieces.Exists( x => x.Albedo == strands || x.Drawable == one.Hair ) )
 			pieces.Add( new( one.Hair, strands, RageHash.Of( "hair_gen_999_c0_999_nm" ), 0x51536762, colours, first, second, third ) );
-		if ( !pieces.Exists( IsBeard ) )
-			foreach ( var piece in one.Beard ) pieces.Add( new( piece, bristles, RageHash.Of( "beard_mr1_000_c0_000_nm" ), 0xf4fd0d09, colours, first, second, third ) );
+		// Preserve custom styles we cannot identify. An outfit may specify only one of the three slots.
+		if ( !pieces.Exists( x => x.Albedo == bristles && !beardSlot.ContainsKey( x.Drawable ) ) )
+			for ( var slot = 0; slot < one.Beard.Length; slot++ )
+				if ( !pieces.Exists( x => beardSlot.GetValueOrDefault( x.Drawable, -1 ) == slot ) )
+					pieces.Add( new( one.Beard[slot], bristles, RageHash.Of( "beard_mr1_000_c0_000_nm" ), 0xf4fd0d09, colours, first, second, third ) );
 		if ( face != 0 )
 		{
 			// He has given his hat away by then

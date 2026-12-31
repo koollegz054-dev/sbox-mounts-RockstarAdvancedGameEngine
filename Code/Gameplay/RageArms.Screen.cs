@@ -1,4 +1,5 @@
 using RageMounts.Core.Graphics;
+using RageMounts.Core.Hud;
 using RageMounts.Core.Weapons;
 
 namespace RageMounts.Gameplay;
@@ -11,21 +12,32 @@ internal sealed partial class RageArms
 	/// <summary>The crosshair, how much is loaded and what's in their hand.</summary>
 	public void Draw()
 	{
-		if ( pawn.Scene.Camera is not { } camera || !camera.IsValid() || stowed ) return;
+		var honor = body.Game == RageGame.Rdr2 && RageSystem.HonorUntil > RealTime.Now;
+		if ( stowed && !honor || pawn.Scene.Camera is not { } camera || !camera.IsValid() ) return;
 		using var painter = camera.BeginHud();
 		var size = Screen.Size;
 		var (centre, scale) = (size / 2, size.y / 1080);
-		if ( body.Game == RageGame.Rdr2 && RageSystem.HonorUntil > RealTime.Now )
+		if ( honor )
 		{
 			var sign = RageSystem.HonorChange;
 			var icon = new Vector2( size.x - 58 * scale, size.y * 0.41f );
 			var opacity = Math.Min( 1f, (RageSystem.HonorUntil - RealTime.Now) * 3 );
 			var ink = (sign > 0 ? Color.White : new Color( 1, 0.32f, 0.25f )).WithAlpha( opacity );
-			Dot( painter, icon, 15 * scale, Color.Black.WithAlpha( opacity * 0.8f ) );
-			Line( painter, icon - new Vector2( 7, 0 ) * scale, icon + new Vector2( 7, 0 ) * scale, 3 * scale, ink );
-			if ( sign > 0 ) Line( painter, icon - new Vector2( 0, 7 ) * scale, icon + new Vector2( 0, 7 ) * scale, 3 * scale, ink );
-			Say( painter, "Honor", 19 * scale, icon - new Vector2( 24, -5 ) * scale, ink );
+			var skin = Skin;
+			var badge = skin?.Part( sign > 0 ? RedDial.HonorUp : RedDial.HonorDown );
+			var image = badge ?? skin?.Part( RedDial.HonorIcon );
+			if ( image is { } mounted )
+				painter.Texture( mounted, Around( icon, 46 * scale, 46 * scale * mounted.Height / mounted.Width ), ink );
+			if ( badge is null )
+			{
+				if ( image is not null ) icon += new Vector2( 18, 16 ) * scale;
+				Dot( painter, icon, 15 * scale, Color.Black.WithAlpha( opacity * 0.8f ) );
+				Line( painter, icon - new Vector2( 7, 0 ) * scale, icon + new Vector2( 7, 0 ) * scale, 3 * scale, ink );
+				if ( sign > 0 ) Line( painter, icon - new Vector2( 0, 7 ) * scale, icon + new Vector2( 0, 7 ) * scale, 3 * scale, ink );
+			}
+			Say( painter, "Honor", 19 * scale, new Vector2( size.x - 90 * scale, size.y * 0.41f + 5 * scale ), ink );
 		}
+		if ( stowed ) return;
 		var spec = held?.Spec;
 		// On the games' own maps the whole picture changes, and elsewhere this has to do
 		if ( focused && WorldAir.Current is null ) Block( painter, new Rect( 0, 0, size.x, size.y ), new Color( 0.62f, 0.3f, 0.1f, 0.2f ) );

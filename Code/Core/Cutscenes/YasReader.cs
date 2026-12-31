@@ -22,16 +22,18 @@ internal static class YasReader
 	/// <summary>One of its people or things.</summary>
 	/// <param name="Outfit">The hash of what somebody wears, or 0 for whatever they usually do.</param>
 	public readonly record struct Cast( int Index, uint Model, uint Outfit, uint Kind );
+	internal static bool IsPerson( Cast actor ) => actor.Kind == Person;
 
 	/// <summary>What the scene is besides what every game's has.</summary>
 	/// <param name="Cast">By <see cref="CutsceneActor.Index"/>.</param>
-	/// <param name="Clips">For each part, the file its animations are in and which of them it plays.</param>
-	public sealed record Extra( Dictionary<int, Cast> Cast, List<(uint File, HashSet<uint> Clips)> Clips );
+	/// <param name="Clips">For each part, the clips needed from each animation dictionary.</param>
+	public sealed record Extra( Dictionary<int, Cast> Cast, List<Dictionary<uint, HashSet<uint>>> Clips );
 
 	/// <param name="recording">What its recording is called.</param>
+	/// <param name="keepUnnamed">Keep unlabelled peds for an insert with a known cast.</param>
 	/// <param name="modelOf">What a model is called, by the hash of that.</param>
 	/// <param name="namesOf">What the animations of a file are called, by the hashes of those.</param>
-	public static (CutsceneDescription Scene, Extra More) Read( byte[] file, string name, string recording, Func<uint, string> modelOf, Func<uint, IReadOnlyDictionary<uint, string>> namesOf )
+	public static (CutsceneDescription Scene, Extra More) Read( byte[] file, string name, string recording, Func<uint, string> modelOf, Func<uint, IReadOnlyDictionary<uint, string>> namesOf, bool keepUnnamed = false )
 	{
 		var pso = new PsoFile( file );
 		var root = pso.Root;
@@ -45,22 +47,27 @@ internal static class YasReader
 		foreach ( var (id, thing) in root.Map( "entities" ) )
 		{
 			if ( !thing.Exists ) continue;
-			if ( thing.Kind is Person or Object or Vehicle ) { if ( thing.Hashed( "debugModelName" ) is var model and not 0 ) cast[id] = new( cast.Count + 1, model, thing.Kind == Person ? thing.Hashed( "outfit" ) : 0, thing.Kind ); }
+			if ( thing.Kind is Person or Object or Vehicle )
+			{
+				var model = thing.Hashed( "debugModelName" );
+				if ( model == 0 ) model = thing.Hashed( "modelName" );
+				if ( model != 0 || keepUnnamed && thing.Kind == Person ) cast[id] = new( cast.Count + 1, model, thing.Kind == Person ? thing.Hashed( "outfit" ) : 0, thing.Kind );
+			}
 			else if ( thing.Kind == Lamp && thing.Inside( LightAt ).Matrix( "matrix" ) is { } place ) lamps[id] = LampOf( thing.Inside( Light ), place );
 		}
 
 		// The longest list has all of it. The others are for playing only some.
 		var parts = root.Map( "sections" ).ToDictionary( x => x.Key, x => x.What );
 		var order = root.Map( Lists ).Select( x => x.What.Ints( "sections" ) ).Where( x => x.Length > 0 ).MaxBy( x => x.Length ) ?? [.. parts.Keys.Select( x => (int)x )];
-		var clips = new List<(uint, HashSet<uint>)>();
+		var clips = new List<Dictionary<uint, HashSet<uint>>>();
 		var time = 0f;
 		var heard = float.NaN;
 		foreach ( uint id in order )
 		{
 			if ( !parts.TryGetValue( id, out var part ) ) continue;
-			var section = new CutsceneSection { Start = time, Offset = origin, Heading = heading, OnlyAnimated = true };
-			uint own = 0;
-			var used = new HashSet<uint>();
+			var section = new CutsceneSection { Start = time, Offset = origin, Heading = heading, OnlyAnimated = true, ContinuousCues = true };
+			var used = new Dictionary<uint, HashSet<uint>>();
+			var actorFiles = new Dictionary<uint, uint>();
 			var acts = new Dictionary<uint, CutsceneActor>();
 			var lit = new List<(uint Lamp, StageLight Light, float From, float To)>();
 			var tunes = new List<(float When, uint What)>();
@@ -73,9 +80,9 @@ internal static class YasReader
 				var which = happens.Inside( "clip" );
 				uint inside = which.Hashed( "clipDictionaryName" ), hash = which.Hashed( "clipName" );
 				if ( inside == 0 || hash == 0 ) return null;
-				if ( own == 0 ) own = inside;
-				if ( inside != own || !namesOf( own ).TryGetValue( hash, out var called ) ) return null;
-				used.Add( hash );
+				if ( !namesOf( inside ).TryGetValue( hash, out var called ) ) return null;
+				if ( !used.TryGetValue( inside, out var needed ) ) used[inside] = needed = [];
+				needed.Add( hash );
 				return (called, happens.Float( "startTime" ) - Math.Max( 0, happens.Float( ClipFrom ) ));
 			}
 
@@ -91,15 +98,16 @@ internal static class YasReader
 					{
 						case Moves when cast.TryGetValue( who, out var one ) && Playing( happens ) is var (clip, begun):
 							length = Math.Max( length, stop );
+							actorFiles.TryAdd( who, happens.Inside( "clip" ).Hashed( "clipDictionaryName" ) );
 							if ( !acts.TryGetValue( who, out var actor ) )
 								acts[who] = actor = new() { Index = one.Index, Model = modelOf( one.Model ) ?? $"0x{one.Model:x8}", Clip = clip, Wears = one.Outfit };
 							if ( actor.Cues.Count > 0 && actor.Cues[^1].Clip == clip ) actor.Cues[^1] = actor.Cues[^1] with { Stop = Math.Max( actor.Cues[^1].Stop, time + stop ) };
-							else actor.Cues.Add( new( time + Math.Min( start, begun ), clip, time + stop ) );
+							else actor.Cues.Add( new( time + Math.Min( start, since + begun ), clip, time + stop ) );
 							break;
 						case Films when Playing( happens ) is var (clip, begun):
 							length = Math.Max( length, stop );
 							camera ??= clip;
-							if ( section.CameraCues.Count == 0 || section.CameraCues[^1].Clip != clip ) section.CameraCues.Add( new( time + begun, clip ) );
+							if ( section.CameraCues.Count == 0 || section.CameraCues[^1].Clip != clip ) section.CameraCues.Add( new( time + since + begun, clip ) );
 							break;
 						case Sounds when happens.Float( SoundFrom ) is var into && start < 0.05f: from = into; length = Math.Max( length, stop ); break;
 						case Says when happens.Text( Text ) is { Length: > 0 } line:
@@ -121,20 +129,21 @@ internal static class YasReader
 				}
 			}
 			Go( part.Inside( "events" ) );
-			if ( length <= 0 || own == 0 ) continue;
+			if ( length <= 0 || used.Count == 0 ) continue;
 
 			// The camera's first shot can start a moment after everyone else
-			foreach ( var actor in acts.Values )
+			foreach ( var (idOfActor, actor) in acts )
 			{
+				var own = actorFiles[idOfActor];
 				var names = namesOf( own );
-				if ( actor.Clip.Replace( "_dual_", "_face_" ) is var face && face != actor.Clip && names.ContainsKey( RageHash.Of( face ) ) ) { actor.FaceClip = face; used.Add( RageHash.Of( face ) ); }
+				if ( actor.Clip.Replace( "_dual_", "_face_" ) is var face && face != actor.Clip && names.ContainsKey( RageHash.Of( face ) ) ) { actor.FaceClip = face; used[own].Add( RageHash.Of( face ) ); }
 				// One that lasts as long as the part needs no list
-				if ( actor.Cues.Count == 1 && actor.Cues[0].Time <= time + 0.001f && actor.Cues[0].Stop >= time + length - 0.05f ) actor.Cues.Clear();
+				if ( actor.Cues.Count == 1 && MathF.Abs( actor.Cues[0].Time - time ) <= 0.001f && actor.Cues[0].Stop >= time + length - 0.05f ) actor.Cues.Clear();
 				section.Actors.Add( actor );
 			}
 			section.Actors.Sort( ( a, b ) => a.Index.CompareTo( b.Index ) );
 			section.CameraClip = camera ?? "exportcamera";
-			if ( section.CameraCues.Count == 1 ) section.CameraCues.Clear();
+			if ( section.CameraCues.Count == 1 && MathF.Abs( section.CameraCues[0].Time - time ) <= 0.001f ) section.CameraCues.Clear();
 			section.Duration = length;
 			section.ClipDictionary = $"{name}#{clips.Count}";
 			foreach ( var group in lit.GroupBy( x => (x.Lamp, x.Light) ) )
@@ -145,7 +154,7 @@ internal static class YasReader
 			foreach ( var (when, tune) in tunes ) result.Music.Add( (begins + when, tune) );
 			if ( float.IsFinite( from ) ) heard = from; else if ( result.Sections.Count == 0 ) { section.Recordings.Add( new( 0, recording ) ); heard = 0; }
 			heard += length;
-			clips.Add( (own, used) );
+			clips.Add( used );
 			result.Sections.Add( section );
 			time += length;
 		}

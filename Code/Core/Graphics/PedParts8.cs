@@ -14,6 +14,94 @@ internal static class PedParts8
 	/// <summary>Bones that are needed whether or not anything's on them: what animations move, and where things are held.</summary>
 	static bool IsNeeded( string name ) => name.StartsWith( "SKEL_", StringComparison.OrdinalIgnoreCase ) || name is "PH_L_Hand" or "PH_R_Hand" or "IK_L_Hand" or "IK_R_Hand" or "PH_Head" or "Hat_Loc" or "OH_LookDir" or "PH_R_Holster" or "PH_Holster_R" or "MH_R_Holster";
 
+	/// <summary>Maximum degrees of secondary motion for a loose chain.</summary>
+	internal static float Loose( string name )
+	{
+		if ( string.IsNullOrEmpty( name ) ) return 0;
+		name = name.ToLowerInvariant();
+		if ( name.StartsWith( "skel_" ) || name.StartsWith( "facial_" ) || name.StartsWith( "ik_" ) ) return 0;
+		if ( name.Contains( "satchel" ) || name.Contains( "bag_" ) ) return 9;
+		if ( name.Contains( "coat" ) || name.Contains( "jacket" ) || name.Contains( "duster" ) || name.Contains( "poncho" ) ||
+			name.Contains( "skirt" ) || name.Contains( "flap" ) || name.Contains( "cloth" ) ) return 6;
+		if ( name.Contains( "lapel" ) || name.Contains( "strap" ) || name.Contains( "hair" ) ) return 3;
+		return name.Contains( "beard" ) ? 1 : 0;
+	}
+
+	/// <summary>Keep real face weights. For hair attached only to the skull or the body root,
+	/// borrow the nearest facial skin weights before expressions move the face.</summary>
+	internal static void AttachBeard( RageSkeleton whole, RageModel face, IEnumerable<RageModel> beard )
+	{
+		var head = whole.IndexOfName( "SKEL_Head" );
+		if ( head < 0 ) return;
+		var skull = whole.Bones[head].Id;
+		var above = new bool[whole.Bones.Length];
+		var allowed = new HashSet<ushort>();
+		for ( var i = head; i < above.Length; i++ )
+		{
+			var b = whole.Bones[i];
+			above[i] = i == head || b.Parent >= 0 && above[b.Parent];
+			if ( above[i] ) allowed.Add( b.Id );
+		}
+		const float reach = 0.025f;
+		static int Bin( float axis ) => (int)MathF.Floor( axis / reach );
+		var skin = new Dictionary<(int, int, int), List<RageVertex>>();
+		if ( face?.Tags is { Length: > 0 } && face.Lods.Count > 0 )
+			foreach ( var mesh in face.Lods[0] )
+			{
+				if ( !mesh.Skinned ) continue;
+				foreach ( ref readonly var v in mesh.Vertices.AsSpan() )
+				{
+					var p = v.Position;
+					var key = (Bin( p.X ), Bin( p.Y ), Bin( p.Z ));
+					if ( !skin.TryGetValue( key, out var cell ) ) skin[key] = cell = [];
+					cell.Add( v );
+				}
+			}
+		foreach ( var piece in beard )
+		{
+			piece.FallbackBone = skull;
+			var tags = piece.Tags ?? [];
+			var used = new Dictionary<ushort, byte> { [skull] = 0 };
+			var ids = new List<ushort> { skull };
+			byte Slot( ushort[] source, int i )
+			{
+				if ( i >= source.Length || !allowed.Contains( source[i] ) ) return 0;
+				if ( used.TryGetValue( source[i], out var slot ) ) return slot;
+				if ( ids.Count == 256 ) return 0;
+				used[source[i]] = slot = (byte)ids.Count;
+				ids.Add( source[i] );
+				return slot;
+			}
+			foreach ( var mesh in piece.Lods.SelectMany( x => x ) )
+			{
+				if ( !mesh.Skinned ) { mesh.Bone = Slot( tags, mesh.Bone & 255 ); continue; }
+				foreach ( ref var v in mesh.Vertices.AsSpan() )
+				{
+					var a = Slot( tags, v.Bone0 ); var b = Slot( tags, v.Bone1 );
+					var c = Slot( tags, v.Bone2 ); var d = Slot( tags, v.Bone3 );
+					(v.Bone0, v.Bone1, v.Bone2, v.Bone3) = (a, b, c, d);
+					if ( skin.Count == 0 || a * v.Weight0 + b * v.Weight1 + c * v.Weight2 + d * v.Weight3 != 0 ) continue;
+					var p = v.Position;
+					var best = reach * reach;
+					RageVertex near = default;
+					for ( var x = Bin( p.X ) - 1; x <= Bin( p.X ) + 1; x++ )
+					for ( var y = Bin( p.Y ) - 1; y <= Bin( p.Y ) + 1; y++ )
+					for ( var z = Bin( p.Z ) - 1; z <= Bin( p.Z ) + 1; z++ )
+						if ( skin.TryGetValue( (x, y, z), out var cell ) )
+							foreach ( var point in cell )
+							{
+								var distance = (point.Position - p).LengthSquared;
+								if ( distance < best ) (best, near) = (distance, point);
+							}
+					if ( near.Weight0 + near.Weight1 + near.Weight2 + near.Weight3 == 0 ) continue;
+					(v.Bone0, v.Bone1, v.Bone2, v.Bone3) = (Slot( face.Tags, near.Bone0 ), Slot( face.Tags, near.Bone1 ), Slot( face.Tags, near.Bone2 ), Slot( face.Tags, near.Bone3 ));
+					(v.Weight0, v.Weight1, v.Weight2, v.Weight3) = (near.Weight0, near.Weight1, near.Weight2, near.Weight3);
+				}
+			}
+			piece.Tags = ids.ToArray();
+		}
+	}
+
 	/// <summary>Somebody's body with everything on it that their clothes and head bring along.</summary>
 	public static RageSkeleton Whole( RageSkeleton body, IEnumerable<RageModel> pieces )
 	{
@@ -151,6 +239,7 @@ internal static class PedParts8
 		}
 		// People look at faces, and nobody at whether a cuff creases
 		for ( var i = 0; i < count; i++ ) if ( whole.Bones[i].Name.StartsWith( "FACIAL_", StringComparison.OrdinalIgnoreCase ) ) carries[i] *= 12;
+			else if ( carries[i] > 0 && Loose( whole.Bones[i].Name ) > 0 ) carries[i] *= 5;
 
 		var kept = new bool[count];
 		var left = most;

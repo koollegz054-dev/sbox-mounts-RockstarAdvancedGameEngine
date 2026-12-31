@@ -396,6 +396,14 @@ public abstract class RageGameMount : BaseGameMount
 		? $"mount://{mount.Ident}/models/{(asset.Kind switch { AssetKind.Weapon => "weapons", AssetKind.Vehicle => "vehicles", _ => "characters" })}/{asset.Name}.vmdl"
 		: null;
 
+	// A different honor choice can bind the same scene section number to a different file.
+	private protected void ForgetSceneClips( string scene )
+	{
+		var prefix = scene + "#";
+		lock ( cacheLock )
+			foreach ( var key in clips.Keys.Where( x => x.StartsWith( prefix, StringComparison.OrdinalIgnoreCase ) ).ToArray() ) clips.Remove( key );
+	}
+
 	internal List<RageClip> Clips( string name )
 	{
 		if ( string.IsNullOrEmpty( name ) ) return [];
@@ -633,7 +641,7 @@ public abstract class RageGameMount : BaseGameMount
 	internal virtual void FindTextures( IReadOnlyList<RageModel> parts, List<RageFile> dictionaries ) { }
 
 	/// <summary>Some map textures have a separate dictionary named for the texture itself.</summary>
-	internal virtual IEnumerable<RageFile> PicturesOf( string name ) => [];
+	internal virtual (RageFile Fine, RageFile[] Other) PicturesOf( string name ) => (null, []);
 
 	/// <summary>A grey texture with its colours, or null if it hasn't got any. Safe on any thread.</summary>
 	internal virtual PreparedTexture Dyed( RageMaterial material, RageModel model, IReadOnlyList<RageFile> dictionaries ) =>

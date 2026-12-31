@@ -86,6 +86,9 @@ public sealed partial class Rdr1Mount : RageGameMount
 		}
 		Array.Clear( key );
 		RecoverNames( archives, names, times );
+		// Existing name caches can predate the final intro scenes. Offer these on warm loads too.
+		foreach ( var scene in new[] { "intro_b_seq", "intro01_cs02", "intro01_cs03", "intro_01_cs03", "intro_02", "intro_sequence_4" } )
+			names.Offer( scene );
 
 		if ( Find( "smictofragmap.txt" ) is { } list ) sharedTextures = Try( list.Name, () => RdrSharedTextures.Read( list.Read() ), sharedTextures );
 		foreach ( var (path, archive) in archives )
@@ -99,7 +102,7 @@ public sealed partial class Rdr1Mount : RageGameMount
 		Register( context );
 		int Count( AssetKind kind ) => Models.Values.Count( x => x.Kind == kind );
 		Say( $"{archives.Count} archives, {names.Known} of {names.Wanted} names recovered, {Count( AssetKind.Weapon )} weapons, {Count( AssetKind.Vehicle )} vehicles, {Count( AssetKind.Character )} characters, {Cutscenes.Count} cutscenes. Nothing was copied or changed." );
-		Say( $"v40 mounted in {times}" );
+		Say( $"v42 mounted in {times}" );
 		IsMounted = archives.Count > 0;
 		return Task.CompletedTask;
 	}
@@ -252,11 +255,16 @@ public sealed partial class Rdr1Mount : RageGameMount
 	internal override ModelAsset FindExtra( string name ) => Models.TryGetValue( name, out var known ) ? known :
 		Detailed( new ModelAsset( AssetKind.Character, name, Find( $"{name}.wft" ), null, null ) ) is { File: not null } found ? found with { Shared = SharedBy( name ) } : null;
 
-	internal override CutsceneDescription ReadCutscene( string name )
+	internal CutsceneDescription ReadCast( string name )
 	{
 		var file = Files.Get( name, ".cutbin" ) ?? Files.Get( name, ".cut" ) ?? Files.Get( name, ".rbf" );
 		if ( file is null ) return null;
-		var scene = Try( file.Name, () => RdrCutReader.Read( file.Read(), name ) );
+		return Try( file.Name, () => RdrCutReader.Read( file.Read(), name ) );
+	}
+
+	internal override CutsceneDescription ReadCutscene( string name )
+	{
+		var scene = ReadCast( name );
 		if ( scene is null ) return null;
 		var lengths = new List<float>();
 		while ( FindClips( RdrCutReader.DictionaryName( name, lengths.Count ) ) is { } part )
@@ -266,7 +274,7 @@ public sealed partial class Rdr1Mount : RageGameMount
 		foreach ( var text in scene.TextFiles.Select( x => Find( $"subtitle_{x}_win32.strtbl" ) ).OfType<RageFile>() )
 			if ( Try( text.Name, () => RdrText.Read( text.Read() ) ) is { } said )
 				scene.Lines = [.. scene.Lines.Select( x => said.TryGetValue( RageHash.Of( x.Name ), out var line ) ? x with { Text = RdrText.Plain( line ) } : x )];
-		foreach ( var note in scene.Notes ) Warn( $"{file.Name}: {note}" );
+		foreach ( var note in scene.Notes ) Warn( $"{name}: {note}" );
 		return scene;
 	}
 

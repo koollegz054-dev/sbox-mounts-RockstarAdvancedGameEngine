@@ -53,7 +53,7 @@ public sealed class RagePage : UtilityPage
 		_horse = _play.AddChild( new UIButton { Text = "Spawn RDR1 horse", Icon = "add_circle" } );
 		_horse.AddEventListener( "onclick", () => ConsoleSystem.SetValue( "rage.horse", "spawn" ) );
 		_honor = _play.AddChild( new Label { Classes = "note", Tokenize = false } );
-		_play.AddChild( new Label { Text = "WASD walks, hold Run to jog and tap it to sprint. Jump, and Duck to crouch. Press V in GTA V or RDR2 for first person. Use gets into cars and wagons and onto horses.", Classes = "note" } );
+		_play.AddChild( new Label { Text = "WASD walks, hold Run to jog and tap it to sprint. Jump, and Duck to crouch. Use gets into cars and wagons and onto horses.", Classes = "note" } );
 
 		_play.AddChild( new Label { Text = "Weapons", Classes = "section-header" } );
 		_weapons = _play.Add.Panel();
@@ -116,7 +116,7 @@ public sealed class RagePage : UtilityPage
 		_list = _play.Add.Panel();
 		_list.Style.FlexDirection = FlexDirection.Column;
 		_list.Style.MarginTop = 7;
-		AddChild( new Label { Text = "RAGE mounts, version 40, Missionsplinter", Classes = "note" } );
+		AddChild( new Label { Text = "RAGE mounts, version 42, Missionsplinter", Classes = "note" } );
 	}
 
 	/// <summary>A button that has the law think better or worse of the player.</summary>

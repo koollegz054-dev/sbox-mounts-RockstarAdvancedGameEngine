@@ -174,6 +174,7 @@ public sealed class RageActor : Component
 	/// <summary>s&amp;box only draws what it thinks is in view, going by where the model is, so that has to be where they are.</summary>
 	internal void Show( Transform place )
 	{
+		Slack?.Drape( Rig, place, Time.Delta );
 		Renderer.WorldTransform = place;
 		Rig.Apply( Renderer, place );
 	}
@@ -186,6 +187,7 @@ public sealed class RageActor : Component
 	{
 		const float reach = 16;
 		Span<float> ground = stackalloc float[2], heights = stackalloc float[2];
+		ground.Clear();
 		var ease = Math.Min( 1, Time.Delta * 13 );
 		for ( var side = 0; side < 2; side++ )
 		{

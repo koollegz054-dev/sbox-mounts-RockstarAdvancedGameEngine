@@ -43,7 +43,7 @@ internal sealed class WorldSceneLoader<T> : SceneLoader<T> where T : RageGameMou
 		(lens.Mode, lens.AutoExposureEnabled, lens.MinimumExposure, lens.MaximumExposure, lens.Rate) = (Tonemapping.TonemappingMode.HableFilmic, true, 2, 2, 10);
 		air.AddComponent<ColorAdjustments>();
 		var bloom = air.AddComponent<Bloom>();
-		(bloom.Threshold, bloom.Strength) = (1.15f, 0.18f);
+		(bloom.Threshold, bloom.Strength, bloom.SoftKnee, bloom.Scatter) = (0.68f, 1.05f, 0.6f, 0.72f);
 		air.AddComponent<Vignette>().Intensity = 0.16f;
 		var occlusion = air.AddComponent<AmbientOcclusion>();
 		(occlusion.Radius, occlusion.Intensity) = (32, 0.65f);

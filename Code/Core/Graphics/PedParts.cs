@@ -18,6 +18,61 @@ internal static class PedParts
 	/// <summary>What a character has on if nothing says: their first hat.</summary>
 	public static readonly IReadOnlyList<(int Which, int Where)> FirstHat = [(0, 0)];
 
+	/// <summary>Maps a component's private bone palette and bind pose onto the pedestrian's fragment.</summary>
+	public static void Fit( RageModel piece, RageSkeleton wearer )
+	{
+		if ( piece.Skeleton is not { } own || own == wearer || own.Bones.Length == 0 || wearer.Bones.Length == 0 ) return;
+		var from = own.BindPose();
+		var to = wearer.BindPose();
+		var map = new byte[256];
+		var turns = new RQuat[256];
+		var offsets = new RVec3[256];
+		var moved = false;
+		for ( var i = 0; i < map.Length; i++ )
+		{
+			turns[i] = RQuat.Identity;
+			if ( i >= own.Bones.Length ) continue;
+			var bone = own.Bones[i];
+			var at = string.IsNullOrEmpty( bone.Name ) ? -1 : wearer.IndexOfName( bone.Name );
+			// Without a tag table the reader supplies sequential indices, which are local to this piece.
+			if ( at < 0 && bone.Id != i && bone.Id != 0 ) at = wearer.IndexOfId( bone.Id );
+			if ( at is < 0 or > 255 )
+			{
+				if ( bone.Parent >= 0 && bone.Parent < i ) map[i] = map[bone.Parent];
+				continue;
+			}
+			map[i] = (byte)at;
+			turns[i] = (to[at].Rotation * from[i].Rotation.Inverse()).Normalized();
+			offsets[i] = to[at].Position - turns[i].Rotate( from[i].Position );
+			moved |= offsets[i].LengthSquared > 1e-9f || MathF.Abs( turns[i].W ) < 0.999999f;
+		}
+		foreach ( var mesh in piece.Lods.SelectMany( x => x ) )
+		{
+			if ( !mesh.Skinned ) { mesh.Bone = map[mesh.Bone & 255]; continue; }
+			foreach ( ref var v in mesh.Vertices.AsSpan() )
+			{
+				if ( moved )
+				{
+					var total = v.Weight0 + v.Weight1 + v.Weight2 + v.Weight3;
+					var (point, up, along) = (v.Position, v.Normal, v.Tangent.Xyz);
+					RVec3 p = default, n = default, t = default;
+					void Add( int i, int weight )
+					{
+						if ( weight == 0 ) return;
+						var share = (float)weight / total;
+						p += (turns[i].Rotate( point ) + offsets[i]) * share;
+						n += turns[i].Rotate( up ) * share;
+						t += turns[i].Rotate( along ) * share;
+					}
+					Add( v.Bone0, v.Weight0 ); Add( v.Bone1, v.Weight1 ); Add( v.Bone2, v.Weight2 ); Add( v.Bone3, v.Weight3 );
+					if ( total > 0 && p.IsFinite ) (v.Position, v.Normal, v.Tangent) = (p, n, new RVec4( t.X, t.Y, t.Z, v.Tangent.W ));
+				}
+				(v.Bone0, v.Bone1, v.Bone2, v.Bone3) = (map[v.Bone0], map[v.Bone1], map[v.Bone2], map[v.Bone3]);
+			}
+		}
+		piece.Skeleton = wearer;
+	}
+
 	/// <summary>Finds hats, glasses and earrings, ready to follow the head.</summary>
 	/// <param name="find">Reads one by name, or gives null if there isn't one.</param>
 	public static List<RageModel> Props( Func<string, RageModel> find, IEnumerable<(int Which, int Where)> worn, int head )

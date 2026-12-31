@@ -120,6 +120,8 @@ internal sealed class CutsceneSection
 	public string ClipDictionary, CameraClip;
 	/// <summary>How far into its animations this section starts, for a file of them that carries on from one place to another.</summary>
 	public float ClipStart;
+	/// <summary>Some clips continue across section boundaries and keep their own original start time.</summary>
+	public bool ContinuousCues;
 	public List<SceneRecording> Recordings = [];
 	/// <summary>The recording, for scenes that have one per section.</summary>
 	public string Audio
@@ -202,7 +204,12 @@ internal sealed class CutsceneDescription
 		}
 		Lines = [.. Lines.Select( x => x.Start < at ? x : x with { Start = x.Start + length, Stop = x.Stop + length } ), .. other.Lines.Select( x => x with { Start = x.Start + at, Stop = x.Stop + at } )];
 		Lines.Sort( ( a, b ) => a.Start.CompareTo( b.Start ) );
-		Fades = [.. Fades.Select( x => x.Start < at ? x : x with { Start = x.Start + length } ), .. other.Fades.Select( x => x with { Start = x.Start + at } )];
+		// The inserted scene owns the screen until the interrupted section resumes.
+		var black = Darkness( at - 0.001f ) >= 0.5f;
+		Fades = [.. Fades.Where( x => x.Start < at ), new SceneFade( at, black ? 0.25f : 0, false ),
+			.. other.Fades.Where( x => x.Start < length ).Select( x => x with { Start = x.Start + at } ),
+			new SceneFade( at + length, 0, black ),
+			.. Fades.Where( x => x.Start >= at ).Select( x => x with { Start = x.Start + length } )];
 		Skies = [.. Skies.Where( x => x.Start < at ), .. other.Skies.Select( x => x with { Start = x.Start + at, Stop = x.Stop + at } ), .. Skies.Where( x => x.Start >= at ).Select( x => x with { Start = x.Start + length, Stop = x.Stop + length } )];
 		Sections.InsertRange( before, other.Sections );
 	}
